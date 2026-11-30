@@ -26,7 +26,12 @@ IMAGE_KEY_RE = re.compile(
     r"^(?:[a-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9._-]+(?:/[a-z0-9._-]+)*$",
     re.ASCII,
 )
-LINK_ONLY_URL_RE = re.compile(r"^https://[^\s/]+(?:/\S*)?$", re.ASCII)
+# A plain host keeps hand-edited links such as ``https://[bad`` from failing later
+# when the host is read for display.
+LINK_ONLY_URL_RE = re.compile(
+    r"^https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/\S*)?$",
+    re.ASCII,
+)
 
 
 @dataclass(frozen=True)

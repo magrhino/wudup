@@ -16,7 +16,7 @@ export LC_ALL=C
 github_key_re='^github\.com/[a-z0-9_.-]+/[a-z0-9_.-]+$'
 image_key_re='^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9._-]+(/[a-z0-9._-]+)*$'
 repo_value_re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
-url_value_re='^https://[^[:space:]/]+(/[^[:space:]]*)?$'
+url_value_re='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$'
 
 previous_key=""
 line_no=0

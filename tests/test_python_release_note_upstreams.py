@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +22,9 @@ from wudup.release_notes import (
 )
 from wudup.wud_file import parse_wud_text
 
-MAP_FILE = Path(__file__).resolve().parents[1] / "wud" / "release-note-upstreams.txt"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MAP_FILE = REPO_ROOT / "wud" / "release-note-upstreams.txt"
+MAP_VALIDATOR = REPO_ROOT / "tests" / "test-release-note-upstreams-map.sh"
 # An empty app dir keeps lookups on the checked-in map, not an installed /app copy.
 CHECKED_IN_ENV = {"WUD_APP_DIR": ""}
 
@@ -76,6 +79,8 @@ class ReleaseNoteUpstreamMapTests(unittest.TestCase):
             "caddy:2: caddyserver/caddy\n"
             "bad-value: not a repo\n"
             "insecure: http://example.invalid/notes\n"
+            "bad-host: https://[bad/docs\n"
+            "userinfo: https://user@example.invalid/notes\n"
         )
 
         self.assertEqual(
@@ -85,6 +90,21 @@ class ReleaseNoteUpstreamMapTests(unittest.TestCase):
                 "github.com/owner/packaging": ReleaseNoteUpstream(repo="Owner/App"),
             },
         )
+
+    def test_shell_validator_rejects_link_without_plain_host(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            map_file = Path(tmp) / "release-note-upstreams.txt"
+            map_file.write_text("bad-host: https://[bad/docs\n", encoding="utf-8")
+
+            result = subprocess.run(
+                ["bash", str(MAP_VALIDATOR), str(map_file)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("value must be 'Owner/Repo' or an https:// link", result.stderr)
 
     def test_image_map_key_normalizes_docker_hub_and_keeps_other_registries(
         self,

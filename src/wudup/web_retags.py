@@ -36,6 +36,7 @@ from .images import (
     repo_key,
     tag_value_valid,
 )
+from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .release_notes import (
     GitHubClient,
     ReleaseNoteInfo,
@@ -788,6 +789,9 @@ def _github_latest_info_warning(info: ReleaseNoteInfo) -> str:
         return GITHUB_LATEST_MISSING_CACHE_WARNING
     if provider == "lsio":
         return "LSIO latest release metadata did not include a Docker tag candidate."
+    if provider == LINK_ONLY_PROVIDER:
+        # Link-only upstreams publish notes outside GitHub, so no lookup failed.
+        return error or "Release notes are published on the upstream site."
     if status == "unsupported":
         return error or "No supported GitHub release source was found."
     if status == "not_found":
