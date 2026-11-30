@@ -27,7 +27,11 @@ from .release_note_models import (
     ReleaseNoteInfo,
     ReleaseNoteLink,
 )
-from .release_tag_matching import image_tag_version, match_release_by_version
+from .release_tag_matching import (
+    image_tag_version,
+    match_release_by_version,
+    release_tag_version,
+)
 
 DEFAULT_GITHUB_TIMEOUT_SECONDS = 6.0
 LSIO_RELEASE_SCAN_MAX_PAGES = 10
@@ -140,6 +144,13 @@ def detect_breaking(body: str, current_tag: str, release_tag: str) -> tuple[bool
     return bool(reasons), reasons
 
 
+def _breaking_check_version(release_tag: str, repo: str) -> str:
+    # A tag found by version matching may name its version without dots
+    # (``curl-8_23_0``), which the major-version check cannot read; compare
+    # the normalized version and keep the raw tag for display and links.
+    return release_tag_version(release_tag, repo) or release_tag
+
+
 def _github_release_link_tag(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     if parsed.netloc.lower() != GITHUB_HOST:
@@ -172,7 +183,11 @@ def _fetch_github_release_note(
         )
     body = str(release.get("body") or "")
     release_tag = str(release.get("tag_name") or "")
-    breaking, reasons = detect_breaking(body, context.current_tag, release_tag)
+    breaking, reasons = detect_breaking(
+        body,
+        context.current_tag,
+        _breaking_check_version(release_tag, context.upstream_repo),
+    )
     return ReleaseNoteInfo(
         line_no=context.line_no,
         status="ready",
@@ -265,7 +280,7 @@ def _fetch_lsio_release_note(
     breaking, reasons = detect_breaking(
         "\n".join([body, lsio_body]),
         context.current_tag,
-        release_tag,
+        _breaking_check_version(release_tag, context.upstream_repo),
     )
     links.append(
         ReleaseNoteLink(

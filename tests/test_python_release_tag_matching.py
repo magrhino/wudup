@@ -39,14 +39,16 @@ def release(
     }
 
 
-def context(repo: str, target_tag: str) -> ReleaseNoteContext:
+def context(
+    repo: str, target_tag: str, *, current_tag: str = ""
+) -> ReleaseNoteContext:
     return ReleaseNoteContext(
         line_no=1,
         cache_key=f"{repo}:{target_tag}",
         provider="github",
         image_repo=repo,
         upstream_repo=repo,
-        current_tag="",
+        current_tag=current_tag,
         target_tag=target_tag,
     )
 
@@ -193,6 +195,21 @@ class GitHubReleaseFallbackTests(unittest.TestCase):
             calls, ["https://api.github.com/repos/acme/app/releases/tags/v1.2.3"]
         )
 
+    def test_undotted_matched_tag_still_flags_major_version_change(self) -> None:
+        client, _calls = recording_client(
+            {list_url("curl/curl"): [release("curl-8_23_0")]}
+        )
+
+        info = _fetch_github_release_note(
+            context("curl/curl", "8.23.0", current_tag="7.88.1"),
+            client,
+            "2026-11-26T00:00:00Z",
+        )
+
+        self.assertEqual(info.release_tag, "curl-8_23_0")
+        self.assertTrue(info.breaking)
+        self.assertIn("Major version changes from 7 to 8.", info.breaking_reasons)
+
     def test_ambiguous_listing_reports_not_found(self) -> None:
         client, _calls = recording_client(
             {
@@ -296,6 +313,37 @@ class GitHubReleaseFallbackTests(unittest.TestCase):
         self.assertEqual(
             [link.kind for link in info.links], ["lsio_release"]
         )
+
+    def test_lsio_undotted_upstream_tag_keeps_major_version_change(self) -> None:
+        lsio_release = {
+            "tag_name": "5.1.0-ls1",
+            "name": "5.1.0-ls1",
+            "html_url": (
+                "https://github.com/linuxserver/docker-radarr/releases/tag/5.1.0-ls1"
+            ),
+            "body": "Remote Changes:\n- Updating to 5.1.0",
+        }
+        client, _calls = recording_client(
+            {
+                "https://api.github.com/repos/linuxserver/docker-radarr/releases/"
+                "tags/5.1.0-ls1": lsio_release,
+                list_url("Radarr/Radarr"): [release("Radarr_5_1_0")],
+            }
+        )
+        lsio_context = ReleaseNoteContext(
+            line_no=1,
+            cache_key="radarr",
+            provider="lsio",
+            image_repo="linuxserver/docker-radarr",
+            upstream_repo="Radarr/Radarr",
+            current_tag="4.0.0-ls1",
+            target_tag="5.1.0-ls1",
+        )
+
+        info = _fetch_lsio_release_note(lsio_context, client, "2026-11-26T00:00:00Z")
+
+        self.assertEqual(info.release_tag, "Radarr_5_1_0")
+        self.assertIn("Major version changes from 4 to 5.", info.breaking_reasons)
 
     def test_lsio_upstream_listing_keeps_rejected_token_error(self) -> None:
         repo = "Radarr/Radarr"
