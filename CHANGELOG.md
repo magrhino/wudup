@@ -4,6 +4,40 @@ All notable changes to WUD-Updater are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com) and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.69.0](https://github.com/magrhino/wudup/compare/v0.68.0...v0.69.0) (2026-12-03)
+
+
+### Features
+
+* **release-notes:** map packaging repos to upstream release notes ([#991](https://github.com/magrhino/wudup/issues/991)) ([d790f9e](https://github.com/magrhino/wudup/commit/d790f9e618279a6c34f7c5d46e199141dbd77011))
+* **release-notes:** match GitHub releases by version when tag formats differ ([#989](https://github.com/magrhino/wudup/issues/989)) ([adeea98](https://github.com/magrhino/wudup/commit/adeea9890701b4d78a29036246144e96fc8729db))
+
+
+### Bug Fixes
+
+* **compose:** retry image pulls briefly when the registry rate-limits them ([#978](https://github.com/magrhino/wudup/issues/978)) ([b632fcd](https://github.com/magrhino/wudup/commit/b632fcda3ed130b3096d5d872c5ff6b7634ea165))
+* **release-notes:** flag unnumbered CVE and vulnerability wording ([#977](https://github.com/magrhino/wudup/issues/977)) ([4807014](https://github.com/magrhino/wudup/commit/480701455a86eef8e4b7c01d4a609e65d86e5214))
+* **webui:** unpin running apply-job panel so live log can scroll ([#966](https://github.com/magrhino/wudup/issues/966)) ([e2be899](https://github.com/magrhino/wudup/commit/e2be899136632e8c34a1748994bdb3d9cc6aa7fd))
+
+
+### Dependencies
+
+* **deps-dev:** bump jsdom from 30.1.3 to 31.0.1 in /webui ([#997](https://github.com/magrhino/wudup/issues/997)) ([e0d9abf](https://github.com/magrhino/wudup/commit/e0d9abfac4547d458793187e9c1aed874c59e209))
+* **deps-dev:** bump the npm-development group across 1 directory with 3 updates ([#998](https://github.com/magrhino/wudup/issues/998)) ([e275e8e](https://github.com/magrhino/wudup/commit/e275e8e1d447e8650864cfbab26165c3149a5abd))
+* **deps-dev:** bump the npm-development group across 1 directory with 7 updates ([#982](https://github.com/magrhino/wudup/issues/982)) ([ccd055d](https://github.com/magrhino/wudup/commit/ccd055d8418541ae4ce9495e8145fb45ea48e118))
+* **deps-dev:** bump the python-development group across 1 directory with 5 updates ([#1003](https://github.com/magrhino/wudup/issues/1003)) ([51f8246](https://github.com/magrhino/wudup/commit/51f8246271cb46a015278811ffff50cd8b4e95d5))
+* **deps:** bump pydantic from 2.14.1 to 2.14.3 in the pydantic-runtime group across 1 directory ([#961](https://github.com/magrhino/wudup/issues/961)) ([7fee297](https://github.com/magrhino/wudup/commit/7fee297716a47307df0d544efebd7ad1bcbdd6a6))
+* **deps:** bump pydantic from 2.14.3 to 2.14.4 in the pydantic-runtime group across 1 directory ([#992](https://github.com/magrhino/wudup/issues/992)) ([5f5d896](https://github.com/magrhino/wudup/commit/5f5d896f2ef3332324329ff59251fbd50d0434e8))
+* **deps:** bump the github-actions group across 1 directory with 7 updates ([#999](https://github.com/magrhino/wudup/issues/999)) ([920e8cf](https://github.com/magrhino/wudup/commit/920e8cfb41b61f35b77921556a9d594c58a2f930))
+* **deps:** bump the github-actions group with 4 updates ([#974](https://github.com/magrhino/wudup/issues/974)) ([8ffd94e](https://github.com/magrhino/wudup/commit/8ffd94e02e9de4816367706fef7d540afc682707))
+* **deps:** bump the npm-production group in /webui with 3 updates ([#971](https://github.com/magrhino/wudup/issues/971)) ([0031afe](https://github.com/magrhino/wudup/commit/0031afe9d4ba735179f76c0f9da7243ecc367df5))
+* **deps:** bump the npm-production group in /webui with 3 updates ([#981](https://github.com/magrhino/wudup/issues/981)) ([6d6ca3a](https://github.com/magrhino/wudup/commit/6d6ca3a1067924da910acc5961e1a8274e20d386))
+* **deps:** bump the npm-production group in /webui with 4 updates ([#995](https://github.com/magrhino/wudup/issues/995)) ([3ba6ee4](https://github.com/magrhino/wudup/commit/3ba6ee44ba7a9bb895c364380830877562107931))
+* **deps:** bump the python-production group with 2 updates ([#994](https://github.com/magrhino/wudup/issues/994)) ([4acfb55](https://github.com/magrhino/wudup/commit/4acfb55e2d2427da09c9f55377ae601505a65d80))
+* **deps:** bump the python-production group with 3 updates ([#969](https://github.com/magrhino/wudup/issues/969)) ([931f93e](https://github.com/magrhino/wudup/commit/931f93e252423ca8aefdcc2bdba3a6a7f7efa1ea))
+* **deps:** bump the python-production group with 4 updates ([#980](https://github.com/magrhino/wudup/issues/980)) ([360b57a](https://github.com/magrhino/wudup/commit/360b57aa90bf207a6c8682fbe9e56b8d6d3e27b2))
+* **deps:** update docker docker tag to v29.10.1 ([#976](https://github.com/magrhino/wudup/issues/976)) ([5e2d6d1](https://github.com/magrhino/wudup/commit/5e2d6d1355fd09dc2460165dafc5c8ca5ee4f0c6))
+
 ## [0.68.0](https://github.com/magrhino/wudup/compare/v0.67.0...v0.68.0) (2026-11-10)
 
 
