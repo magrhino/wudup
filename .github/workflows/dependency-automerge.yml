@@ -80,9 +80,17 @@ jobs:
           bot="$(jq -r '.user.login' <<<"$pr_json")"
           head_sha="$(jq -r '.head.sha' <<<"$pr_json")"
           candidate_name="dependency-candidate-$PR_NUMBER-$head_sha"
+          # The candidate runs on pull_request, so a fork's run can upload an
+          # artifact with any name. Only accept one from a run on this
+          # repository's branch at the current PR head. Read every page so
+          # newer fork artifacts cannot push the real record off the first one.
           candidate_run_id="$(
-            gh api "repos/$GH_REPO/actions/artifacts?name=$candidate_name&per_page=100" \
-              --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .workflow_run.id // empty'
+            gh api --paginate --slurp \
+              "repos/$GH_REPO/actions/artifacts?name=$candidate_name&per_page=100" |
+            jq -r '[.[].artifacts[] | select(
+                     .expired == false and
+                     .workflow_run.head_repository_id == .workflow_run.repository_id
+                   )] | sort_by(.created_at) | last | .workflow_run.id // empty'
           )"
           if [[ -z "$candidate_run_id" ]]; then
             exit 0
@@ -94,9 +102,14 @@ jobs:
           candidate_run_json="$(gh api "repos/$GH_REPO/actions/runs/$candidate_run_id")"
           if ! jq -e \
             --argjson workflow_id "$candidate_workflow_id" \
+            --arg repository "$GH_REPO" \
+            --arg head_sha "$head_sha" \
             '.workflow_id == $workflow_id and
              .name == "dependency auto-merge candidate" and
-             .event == "pull_request_target" and
+             .event == "pull_request" and
+             .head_sha == $head_sha and
+             .head_repository.full_name == $repository and
+             .repository.full_name == $repository and
              .conclusion == "success"' \
             >/dev/null <<<"$candidate_run_json"; then
             exit 0
@@ -245,6 +258,9 @@ jobs:
         with:
           egress-policy: audit
 
+      # Compare commits instead of reading mergeStateStatus: GitHub computes
+      # that lazily and reports UNKNOWN right after a push to main, so no PR
+      # ever matched BEHIND here.
       - name: Rebase outdated Dependabot PRs
         env:
           GH_REPO: ${{ github.repository }}
@@ -255,8 +271,12 @@ jobs:
           gh pr list \
             --author 'dependabot[bot]' \
             --base main \
-            --json mergeStateStatus,number \
-            --jq '.[] | select(.mergeStateStatus == "BEHIND") | .number' |
-          while read -r pr_number; do
-            gh pr comment "$pr_number" --body '@dependabot rebase'
+            --json headRefOid,number \
+            --jq '.[] | "\(.number) \(.headRefOid)"' |
+          while read -r pr_number head_sha; do
+            [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$head_sha" =~ ^[0-9a-f]{40}$ ]]
+            behind_by="$(gh api "repos/$GH_REPO/compare/main...$head_sha" --jq '.behind_by')"
+            if [[ "$behind_by" =~ ^[0-9]+$ ]] && (( behind_by > 0 )); then
+              gh pr comment "$pr_number" --body '@dependabot rebase'
+            fi
           done

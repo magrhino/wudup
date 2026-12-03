@@ -4,7 +4,9 @@ on:
   push:
     branches:
       - main
-  pull_request_target:
+  # A plain pull_request run: GitHub blocks pull_request_target on public repos
+  # by default, and a same-repository branch still gets the Release Please token.
+  pull_request:
     branches:
       - main
     types:
@@ -14,8 +16,10 @@ on:
 permissions:
   contents: read
 
+# One group for every trigger: a pull_request run's ref is the PR merge ref,
+# so a ref-based group would let it overlap a push run on main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:
@@ -31,7 +35,8 @@ jobs:
       ${{
         github.event_name == 'workflow_dispatch' ||
         (
-          github.event_name == 'pull_request_target' &&
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
           github.event.pull_request.merged == true &&
           contains(github.event.pull_request.labels.*.name, 'autorelease: pending')
         ) ||
@@ -75,7 +80,7 @@ jobs:
             steps.release.outputs.release_created == 'true' ||
             steps.release.outputs.releases_created == 'true' ||
             (
-              github.event_name == 'pull_request_target' &&
+              github.event_name == 'pull_request' &&
               github.event.pull_request.merged == true &&
               contains(github.event.pull_request.labels.*.name, 'autorelease: pending')
             )
@@ -90,7 +95,7 @@ jobs:
           set -euo pipefail
 
           tag="$RELEASE_TAG"
-          if [[ -z "$tag" && "$EVENT_NAME" == "pull_request_target" ]]; then
+          if [[ -z "$tag" && "$EVENT_NAME" == "pull_request" ]]; then
             if [[ "$PR_TITLE" =~ ^chore:\ release\ ([0-9]+\.[0-9]+\.[0-9]+)(\ \[skip\ ci\])?$ ]]; then
               tag="v${BASH_REMATCH[1]}"
             else

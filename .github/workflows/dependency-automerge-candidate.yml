@@ -1,7 +1,10 @@
 name: dependency auto-merge candidate
 
+# A plain pull_request run: GitHub blocks pull_request_target on public repos
+# by default. This job is read-only and never checks out code; the privileged
+# merge workflow binds its record to this repository and the PR head commit.
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - main
     types:
