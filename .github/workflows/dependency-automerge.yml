@@ -82,13 +82,15 @@ jobs:
           candidate_name="dependency-candidate-$PR_NUMBER-$head_sha"
           # The candidate runs on pull_request, so a fork's run can upload an
           # artifact with any name. Only accept one from a run on this
-          # repository's branch at the current PR head.
+          # repository's branch at the current PR head. Read every page so
+          # newer fork artifacts cannot push the real record off the first one.
           candidate_run_id="$(
-            gh api "repos/$GH_REPO/actions/artifacts?name=$candidate_name&per_page=100" \
-              --jq '[.artifacts[] | select(
-                       .expired == false and
-                       .workflow_run.head_repository_id == .workflow_run.repository_id
-                     )] | sort_by(.created_at) | last | .workflow_run.id // empty'
+            gh api --paginate --slurp \
+              "repos/$GH_REPO/actions/artifacts?name=$candidate_name&per_page=100" |
+            jq -r '[.[].artifacts[] | select(
+                     .expired == false and
+                     .workflow_run.head_repository_id == .workflow_run.repository_id
+                   )] | sort_by(.created_at) | last | .workflow_run.id // empty'
           )"
           if [[ -z "$candidate_run_id" ]]; then
             exit 0

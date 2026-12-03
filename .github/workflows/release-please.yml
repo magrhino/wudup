@@ -16,8 +16,10 @@ on:
 permissions:
   contents: read
 
+# One group for every trigger: a pull_request run's ref is the PR merge ref,
+# so a ref-based group would let it overlap a push run on main.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}
   cancel-in-progress: false
 
 jobs:

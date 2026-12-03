@@ -119,10 +119,17 @@ class DependencyAutomergeWorkflowTests(unittest.TestCase):
                 workflow, _ = self._workflow(path)
                 self.assertNotIn("pull_request_target", workflow["on"])
 
+    def test_release_please_runs_share_one_concurrency_group(self) -> None:
+        # A pull_request run's ref is the PR merge ref, so a ref-based group
+        # would let the merged-PR fallback overlap a push run on main.
+        workflow, _ = self._workflow(ROOT / ".github/workflows/release-please.yml")
+        self.assertEqual(workflow["concurrency"]["group"], "${{ github.workflow }}")
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+
     def test_candidate_artifact_lookup_ignores_fork_runs(self) -> None:
         _, text = self._workflow(PRIVILEGED_WORKFLOW)
         match = re.search(
-            r'artifacts\?name=\$candidate_name&per_page=100" \\\n\s+--jq \'([^\']+)\'',
+            r'artifacts\?name=\$candidate_name&per_page=100" \|\n\s+jq -r \'([^\']+)\'',
             text,
         )
         self.assertIsNotNone(match)
@@ -131,13 +138,16 @@ class DependencyAutomergeWorkflowTests(unittest.TestCase):
             return {"expired": False, "created_at": created, "workflow_run": {
                 "id": run_id, "repository_id": 1, "head_repository_id": head_repo}}
 
-        page = {"artifacts": [
-            artifact(7, 1, "2026-01-01T00:00:00Z"),
-            artifact(8, 2, "2026-01-02T00:00:00Z"),
-            {**artifact(9, 1, "2026-01-03T00:00:00Z"), "expired": True},
-        ]}
+        # The real record sits on a later page behind newer fork artifacts.
+        pages = [
+            {"artifacts": [
+                artifact(8, 2, "2026-01-02T00:00:00Z"),
+                {**artifact(9, 1, "2026-01-03T00:00:00Z"), "expired": True},
+            ]},
+            {"artifacts": [artifact(7, 1, "2026-01-01T00:00:00Z")]},
+        ]
         result = subprocess.run(
-            ["jq", "-r", match.group(1)], input=json.dumps(page),
+            ["jq", "-r", match.group(1)], input=json.dumps(pages),
             capture_output=True, text=True, check=True,
         )
         self.assertEqual(result.stdout.strip(), "7")
@@ -157,7 +167,8 @@ from pathlib import Path
 args = sys.argv[1:]
 root = Path(os.environ["RUNNER_TEMP"])
 if args[:2] == ["pr", "list"]:
-    assert "--author" in args and "dependabot[bot]" in args
+    assert args[args.index("--author") + 1] == "dependabot[bot]"
+    assert args[args.index("--base") + 1] == "main"
     print("5 " + "a" * 40)
     print("6 " + "b" * 40)
     print("7 " + "c" * 40)
@@ -416,8 +427,10 @@ elif "/commits?" in path:
               "committer": {"login": "web-flow"},
               "commit": {"verification": {"verified": True, "reason": "valid"}}}]]
 elif "/artifacts?" in path:
-    print("99")
-    sys.exit(0)
+    assert "--paginate" in args and "--slurp" in args
+    artifact = {"expired": False, "created_at": "2026-01-01T00:00:00Z",
+                "workflow_run": {"id": 99, "repository_id": 1, "head_repository_id": 1}}
+    data = [{"artifacts": [artifact]}]
 elif path.endswith("dependency-automerge-candidate.yml"):
     print("10")
     sys.exit(0)
