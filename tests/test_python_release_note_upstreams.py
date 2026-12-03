@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from wudup.db import init_db, open_db
 from wudup.release_note_providers import _load_upstream_map
@@ -26,8 +27,8 @@ from wudup.wud_file import parse_wud_text
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MAP_FILE = REPO_ROOT / "wud" / "release-note-upstreams.txt"
 MAP_VALIDATOR = REPO_ROOT / "tests" / "test-release-note-upstreams-map.sh"
-# An empty app dir keeps lookups on the checked-in map, not an installed /app copy.
-CHECKED_IN_ENV = {"WUD_APP_DIR": ""}
+# Pointing the app dir at this checkout puts its map ahead of an installed /app copy.
+CHECKED_IN_ENV = {"WUD_APP_DIR": str(REPO_ROOT)}
 
 
 def _no_network(url: str) -> object:
@@ -139,9 +140,21 @@ class ReleaseNoteUpstreamMapTests(unittest.TestCase):
             lsio_map = Path(tmp) / "upstreams.txt"
             lsio_map.write_bytes(b"linuxserver/docker-app: \xff\xfe\n")
 
-            with self.assertLogs("wudup.release_note_providers", "WARNING") as logs:
-                notes_mapping = load_release_note_upstream_map({"WUD_APP_DIR": tmp})
-                lsio_mapping = _load_upstream_map({"WUD_WEB_UPSTREAM_MAP": str(lsio_map)})
+            # Limit both loaders to the unreadable file and the checked-in map,
+            # so an installed /app/wud copy cannot stand in for the fallback.
+            with (
+                mock.patch(
+                    "wudup.release_note_upstreams._map_paths",
+                    return_value=[notes_map, MAP_FILE],
+                ),
+                mock.patch(
+                    "wudup.release_note_providers._upstream_map_paths",
+                    return_value=[lsio_map, REPO_ROOT / "wud" / "upstreams.txt"],
+                ),
+                self.assertLogs("wudup.release_note_providers", "WARNING") as logs,
+            ):
+                notes_mapping = load_release_note_upstream_map({})
+                lsio_mapping = _load_upstream_map({})
 
         # Both loaders skip the unreadable file and use the checked-in map.
         self.assertEqual(notes_mapping["caddy"].repo, "caddyserver/caddy")
