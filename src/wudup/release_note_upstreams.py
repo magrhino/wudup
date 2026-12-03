@@ -80,15 +80,24 @@ def resolve_release_note_upstream(
     *,
     image: str,
     source_repo: str,
-) -> ReleaseNoteUpstream | None:
-    """Return the mapped upstream for a discovered repo or, failing that, an image.
+) -> tuple[ReleaseNoteUpstream, str] | None:
+    """Return the mapped upstream and the packaging repo to keep a link to.
 
-    A found GitHub repo is only looked up by its packaging-repo key, so an
-    operator's per-container WUD link is never replaced by an image key."""
+    A found GitHub repo with no packaging-repo key is kept, so an operator's
+    per-container WUD link is never replaced by an image key. When the found
+    repo is a mapped packaging repo, an exact image key still wins: images
+    inherit their base image's source label (``openspeedtest/latest`` carries
+    nginx-unprivileged's), and that packaging repo is then not linked."""
 
-    if source_repo:
-        return mapping.get(f"{GITHUB_KEY_PREFIX}{source_repo.lower()}")
-    return mapping.get(image_map_key(image))
+    image_upstream = mapping.get(image_map_key(image))
+    if not source_repo:
+        return None if image_upstream is None else (image_upstream, "")
+    packaging_upstream = mapping.get(f"{GITHUB_KEY_PREFIX}{source_repo.lower()}")
+    if packaging_upstream is None:
+        return None
+    if image_upstream is None or image_upstream == packaging_upstream:
+        return packaging_upstream, source_repo
+    return image_upstream, ""
 
 
 def image_map_key(image: str) -> str:

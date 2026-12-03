@@ -241,17 +241,18 @@ def release_note_contexts(
             source_resolver(target) if source_resolver is not None else ""
         ) or github_repo_from_ghcr_image(target.first)
         # The map runs after discovery so it can correct a packaging repo too.
-        notes_upstream = resolve_release_note_upstream(
+        resolved = resolve_release_note_upstream(
             notes_upstreams,
             image=target.first,
             source_repo=source_repo,
         )
-        if notes_upstream is not None:
+        if resolved is not None:
+            notes_upstream, packaging_repo = resolved
             contexts.append(
                 _mapped_context(
                     target,
                     notes_upstream,
-                    source_repo=source_repo,
+                    source_repo=packaging_repo,
                     current_tag=current_tag,
                     target_tag=target_tag,
                 )

@@ -231,6 +231,54 @@ class ReleaseNoteUpstreamContextTests(unittest.TestCase):
         self.assertEqual(contexts[0].upstream_repo, "caddyserver/caddy")
         self.assertEqual(contexts[0].links[0].kind, "packaging_repo")
 
+    def test_image_key_beats_inherited_packaging_label_without_packaging_link(
+        self,
+    ) -> None:
+        # openspeedtest/latest inherits nginx-unprivileged's source label from its
+        # base image, so the packaging-repo key would point it at nginx notes.
+        parsed = parse_wud_text("openspeedtest/latest:v2.0.9\n")
+
+        contexts = release_note_contexts(
+            parsed.targets,
+            CHECKED_IN_ENV,
+            source_resolver=lambda _target: (
+                "https://github.com/nginxinc/docker-nginx-unprivileged"
+            ),
+        )
+
+        self.assertEqual(contexts[0].provider, LINK_ONLY_PROVIDER)
+        self.assertEqual(contexts[0].image_repo, "openspeedtest/latest")
+        self.assertEqual(
+            [(link.kind, link.url) for link in contexts[0].links],
+            [("upstream_release_notes", "https://github.com/openspeedtest/Speed-Test")],
+        )
+
+    def test_production_images_resolve_to_verified_upstreams(self) -> None:
+        cases = {
+            "actualbudget/actual-server:26.12.0": ("github", "actualbudget/actual"),
+            "gcr.io/cadvisor/cadvisor:v0.61.1": ("github", "google/cadvisor"),
+            "influxdb:3.12.3-core": ("github", "influxdata/influxdb"),
+            "node:24.11.0-alpine": ("github", "nodejs/node"),
+            "telegraf:1.40.4-alpine": ("github", "influxdata/telegraf"),
+            "ollama/ollama:0.40.18": ("github", "ollama/ollama"),
+            "nousresearch/hermes-agent:v0.22.6": (
+                "github",
+                "NousResearch/hermes-agent",
+            ),
+            "plexinc/pms-docker:1.43.6.11212-fa660d0cd": (
+                LINK_ONLY_PROVIDER,
+                "forums.plex.tv",
+            ),
+            "mariadb:11.8.10": (LINK_ONLY_PROVIDER, "mariadb.com"),
+        }
+        parsed = parse_wud_text("".join(f"{image}\n" for image in cases))
+
+        contexts = release_note_contexts(parsed.targets, CHECKED_IN_ENV)
+
+        for context, (image, expected) in zip(contexts, cases.items(), strict=True):
+            with self.subTest(image=image):
+                self.assertEqual((context.provider, context.upstream_repo), expected)
+
     def test_discovered_unmapped_source_beats_image_key(self) -> None:
         # A per-container WUD link (or source label) is the operator's override.
         parsed = parse_wud_text("caddy:2.11.9\n")
