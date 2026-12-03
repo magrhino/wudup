@@ -1,13 +1,13 @@
 """Discord notification copy, payload limits/batching, and webhook delivery.
 
-The immutable target record is shared with source selection; mutable scheduler,
-reservation, delivery history and audit state remain in web_release_notifications.
+The immutable target record and digest reasons live in web_notification_reasons;
+mutable scheduler, reservation, delivery history and audit state remain in
+web_release_notifications.
 """
 from __future__ import annotations
 
 import http.client
 import json
-import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,17 +16,18 @@ from dataclasses import dataclass
 
 from . import web_wud_api
 from .images import image_repo_ref, image_tag
+from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .web_effective_settings import effective_release_notification_webhook
 from .web_models import (
     ReleaseNoteInfo,
     ReleaseNoteLink,
     ReleaseNotificationItem,
     ReleaseNotificationTrigger,
-    ReleaseSecurityAssessment,
     WebSettings,
 )
+from .web_notification_reasons import _is_digest_update, _NotificationTarget
 from .web_redaction import redact_sensitive_text as _redact_sensitive_text
-from .wud_file import WudTarget, is_digest_target_line
+from .wud_file import is_digest_target_line
 
 DISCORD_MESSAGE_CONTENT_LIMIT = 2000
 
@@ -75,19 +76,6 @@ DISCORD_DIGEST_CATEGORIES = (
 )
 
 
-SEMVER_PARTS_RE = re.compile(
-    r"(?<![\dA-Za-z.])v?(\d{1,10})[.](\d{1,10})(?:[.](\d{1,10}))?",
-    re.ASCII,
-)
-
-
-@dataclass(frozen=True)
-class _NotificationTarget:
-    target: WudTarget
-    service_key: str = ""
-    wud_container_id: str = ""
-
-
 def _notification_versions(
     target: _NotificationTarget,
     note: ReleaseNoteInfo,
@@ -117,162 +105,12 @@ def _notification_versions(
     return current_version, target_version
 
 
-def _is_digest_update(
-    target: _NotificationTarget,
-    metadata: web_wud_api.WudApiContainer | None,
-) -> bool:
-    return (
-        str(getattr(metadata, "update_kind", "") or "") == "digest"
-        or is_digest_target_line(target.target)
-    )
-
-
 def _should_annotate_latest_release(
     current_version: str,
     target_version: str,
 ) -> bool:
     return target_version.lower() == "latest" or (
         current_version.lower() == "latest" and target_version == "new digest"
-    )
-
-
-def _notification_digest_reason(
-    target: _NotificationTarget,
-    note: ReleaseNoteInfo,
-    metadata: web_wud_api.WudApiContainer | None,
-    *,
-    current_version: str,
-    target_version: str,
-) -> tuple[str, str, str]:
-    security_reason = _security_digest_reason(note.security)
-    if security_reason is not None:
-        return security_reason
-    semver_diff = str(getattr(metadata, "semver_diff", "") or "").lower()
-    if not semver_diff:
-        semver_diff = _semver_diff(current_version, target_version)
-    classification = getattr(note, "classification", None)
-    change_type = str(getattr(classification, "change_type", "") or "")
-    provider_prefix = "LSIO image update: " if note.provider == "lsio" else ""
-
-    if note.breaking:
-        return (
-            "needs_review",
-            "breaking_change",
-            f"{provider_prefix}possible breaking change",
-        )
-    if semver_diff == "major":
-        return "needs_review", "major_bump", f"{provider_prefix}major version bump"
-    status_reasons = {
-        "error": ("release_notes_error", "release-note lookup failed"),
-        "unsupported": ("release_notes_unsupported", "release notes unsupported"),
-        "missing": ("release_notes_missing", "release notes unavailable"),
-        "not_found": ("release_notes_not_found", "matching release not found"),
-    }
-    if note.status in status_reasons:
-        code, label = status_reasons[note.status]
-        return "needs_review", code, f"{provider_prefix}{label}"
-    lsio_reason = _lsio_digest_reason(note.provider, change_type)
-    mutable_latest_reason = _mutable_latest_digest_reason(
-        current_version,
-        target_version,
-        note.provider,
-        lsio_reason,
-    )
-    if mutable_latest_reason is not None:
-        return mutable_latest_reason
-    if not _has_release_or_changelog_link(note.links):
-        return (
-            "needs_review",
-            "release_link_missing",
-            f"{provider_prefix}release or changelog link unavailable",
-        )
-    if lsio_reason is not None:
-        return "worth_noting", *lsio_reason
-    if note.provider == "lsio":
-        return "worth_noting", "lsio_update", "LSIO image update"
-    if semver_diff == "minor":
-        return "worth_noting", "minor_bump", "minor update with release notes"
-    if semver_diff == "patch":
-        return "routine", "patch_bump", "patch update with release notes"
-    if _is_digest_update(target, metadata):
-        return "routine", "routine_digest", "image digest update"
-    return "routine", "routine_update", "update metadata available"
-
-
-def _security_digest_reason(
-    security: ReleaseSecurityAssessment,
-) -> tuple[str, str, str] | None:
-    if security.outcome == "verified_critical_high":
-        advisory_label = ", ".join(security.advisory_ids[:3])
-        label = f"{security.severity.title()} security update"
-        if advisory_label:
-            label = f"{label} ({advisory_label})"
-        return "security_urgent", "verified_security", label
-    if security.outcome == "needs_review":
-        return "needs_review", "security_needs_review", "security update needs review"
-    return None
-
-
-def _mutable_latest_digest_reason(
-    current_version: str,
-    target_version: str,
-    provider: str,
-    lsio_reason: tuple[str, str] | None,
-) -> tuple[str, str, str] | None:
-    normalized_target = target_version.lower()
-    if (
-        current_version.lower() != "latest"
-        and normalized_target != "latest"
-        and not normalized_target.startswith("latest (")
-    ):
-        return None
-    if provider != "lsio":
-        return "needs_review", "mutable_latest", "mutable latest tag"
-    if lsio_reason is None:
-        return (
-            "needs_review",
-            "lsio_latest",
-            "LSIO image update via mutable latest",
-        )
-    code, label = lsio_reason
-    return "needs_review", code, f"{label} via mutable latest"
-
-
-def _lsio_digest_reason(provider: str, change_type: str) -> tuple[str, str] | None:
-    if provider != "lsio":
-        return None
-    return {
-        "upstream_update": ("lsio_upstream", "LSIO/upstream release"),
-        "image_rebuild": ("lsio_rebuild", "LSIO image rebuild"),
-    }.get(change_type)
-
-
-def _semver_diff(current_version: str, target_version: str) -> str:
-    current_match = SEMVER_PARTS_RE.search(current_version)
-    target_match = SEMVER_PARTS_RE.search(target_version)
-    if current_match is None or target_match is None:
-        return ""
-    current = tuple(int(part or 0) for part in current_match.groups())
-    target = tuple(int(part or 0) for part in target_match.groups())
-    if target[0] != current[0]:
-        return "major"
-    if target[1] != current[1]:
-        return "minor"
-    if target[2] != current[2]:
-        return "patch"
-    return ""
-
-
-def _has_release_or_changelog_link(links: Sequence[ReleaseNoteLink]) -> bool:
-    return any(
-        link.url
-        and (
-            "release" in link.kind.lower()
-            or "changelog" in link.kind.lower()
-            or "release" in link.label.lower()
-            or "changelog" in link.label.lower()
-        )
-        for link in links
     )
 
 
@@ -434,6 +272,8 @@ def _notification_description_lines(
 def _status_line(settings: WebSettings, note: ReleaseNoteInfo) -> str:
     if note.status == "ready":
         return "Release metadata is ready in WUDup."
+    if note.provider == LINK_ONLY_PROVIDER:
+        return "Release notes are published on the upstream site; the link is included."
     if note.status == "not_found":
         return "A matching GitHub release was not found; project links are included."
     if note.status == "missing":

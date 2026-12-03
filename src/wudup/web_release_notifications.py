@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 
 from . import (
     web_discord,
+    web_notification_reasons,
     web_pending_sources,
     web_release_notification_state,
     web_wud_api,
@@ -39,8 +40,6 @@ from .web_discord import (
     DISCORD_WEBHOOK_TIMEOUT_SECONDS,  # noqa: F401 - compatibility re-export
     DISCORD_WEBHOOK_USER_AGENT,  # noqa: F401 - compatibility re-export
     DISCORD_WEBHOOK_USERNAME,  # noqa: F401 - compatibility re-export
-    SEMVER_PARTS_RE,  # noqa: F401 - compatibility re-export
-    _NotificationTarget,
 )
 from .web_effective_settings import (
     effective_release_notes_enabled,
@@ -61,6 +60,10 @@ from .web_models import (
     ReleaseNotificationTrigger,
     WebSettings,
     WudApiStatus,
+)
+from .web_notification_reasons import (
+    SEMVER_PARTS_RE,  # noqa: F401 - compatibility re-export
+    _NotificationTarget,
 )
 from .web_redaction import redact_sensitive_text as _redact_sensitive_text
 from .web_redaction import (
@@ -742,7 +745,7 @@ def _notification_items(
             note,
             metadata,
         )
-        category, reason_code, reason_label = web_discord._notification_digest_reason(
+        category, reason_code, reason_label = web_notification_reasons._notification_digest_reason(
             target,
             note,
             metadata,

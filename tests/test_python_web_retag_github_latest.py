@@ -856,3 +856,21 @@ def test_retag_target_records_require_resolver_for_github_latest_fallback(
             (),
             github_latest_fallback=True,
         )
+
+
+def test_retag_github_latest_warning_explains_link_only_upstream() -> None:
+    info = ReleaseNoteInfo(
+        line_no=1,
+        status="not_found",
+        provider="link",
+        image_repo="postgres",
+        upstream_repo="postgresql.org",
+        error=(
+            "postgresql.org publishes its release notes outside GitHub Releases. "
+            "Open the upstream release notes link to read them."
+        ),
+    )
+
+    warning = web_retags_module._github_latest_info_warning(info)
+
+    assert warning == info.error
