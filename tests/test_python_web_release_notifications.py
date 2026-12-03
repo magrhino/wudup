@@ -16,6 +16,7 @@ from tests.web_test_helpers import (
 )
 
 from wudup import web_discord as discord_module
+from wudup import web_notification_reasons as reasons_module
 from wudup import web_release_notifications as notifications_module
 from wudup.db import init_db, insert_pending_update, insert_update_run, open_db
 from wudup.lsio_updates import LSIOTagParts, LSIOUpdateClassification
@@ -509,7 +510,7 @@ def test_digest_reason_priority_uses_deterministic_metadata() -> None:
             semver_diff=semver_diff,
             update_kind=update_kind,
         )
-        return discord_module._notification_digest_reason(
+        return reasons_module._notification_digest_reason(
             target,
             note,
             metadata,
@@ -723,7 +724,7 @@ def test_latest_digest_version_includes_resolved_release_tag_without_metadata() 
         "latest",
         "latest (release v2.0.0)",
     )
-    assert discord_module._notification_digest_reason(
+    assert reasons_module._notification_digest_reason(
         target,
         lsio_note,
         None,
@@ -739,14 +740,14 @@ def test_latest_digest_version_includes_resolved_release_tag_without_metadata() 
 def test_semver_diff_rejects_unreasonably_long_numeric_parts() -> None:
     oversized = "1" * 100
 
-    assert discord_module._semver_diff(
+    assert reasons_module._semver_diff(
         f"{oversized}.0.0",
         f"{oversized}.1.0",
     ) == ""
 
 
 def test_semver_diff_rejects_non_ascii_digits() -> None:
-    assert discord_module._semver_diff("١.0.0", "٢.0.0") == ""
+    assert reasons_module._semver_diff("١.0.0", "٢.0.0") == ""
 
 
 def test_digest_row_selects_compact_release_links() -> None:

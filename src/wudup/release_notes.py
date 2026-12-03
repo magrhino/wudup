@@ -226,26 +226,11 @@ def release_note_contexts(
         )
         lsio_repo = _lsio_repo(target.repo)
         if lsio_repo:
-            upstream_repo = upstreams.get(lsio_repo, "")
-            if not upstream_repo:
-                contexts.append(
-                    _context(
-                        target,
-                        provider="unsupported",
-                        image_repo=lsio_repo,
-                        upstream_repo="",
-                        current_tag=current_tag,
-                        target_tag=target_tag,
-                        error=f"missing LSIO upstream mapping for {lsio_repo}",
-                    )
-                )
-                continue
             contexts.append(
-                _context(
+                _lsio_context(
                     target,
-                    provider="lsio",
-                    image_repo=lsio_repo,
-                    upstream_repo=upstream_repo,
+                    lsio_repo,
+                    upstreams.get(lsio_repo, ""),
                     current_tag=current_tag,
                     target_tag=target_tag,
                 )
@@ -298,6 +283,34 @@ def release_note_contexts(
             )
         )
     return contexts
+
+
+def _lsio_context(
+    target: WudTarget,
+    lsio_repo: str,
+    upstream_repo: str,
+    *,
+    current_tag: str,
+    target_tag: str,
+) -> ReleaseNoteContext:
+    if not upstream_repo:
+        return _context(
+            target,
+            provider="unsupported",
+            image_repo=lsio_repo,
+            upstream_repo="",
+            current_tag=current_tag,
+            target_tag=target_tag,
+            error=f"missing LSIO upstream mapping for {lsio_repo}",
+        )
+    return _context(
+        target,
+        provider="lsio",
+        image_repo=lsio_repo,
+        upstream_repo=upstream_repo,
+        current_tag=current_tag,
+        target_tag=target_tag,
+    )
 
 
 def _unique_links(links: Iterable[ReleaseNoteLink]) -> list[ReleaseNoteLink]:

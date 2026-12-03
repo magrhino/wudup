@@ -40,6 +40,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
       docker.io/* | index.docker.io/* | registry-1.docker.io/* | library/*)
         fail "$MAP_FILE:$line_no write Docker Hub images without docker.io/ or library/"
         ;;
+      *) ;;
     esac
   fi
 

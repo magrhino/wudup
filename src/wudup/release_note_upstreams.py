@@ -23,13 +23,13 @@ LINK_ONLY_PROVIDER = "link"
 GITHUB_KEY_PREFIX = "github.com/"
 DOCKER_HUB_HOSTS = frozenset({"docker.io", "index.docker.io", "registry-1.docker.io"})
 IMAGE_KEY_RE = re.compile(
-    r"^(?:[a-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9._-]+(?:/[a-z0-9._-]+)*$",
+    r"^(?:[a-z0-9.-]+(?::\d+)?/)?[a-z0-9._-]+(?:/[a-z0-9._-]+)*$",
     re.ASCII,
 )
 # A plain host keeps hand-edited links such as ``https://[bad`` from failing later
 # when the host is read for display.
 LINK_ONLY_URL_RE = re.compile(
-    r"^https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/\S*)?$",
+    r"^https://[A-Za-z0-9.-]+(?::\d+)?(?:/\S*)?$",
     re.ASCII,
 )
 

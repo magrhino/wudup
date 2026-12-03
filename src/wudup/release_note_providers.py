@@ -618,17 +618,24 @@ def _load_upstream_map(environ: Mapping[str, str]) -> dict[str, str]:
         text = read_map_file(path)
         if text is None:
             continue
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or ":" not in stripped:
-                continue
-            key, value = stripped.split(":", 1)
-            key = key.strip()
-            value = value.strip()
-            if _github_repo_valid(key) and _github_repo_valid(value):
-                mapping[key] = value
+        mapping = _parse_upstream_map(text)
         if mapping:
             return mapping
+    return mapping
+
+
+def _parse_upstream_map(text: str) -> dict[str, str]:
+    """Return valid ``owner/repo: owner/repo`` entries; other lines are skipped."""
+    mapping: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or ":" not in stripped:
+            continue
+        key, value = stripped.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if _github_repo_valid(key) and _github_repo_valid(value):
+            mapping[key] = value
     return mapping
 
 
