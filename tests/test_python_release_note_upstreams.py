@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from wudup.db import init_db, open_db
+from wudup.release_note_providers import _load_upstream_map
 from wudup.release_note_upstreams import (
     LINK_ONLY_PROVIDER,
     ReleaseNoteUpstream,
@@ -129,6 +130,25 @@ class ReleaseNoteUpstreamMapTests(unittest.TestCase):
             {"example/app": ReleaseNoteUpstream(repo="example/upstream")},
         )
 
+
+    def test_unreadable_map_files_fall_back_with_a_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            notes_map = Path(tmp) / "wud" / "release-note-upstreams.txt"
+            notes_map.parent.mkdir()
+            notes_map.write_bytes(b"caddy: \xff\xfe\n")
+            lsio_map = Path(tmp) / "upstreams.txt"
+            lsio_map.write_bytes(b"linuxserver/docker-app: \xff\xfe\n")
+
+            with self.assertLogs("wudup.release_note_providers", "WARNING") as logs:
+                notes_mapping = load_release_note_upstream_map({"WUD_APP_DIR": tmp})
+                lsio_mapping = _load_upstream_map({"WUD_WEB_UPSTREAM_MAP": str(lsio_map)})
+
+        # Both loaders skip the unreadable file and use the checked-in map.
+        self.assertEqual(notes_mapping["caddy"].repo, "caddyserver/caddy")
+        self.assertTrue(lsio_mapping)
+        self.assertNotIn("linuxserver/docker-app", lsio_mapping)
+        self.assertEqual(len(logs.records), 2)
+        self.assertIn("could not be read as UTF-8 text", logs.output[0])
 
 class ReleaseNoteUpstreamContextTests(unittest.TestCase):
     def test_packaging_repo_source_resolves_to_upstream_with_packaging_link(
@@ -329,37 +349,61 @@ class ReleaseNoteUpstreamRefreshTests(unittest.TestCase):
         self.assertEqual(items[0].upstream_repo, "caddyserver/caddy")
         self.assertEqual([link.kind for link in items[0].links], ["github_release"])
 
-    def test_mapped_upstream_without_matching_tag_keeps_packaging_link(self) -> None:
-        # curl tags releases as curl-8_23_0, so an exact 8.23.0 lookup misses.
-        parsed = parse_wud_text("curlimages/curl:8.22.0\n")
-        responses: dict[str, object] = {
-            "https://api.github.com/repos/curl/curl/releases/tags/v8.23.0": None,
-            "https://api.github.com/repos/curl/curl/releases/tags/8.23.0": None,
-            "https://api.github.com/repos/curl/curl": {
-                "html_url": "https://github.com/curl/curl",
-            },
-        }
+    def test_mapped_upstream_matches_upstream_tag_format_and_keeps_packaging_link(
+        self,
+    ) -> None:
+        # Both upstreams tag releases in their own format, so the exact lookup
+        # misses and the release list is matched by version instead.
+        cases = [
+            (
+                "curlimages/curl:8.22.0",
+                "8.23.0",
+                "curl/curl",
+                "curl-8_23_0",
+                "https://github.com/curl/curl-container",
+            ),
+            (
+                "nginxinc/nginx-unprivileged:1.29.3",
+                "1.29.4",
+                "nginx/nginx",
+                "release-1.29.4",
+                "https://github.com/nginxinc/docker-nginx-unprivileged",
+            ),
+        ]
+        for image, target_tag, repo, release_tag, packaging_url in cases:
+            with self.subTest(image=image):
+                parsed = parse_wud_text(f"{image}\n")
+                api = f"https://api.github.com/repos/{repo}"
+                responses: dict[str, object] = {
+                    f"{api}/releases/tags/v{target_tag}": None,
+                    f"{api}/releases/tags/{target_tag}": None,
+                    f"{api}/releases?per_page=100": [_release(repo, release_tag)],
+                }
 
-        with open_db(":memory:") as conn:
-            init_db(conn)
-            items = refresh_release_notes(
-                conn,
-                parsed.targets,
-                CHECKED_IN_ENV,
-                client=GitHubClient(fetch_json=lambda url: responses[url]),
-                source_resolver=lambda _target: "https://github.com/curl/curl-container",
-                target_tag_resolver=lambda _target: "8.23.0",
-            )
+                with open_db(":memory:") as conn:
+                    init_db(conn)
+                    items = refresh_release_notes(
+                        conn,
+                        parsed.targets,
+                        CHECKED_IN_ENV,
+                        client=GitHubClient(fetch_json=responses.__getitem__),
+                        source_resolver=lambda _target, url=packaging_url: url,
+                        target_tag_resolver=lambda _target, tag=target_tag: tag,
+                    )
 
-        self.assertEqual(items[0].status, "not_found")
-        self.assertEqual(items[0].upstream_repo, "curl/curl")
-        self.assertEqual(
-            [(link.kind, link.url) for link in items[0].links],
-            [
-                ("github_project", "https://github.com/curl/curl"),
-                ("packaging_repo", "https://github.com/curl/curl-container"),
-            ],
-        )
+                self.assertEqual(items[0].status, "ready")
+                self.assertEqual(items[0].upstream_repo, repo)
+                self.assertEqual(items[0].release_tag, release_tag)
+                self.assertEqual(
+                    [(link.kind, link.url) for link in items[0].links],
+                    [
+                        (
+                            "github_release",
+                            f"https://github.com/{repo}/releases/tag/{release_tag}",
+                        ),
+                        ("packaging_repo", packaging_url),
+                    ],
+                )
 
     def test_link_only_upstream_needs_no_network_or_cache(self) -> None:
         parsed = parse_wud_text("postgres:17.2\n")

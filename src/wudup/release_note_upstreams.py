@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .images import image_repo_ref
 from .release_note_models import ReleaseNoteContext, ReleaseNoteInfo, ReleaseNoteLink
-from .release_note_providers import GITHUB_REPO_RE, _classify_context
+from .release_note_providers import GITHUB_REPO_RE, _classify_context, read_map_file
 
 RELEASE_NOTE_UPSTREAM_MAP_FILENAME = "release-note-upstreams.txt"
 LINK_ONLY_PROVIDER = "link"
@@ -48,11 +48,14 @@ def load_release_note_upstream_map(
     """Return the first map file found; invalid lines are skipped.
 
     ``tests/test-release-note-upstreams-map.sh`` rejects invalid lines in the
-    checked-in file, so skipping here only affects hand-edited copies."""
+    checked-in file, so skipping here only affects hand-edited copies. A file
+    that cannot be read is skipped with a warning and the next path is used."""
 
     for path in _map_paths(environ):
         if path.is_file():
-            return parse_release_note_upstream_map(path.read_text(encoding="utf-8"))
+            text = read_map_file(path)
+            if text is not None:
+                return parse_release_note_upstream_map(text)
     return {}
 
 

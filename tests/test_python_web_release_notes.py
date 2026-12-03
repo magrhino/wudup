@@ -455,6 +455,7 @@ def test_release_notes_refresh_requires_mutations(
 
 def test_release_notes_refresh_works_when_mutations_are_enabled(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     wud_file = tmp_path / "state" / "images.todo"
     client = _client(
@@ -466,6 +467,19 @@ def test_release_notes_refresh_works_when_mutations_are_enabled(
     )
     # busybox has no release-note upstream map entry, so no GitHub lookup runs.
     wud_file.write_text("docker.io/library/busybox:latest\n", encoding="utf-8")
+    real_refresh = release_notes_module.refresh_release_notes
+    refreshed_images: list[list[str]] = []
+
+    def spy_refresh_release_notes(conn, targets, environ, **kwargs):
+        targets = list(targets)
+        refreshed_images.append([target.first for target in targets])
+        return real_refresh(conn, targets, environ, **kwargs)
+
+    monkeypatch.setattr(
+        release_notes_module,
+        "refresh_release_notes",
+        spy_refresh_release_notes,
+    )
 
     response = client.post(
         "/api/v1/release-notes/refresh",
@@ -473,6 +487,8 @@ def test_release_notes_refresh_works_when_mutations_are_enabled(
     )
 
     assert response.status_code == 200
+    # The route must run a real refresh, not return cached placeholders.
+    assert refreshed_images == [["docker.io/library/busybox:latest"]]
     body = response.json()
     assert body["enabled"] is True
     assert body["notifications_enabled"] is False

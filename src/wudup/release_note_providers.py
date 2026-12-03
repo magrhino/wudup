@@ -595,12 +595,30 @@ def _markdown_bullet(value: str) -> bool:
     return bool(re.match(r"^[*+•-]\s+", value))
 
 
+def read_map_file(path: Path) -> str | None:
+    """Return a map file's text, or None with a warning when it cannot be read."""
+
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        LOGGER.warning(
+            "Skipping release-note map %s because it could not be read as UTF-8 "
+            "text. Fix or remove the file to use it. (%s)",
+            path,
+            exc,
+        )
+        return None
+
+
 def _load_upstream_map(environ: Mapping[str, str]) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for path in _upstream_map_paths(environ):
         if not path.is_file():
             continue
-        for line in path.read_text(encoding="utf-8").splitlines():
+        text = read_map_file(path)
+        if text is None:
+            continue
+        for line in text.splitlines():
             stripped = line.strip()
             if not stripped or stripped.startswith("#") or ":" not in stripped:
                 continue

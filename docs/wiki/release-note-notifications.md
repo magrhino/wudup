@@ -197,9 +197,9 @@ link-only entry is shown as an `Upstream release notes` link without a GitHub
 lookup.
 
 WUDup looks for a GitHub release whose tag matches the image tag (`2.11.9` or
-`v2.11.9`). Upstreams that tag releases differently, such as `nginx/nginx`
-(`release-1.29.4`) or `curl/curl` (`curl-8_23_0`), show the project link until
-tag matching supports their scheme.
+`v2.11.9`). When none does, it matches the upstream's recent releases by
+version, so `nginx/nginx` (`release-1.29.4`) and `curl/curl` (`curl-8_23_0`)
+still resolve. If no release matches, WUDup shows the project link.
 
 To change the map, add a sorted entry and run
 `tests/test-release-note-upstreams-map.sh`. LinuxServer.io images use
