@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -110,6 +111,58 @@ class DependencyAutomergeWorkflowTests(unittest.TestCase):
         collaborator = self._verified_commit("maintainer")
         self.assertTrue(self._jq_accepts(program, [[valid]]))
         self.assertFalse(self._jq_accepts(program, [[valid, collaborator]]))
+
+    @staticmethod
+    def _codeowners_for(path: str, text: str | None = None) -> list[str]:
+        """Return the owners GitHub applies to a repo path: the last matching rule wins."""
+        if text is None:
+            text = (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8")
+        owners: list[str] = []
+        for line in text.splitlines():
+            fields = line.split("#", 1)[0].split()
+            if not fields:
+                continue
+            pattern, rule_owners = fields[0], fields[1:]
+            anchored = pattern.startswith("/") or "/" in pattern.rstrip("/")
+            body = pattern.strip("/")
+            if pattern.endswith("/"):
+                candidates = [path] if anchored else [
+                    "/".join(path.split("/")[i:]) for i in range(path.count("/") + 1)
+                ]
+                matched = any(c.startswith(body + "/") for c in candidates)
+            elif anchored:
+                matched = fnmatchcase(path, body) or path.startswith(body + "/")
+            else:
+                matched = any(fnmatchcase(part, body) for part in path.split("/"))
+            if matched:
+                owners = rule_owners
+        return owners
+
+    def test_codeowners_gate_workflows_but_not_dockerfile(self) -> None:
+        # Branch protection requires code-owner review, and the auto-merge
+        # workflow only merges clean PRs: an owned Dockerfile would leave every
+        # Renovate PR waiting for a manual approval. Check the owners GitHub
+        # would apply, so a broader glob or an owner-less rule cannot slip by.
+        self.assertEqual(self._codeowners_for("Dockerfile"), [])
+        for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            path = workflow.relative_to(ROOT).as_posix()
+            with self.subTest(path=path):
+                owners = self._codeowners_for(path)
+                self.assertTrue(owners)
+                self.assertTrue(all(o.startswith("@") and len(o) > 1 for o in owners))
+
+    def test_codeowners_matcher_follows_last_match_rules(self) -> None:
+        cases = {
+            "* @all\n": ("Dockerfile", ["@all"]),
+            "/Docker* @a\n": ("Dockerfile", ["@a"]),
+            "/.github/workflows/ @a\n/.github/workflows/\n": (".github/workflows/ci.yml", []),
+            "/.github/ @a\n/bin/ @b\n": (".github/workflows/ci.yml", ["@a"]),
+            "workflows/ @a\n": (".github/workflows/ci.yml", ["@a"]),
+            "/src/ @a\n": ("Dockerfile", []),
+        }
+        for text, (path, expected) in cases.items():
+            with self.subTest(rules=text):
+                self.assertEqual(self._codeowners_for(path, text), expected)
 
     def test_no_workflow_uses_pull_request_target(self) -> None:
         # GitHub blocks pull_request_target on public repositories by default,
