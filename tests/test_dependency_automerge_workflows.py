@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -84,7 +85,8 @@ class DependencyAutomergeWorkflowTests(unittest.TestCase):
     def test_candidate_workflow_is_read_only_and_verifies_bots(self) -> None:
         workflow, text = self._workflow(CANDIDATE_WORKFLOW)
 
-        self.assertIn("pull_request_target", workflow["on"])
+        self.assertIn("pull_request", workflow["on"])
+        self.assertNotIn("pull_request_target", workflow["on"])
         self.assertTrue(
             all(permission == "read" for permission in workflow["permissions"].values())
         )
@@ -109,6 +111,142 @@ class DependencyAutomergeWorkflowTests(unittest.TestCase):
         collaborator = self._verified_commit("maintainer")
         self.assertTrue(self._jq_accepts(program, [[valid]]))
         self.assertFalse(self._jq_accepts(program, [[valid, collaborator]]))
+
+    @staticmethod
+    def _codeowners_for(path: str, text: str | None = None) -> list[str]:
+        """Return the owners GitHub applies to a repo path: the last matching rule wins."""
+        if text is None:
+            text = (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8")
+        owners: list[str] = []
+        for line in text.splitlines():
+            fields = line.split("#", 1)[0].split()
+            if not fields:
+                continue
+            pattern, rule_owners = fields[0], fields[1:]
+            anchored = pattern.startswith("/") or "/" in pattern.rstrip("/")
+            body = pattern.strip("/")
+            if pattern.endswith("/"):
+                candidates = [path] if anchored else [
+                    "/".join(path.split("/")[i:]) for i in range(path.count("/") + 1)
+                ]
+                matched = any(c.startswith(body + "/") for c in candidates)
+            elif anchored:
+                matched = fnmatchcase(path, body) or path.startswith(body + "/")
+            else:
+                matched = any(fnmatchcase(part, body) for part in path.split("/"))
+            if matched:
+                owners = rule_owners
+        return owners
+
+    def test_codeowners_gate_workflows_but_not_dockerfile(self) -> None:
+        # Branch protection requires code-owner review, and the auto-merge
+        # workflow only merges clean PRs: an owned Dockerfile would leave every
+        # Renovate PR waiting for a manual approval. Check the owners GitHub
+        # would apply, so a broader glob or an owner-less rule cannot slip by.
+        self.assertEqual(self._codeowners_for("Dockerfile"), [])
+        for workflow in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            path = workflow.relative_to(ROOT).as_posix()
+            with self.subTest(path=path):
+                owners = self._codeowners_for(path)
+                self.assertTrue(owners)
+                self.assertTrue(all(o.startswith("@") and len(o) > 1 for o in owners))
+
+    def test_codeowners_matcher_follows_last_match_rules(self) -> None:
+        cases = {
+            "* @all\n": ("Dockerfile", ["@all"]),
+            "/Docker* @a\n": ("Dockerfile", ["@a"]),
+            "/.github/workflows/ @a\n/.github/workflows/\n": (".github/workflows/ci.yml", []),
+            "/.github/ @a\n/bin/ @b\n": (".github/workflows/ci.yml", ["@a"]),
+            "workflows/ @a\n": (".github/workflows/ci.yml", ["@a"]),
+            "/src/ @a\n": ("Dockerfile", []),
+        }
+        for text, (path, expected) in cases.items():
+            with self.subTest(rules=text):
+                self.assertEqual(self._codeowners_for(path, text), expected)
+
+    def test_no_workflow_uses_pull_request_target(self) -> None:
+        # GitHub blocks pull_request_target on public repositories by default,
+        # so a workflow using it never starts.
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            with self.subTest(workflow=path.name):
+                workflow, _ = self._workflow(path)
+                self.assertNotIn("pull_request_target", workflow["on"])
+
+    def test_release_please_runs_share_one_concurrency_group(self) -> None:
+        # A pull_request run's ref is the PR merge ref, so a ref-based group
+        # would let the merged-PR fallback overlap a push run on main.
+        workflow, _ = self._workflow(ROOT / ".github/workflows/release-please.yml")
+        self.assertEqual(workflow["concurrency"]["group"], "${{ github.workflow }}")
+        self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+
+    def test_candidate_artifact_lookup_ignores_fork_runs(self) -> None:
+        _, text = self._workflow(PRIVILEGED_WORKFLOW)
+        match = re.search(
+            r'artifacts\?name=\$candidate_name&per_page=100" \|\n\s+jq -r \'([^\']+)\'',
+            text,
+        )
+        self.assertIsNotNone(match)
+
+        def artifact(run_id: int, head_repo: int, created: str) -> dict:
+            return {"expired": False, "created_at": created, "workflow_run": {
+                "id": run_id, "repository_id": 1, "head_repository_id": head_repo}}
+
+        # The real record sits on a later page behind newer fork artifacts.
+        pages = [
+            {"artifacts": [
+                artifact(8, 2, "2026-01-02T00:00:00Z"),
+                {**artifact(9, 1, "2026-01-03T00:00:00Z"), "expired": True},
+            ]},
+            {"artifacts": [artifact(7, 1, "2026-01-01T00:00:00Z")]},
+        ]
+        result = subprocess.run(
+            ["jq", "-r", match.group(1)], input=json.dumps(pages),
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "7")
+
+    def test_rebase_requests_only_for_dependabot_prs_behind_main(self) -> None:
+        workflow, _ = self._workflow(PRIVILEGED_WORKFLOW)
+        program = self._step(
+            workflow, "rebase-dependabot", "Rebase outdated Dependabot PRs"
+        )["run"]
+        # mergeStateStatus reads UNKNOWN right after a push, so it never matched.
+        self.assertNotIn("mergeStateStatus", program)
+        fake_gh = r'''
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+root = Path(os.environ["RUNNER_TEMP"])
+if args[:2] == ["pr", "list"]:
+    assert args[args.index("--author") + 1] == "dependabot[bot]"
+    assert args[args.index("--base") + 1] == "main"
+    print("5 " + "a" * 40)
+    print("6 " + "b" * 40)
+    print("7 " + "c" * 40)
+elif args[:2] == ["pr", "comment"]:
+    assert args[args.index("--body") + 1] == "@dependabot rebase"
+    with (root / "comments").open("a") as handle:
+        handle.write(args[2] + "\n")
+elif args[0] == "api" and "/compare/main..." in args[1]:
+    print({"a": "2", "b": "0", "c": "null"}[args[1][-1]])
+else:
+    raise AssertionError(args)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp) / "gh"
+            gh.write_text(f"#!{sys.executable}\n" + fake_gh, encoding="utf-8")
+            gh.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "-c", program],
+                env={**os.environ, "PATH": tmp + os.pathsep + os.environ["PATH"],
+                     "GH_REPO": "example/repo", "RUNNER_TEMP": tmp},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            comments = (Path(tmp) / "comments").read_text().split()
+            self.assertEqual(comments, ["5"])
 
     def test_renovate_marks_only_non_major_updates(self) -> None:
         config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
@@ -342,14 +480,24 @@ elif "/commits?" in path:
               "committer": {"login": "web-flow"},
               "commit": {"verification": {"verified": True, "reason": "valid"}}}]]
 elif "/artifacts?" in path:
-    print("99")
-    sys.exit(0)
+    assert "--paginate" in args and "--slurp" in args
+    artifact = {"expired": False, "created_at": "2026-01-01T00:00:00Z",
+                "workflow_run": {"id": 99, "repository_id": 1, "head_repository_id": 1}}
+    data = [{"artifacts": [artifact]}]
 elif path.endswith("dependency-automerge-candidate.yml"):
     print("10")
     sys.exit(0)
 elif path.endswith("/runs/99"):
     data = {"workflow_id": 10, "name": "dependency auto-merge candidate",
-            "event": "pull_request_target", "conclusion": "success"}
+            "event": "pull_request", "conclusion": "success", "head_sha": sha,
+            "head_repository": {"full_name": "example/repo"},
+            "repository": {"full_name": "example/repo"}}
+    if scenario == "fork-candidate":
+        data["head_repository"]["full_name"] = "fork/repo"
+    if scenario == "stale-candidate":
+        data["head_sha"] = "b" * 40
+    if scenario == "target-candidate":
+        data["event"] = "pull_request_target"
 elif "/workflows/" in path and "/runs?" in path:
     assert "head_sha=" + sha in path and "event=pull_request" in path
     name = path.split("/workflows/")[1].split("/")[0]
@@ -411,6 +559,7 @@ print(json.dumps(data))
             "skipped-core-2", "skipped-core-3",
             "retried-pass", "retried-failure", "cancelled-duplicate",
             "newer-failure-next-page",
+            "fork-candidate", "stale-candidate", "target-candidate",
         ]
         for scenario in cases:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as tmp:
