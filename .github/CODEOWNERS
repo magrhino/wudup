@@ -7,7 +7,6 @@
 /scripts/check_maintainability.py @magrhino
 
 /.dockerignore @magrhino
-/Dockerfile @magrhino
 /entrypoint.sh @magrhino
 /.trivyignore.yaml @magrhino
 /scripts/check_trivyignore.py @magrhino

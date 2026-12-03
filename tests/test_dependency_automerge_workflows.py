@@ -110,6 +110,18 @@ class DependencyAutomergeWorkflowTests(unittest.TestCase):
         self.assertTrue(self._jq_accepts(program, [[valid]]))
         self.assertFalse(self._jq_accepts(program, [[valid, collaborator]]))
 
+    def test_codeowners_gate_workflows_but_not_dockerfile(self) -> None:
+        # Branch protection requires code-owner review, and the auto-merge
+        # workflow only merges clean PRs: an owned Dockerfile would leave every
+        # Renovate PR waiting for a manual approval.
+        owned = {
+            line.split()[0]
+            for line in (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        }
+        self.assertNotIn("/Dockerfile", owned)
+        self.assertIn("/.github/workflows/", owned)
+
     def test_renovate_marks_only_non_major_updates(self) -> None:
         config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
         rules = config["packageRules"]
