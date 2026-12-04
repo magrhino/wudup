@@ -125,6 +125,47 @@ class ExtractChangelogSectionTests(unittest.TestCase):
                 self.assertIn("Exact release", section)
                 self.assertNotIn("Wrong section", section)
 
+    def test_prefers_release_heading_over_subsection_mentioning_it(self) -> None:
+        markdown = "## v2.0\n### Upgrading from v1.2\n- Breaking migration\n## v1.2\n- Bugfix"
+
+        self.assertEqual(extract_changelog_section(markdown, "v1.2"), "## v1.2\n- Bugfix")
+        self.assertIn(
+            "Named", extract_changelog_section("## Release v1.2\n\n- Named", "v1.2")
+        )
+
+    def test_ignores_headings_inside_fenced_code(self) -> None:
+        markdown = "\n".join(
+            [
+                "## v1.2",
+                "```sh",
+                "# Configuration",
+                "export FOO=1",
+                "```",
+                "~~~",
+                "## v1.2 example",
+                "~~~",
+                "- **Breaking**: later change",
+                "## v1.1",
+                "- Older",
+            ]
+        )
+
+        section = extract_changelog_section(markdown, "v1.2")
+
+        self.assertTrue(section.startswith("## v1.2\n```sh"))
+        self.assertIn("later change", section)
+        self.assertNotIn("Older", section)
+
+    def test_keeps_underscores_inside_version_tags(self) -> None:
+        self.assertEqual(
+            extract_changelog_section("## v12\n\n- Wrong\n\n## v1_2\n\n- Right", "v1_2"),
+            "## v1_2\n\n- Right",
+        )
+        self.assertIn(
+            "Emphasised",
+            extract_changelog_section("## _v1.2_\n\n- Emphasised", "v1.2"),
+        )
+
     def test_version_tag_matching_handles_hyphen_suffixes_and_long_tags(self) -> None:
         self.assertIn(
             "Hyphen suffix",

@@ -90,6 +90,29 @@ describe("release changelog store", () => {
     ).toBe(false);
   });
 
+  it("hides a browser-loaded changelog once the backend includes it", async () => {
+    mockReleaseChangelogFetch("- Loaded in the browser");
+    const store = useReleaseChangelogStore();
+    const note = githubReleaseNote();
+    await store.loadReleaseChangelog(note);
+    expect(store.releaseChangelogStateFor(note).status).toBe("ready");
+
+    const refreshed = {
+      ...note,
+      links: [
+        ...note.links,
+        {
+          label: "Changelog",
+          url: "https://github.com/t-mart/mousehole/blob/master/CHANGELOG.md",
+          kind: "changelog",
+        },
+      ],
+    };
+
+    expect(store.releaseChangelogStateFor(refreshed).status).toBe("idle");
+    expect(store.releaseChangelogCanLoad(refreshed)).toBe(false);
+  });
+
   it("loads release changelogs on demand", async () => {
     const fetchMock = mockReleaseChangelogFetch(
       "- **Breaking**: Live updates use Server-Sent Events instead of WebSockets.",

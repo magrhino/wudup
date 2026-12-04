@@ -31,6 +31,9 @@ CHANGELOG_THIN_BODY_MAX_CHARS = 200
 
 _MARKDOWN_LINK_RE = re.compile(r'\[([^\[\]\n]+)\]\(([^()\s]+)(?:\s+"[^"\n]*")?\)')
 _FORMATTING_RE = re.compile(r"[`*_~]+")
+# Emphasis markers, keeping underscores inside words such as ``v1_2``.
+_EMPHASIS_RE = re.compile(r"[`*~]+|(?<![0-9A-Za-z])_+|_+(?![0-9A-Za-z])", re.ASCII)
+_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
 _WHITESPACE_RE = re.compile(r"\s+")
 _VERSION_TAG_RE = re.compile(
     r"^\d+(?:[._]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$", re.ASCII
@@ -107,22 +110,44 @@ def extract_changelog_section(markdown: str, release_tag: str) -> str:
     """Return the Markdown section whose heading names the release tag."""
 
     lines = markdown.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    start = -1
-    start_level = 0
-    for index, line in enumerate(lines):
-        heading = _atx_heading(line)
-        if heading and _heading_matches_tag(heading[1], release_tag):
-            start, start_level = index, heading[0]
-            break
-    if start == -1:
+    headings = _markdown_headings(lines)
+    matches = [
+        (level, index)
+        for index, level, text in headings
+        if _heading_matches_tag(text, release_tag)
+    ]
+    if not matches:
         return ""
-    end = len(lines)
-    for index in range(start + 1, len(lines)):
-        heading = _atx_heading(lines[index])
-        if heading and heading[0] <= start_level:
-            end = index
-            break
+    # The outermost heading naming the version is the release entry; a deeper
+    # one such as "Upgrading from v1.2" under a later release only mentions it.
+    start_level, start = min(matches)
+    end = next(
+        (index for index, level, _text in headings if index > start and level <= start_level),
+        len(lines),
+    )
     return "\n".join(lines[start:end]).strip()
+
+
+def _markdown_headings(lines: list[str]) -> list[tuple[int, int, str]]:
+    """Return (line index, level, text) for ATX headings outside fenced code."""
+
+    headings: list[tuple[int, int, str]] = []
+    fence = ""
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        marker_match = _FENCE_RE.match(stripped)
+        marker = marker_match.group(1) if marker_match else ""
+        if fence:
+            if stripped == marker and marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = ""
+            continue
+        if marker:
+            fence = marker
+            continue
+        heading = _atx_heading(line)
+        if heading:
+            headings.append((index, heading[0], heading[1]))
+    return headings
 
 
 def fetch_changelog_text(url: str) -> str:
@@ -257,7 +282,7 @@ def _heading_matches_tag(heading: str, release_tag: str) -> bool:
 
 def _plain_markdown_text(value: str) -> str:
     labels = _MARKDOWN_LINK_RE.sub(lambda match: match.group(1), value)
-    return _WHITESPACE_RE.sub(" ", _FORMATTING_RE.sub("", labels)).strip()
+    return _WHITESPACE_RE.sub(" ", _EMPHASIS_RE.sub("", labels)).strip()
 
 
 def _tag_variants(release_tag: str) -> list[str]:
