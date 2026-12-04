@@ -31,15 +31,16 @@ UNMATCHED_HINT = (
     "Preflight found a matching running container, but its Docker Compose "
     "labels do not point to an active supported Compose file. Restore or "
     "rename the active Compose file, update discovery settings if the stack "
-    "moved, or remove the stale WUD line."
+    "moved, or remove the leftover container if the stack is intentionally gone."
 )
 GENERIC_UNMATCHED_MESSAGE = (
     "This pending update no longer matches any discovered Compose service."
 )
 GENERIC_UNMATCHED_HINT = (
     "Preflight did not find a matching Compose service or running Docker "
-    "container. Likely causes are service removal, image rename, or a tag "
-    "that was already applied."
+    "container. Likely causes are service removal, image rename, a tag "
+    "that was already applied, or a stopped one-off container that WUD still "
+    "reports."
 )
 GENERIC_UNMATCHED_FINDINGS = (
     "No discovered Compose service matched this pending line.",
@@ -48,16 +49,19 @@ GENERIC_UNMATCHED_FINDINGS = (
 GENERIC_UNMATCHED_POSSIBLE_REASONS = (
     "The Compose service was removed or renamed.",
     "The Compose image name changed.",
-    "The update tag was already applied and WUD left the old pending line behind.",
+    "The update tag was already applied and WUD has not rescanned since.",
+    "A stopped one-off container, such as one from docker compose run, still exists, so WUD keeps reporting it.",
 )
 GENERIC_UNMATCHED_RECOMMENDED_ACTIONS = (
-    "Remove the stale WUD line when the service is intentionally gone or already updated.",
-    "If the service should still be managed, update the WUD line or stack image to the current service/image name.",
+    "If the service is intentionally gone or the container was a one-off run, remove the leftover container, then use Rescan WUD.",
+    "If the update was already applied, use Rescan WUD to refresh its results.",
+    "If the service should still be managed, update the stack image to the current service/image name.",
+    "To keep one-off containers out of WUD, add the wud.watch=false label to those services.",
 )
 COMPOSE_LABEL_UNDISCOVERED_HINT = (
     "Preflight found a matching running container and active Compose labels, "
     "but Compose discovery did not include that stack. Check Docker base and "
-    "ignored paths before removing the WUD line."
+    "ignored paths before treating the stack as unmanaged."
 )
 COMPOSE_LABEL_UNDISCOVERED_POSSIBLE_REASONS = (
     "The stack moved outside the configured Docker base.",
@@ -67,7 +71,7 @@ COMPOSE_LABEL_UNDISCOVERED_POSSIBLE_REASONS = (
 COMPOSE_LABEL_UNDISCOVERED_RECOMMENDED_ACTIONS = (
     "Update Docker base or ignore paths so discovery includes the stack.",
     "Move the stack back under the discovered Docker base if it should be managed.",
-    "Remove the stale WUD line if the stack is intentionally unmanaged.",
+    "If WUDup should not manage the stack, add the wud.watch=false label to its services and recreate them so WUD stops reporting them.",
 )
 MATCHING_CONTAINER_UNLABELED_HINT = (
     "Preflight found a matching running container, but Docker did not report "
@@ -78,8 +82,8 @@ MATCHING_CONTAINER_UNLABELED_POSSIBLE_REASONS = (
     "Compose labels are missing or unavailable on the running container.",
 )
 MATCHING_CONTAINER_UNLABELED_RECOMMENDED_ACTIONS = (
-    "Inspect the container source before removing the line.",
-    "Remove the stale WUD line if this container should not be managed by WUDup.",
+    "Inspect where the container came from before changing it.",
+    "If WUDup should not manage this container, recreate it with the wud.watch=false label so WUD stops reporting it.",
 )
 
 
@@ -472,7 +476,7 @@ def _compose_label_diagnostic(
     recommended_actions = (
         "Restore or rename the active Compose file to a supported Compose filename.",
         "Update Docker base or ignore paths if the stack moved.",
-        "Remove the stale WUD line if the stack is intentionally gone.",
+        "If the stack is intentionally gone, remove its leftover containers, then use Rescan WUD.",
     )
     details = _stale_pending_assistant_details(
         preflight_findings=findings,

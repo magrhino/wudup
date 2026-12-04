@@ -32,7 +32,7 @@ const emit = defineEmits<{
         secondary
         :loading="loading"
         :disabled="disabled"
-        :title="disabledMessage || 'Scan every candidate image in the queue for known vulnerabilities.'"
+        :title="disabledMessage || 'Scan every candidate image in the queue for known vulnerabilities. Scan results and release advisories are evidence, not a guarantee that an update is safe.'"
         @click="emit('scan')"
       >
         <template #icon>

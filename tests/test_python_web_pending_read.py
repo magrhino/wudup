@@ -1469,9 +1469,21 @@ def test_pending_endpoint_reports_unmatched_grouping_items(tmp_path: Path) -> No
     assert "The Compose service was removed or renamed." in diagnostic["details"][
         "possible_reasons"
     ]
-    assert "Remove the stale WUD line" in " ".join(
-        diagnostic["details"]["recommended_actions"]
-    )
+    assert diagnostic["details"]["recommended_actions"] == [
+        (
+            "If the service is intentionally gone or the container was a one-off run, "
+            "remove the leftover container, then use Rescan WUD."
+        ),
+        "If the update was already applied, use Rescan WUD to refresh its results.",
+        (
+            "If the service should still be managed, update the stack image to the "
+            "current service/image name."
+        ),
+        (
+            "To keep one-off containers out of WUD, add the wud.watch=false label to "
+            "those services."
+        ),
+    ]
     _assert_pending_grouping_did_not_mutate(_fake_docker_calls(fake_root))
 
 
@@ -1586,9 +1598,14 @@ def test_pending_endpoint_diagnoses_undiscovered_active_compose_label_entry(
     assert "The stack is excluded by Compose ignore paths." in diagnostic["details"][
         "possible_reasons"
     ]
-    assert "Update Docker base or ignore paths so discovery includes the stack." in (
-        diagnostic["details"]["recommended_actions"]
-    )
+    assert diagnostic["details"]["recommended_actions"] == [
+        "Update Docker base or ignore paths so discovery includes the stack.",
+        "Move the stack back under the discovered Docker base if it should be managed.",
+        (
+            "If WUDup should not manage the stack, add the wud.watch=false label to its "
+            "services and recreate them so WUD stops reporting them."
+        ),
+    ]
 
 
 def test_pending_endpoint_groups_tag_updates_without_allowing_tag_updates(

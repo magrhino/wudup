@@ -37,6 +37,13 @@ export function usePendingRescan(options: UsePendingRescanOptions) {
     }
     return "";
   });
+  // Visible text, not a tooltip: disabled buttons cannot be focused or tapped to reveal a title.
+  const wudRescanBlockedNote = computed(() => {
+    if (auth.session?.mutations_enabled === false) {
+      return "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to rescan WUD, scan images, or apply updates.";
+    }
+    return wudRescanUnavailableMessage.value ? `Rescan unavailable: ${wudRescanUnavailableMessage.value}` : "";
+  });
   const wudMetadataUnavailableMessage = computed(() => {
     const status = updates.pending?.wud_api;
     if (!status) {
@@ -131,6 +138,7 @@ export function usePendingRescan(options: UsePendingRescanOptions) {
     selectedRescanDisabled,
     selectedRescanDisabledMessage,
     selectedRescanVisible,
+    wudRescanBlockedNote,
     wudRescanUnavailableMessage,
   };
 }

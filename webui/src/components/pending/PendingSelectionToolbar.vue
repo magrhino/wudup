@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Check, Play, RefreshCw, X } from "@lucide/vue";
 import { NButton, NFlex } from "naive-ui";
+import { computed } from "vue";
 
-defineProps<{
+import { pluralize } from "../../views/pending/utils";
+
+const props = defineProps<{
   batchSummaryLabel: string;
-  globalRescanDisabled: boolean;
   globalRescanDisabledMessage: string;
   groupingReady: boolean;
   hasSelectedTagUpdates: boolean;
@@ -29,66 +31,37 @@ defineProps<{
 
 const emit = defineEmits<{
   clearSelection: [];
-  rescanAll: [];
   rescanSelected: [];
   selectAll: [];
   startUpdate: [];
 }>();
+
+const queueCounts = computed(() => {
+  const parts = [
+    pluralize(props.stackCount, "stack"),
+    `${props.selectableCount} selectable`,
+    props.stoppedCount ? `${props.stoppedCount} stopped/unverified` : "",
+    props.snoozedCount ? `${props.snoozedCount} snoozed` : "",
+    props.unmatchedReviewCountLabel,
+  ].filter(Boolean);
+  return `${props.searchActive ? "Matching search: " : ""}${parts.join(" · ")}`;
+});
+// The global reason (read-only, WUD unavailable) is already on the page; show only selection-specific blockers.
+const selectedRescanBlocker = computed(() =>
+  props.selectedCount && !props.globalRescanDisabledMessage ? props.selectedRescanDisabledMessage : "",
+);
 </script>
 
 <template>
   <div v-if="pendingLoaded" class="selection-tools">
-    <details class="queue-tools">
-      <summary class="disclosure-summary disclosure-summary-triangle">
-        Queue tools
-      </summary>
-      <div class="queue-tools-content">
-        <p class="wrap-anywhere">
-          Pending counts entries from the active source before search. WUD detected
-          updates count container signals, which can map to the same pending entry
-          or multiple Compose services. These counts do not form a simple sum.
-        </p>
-        <p v-if="groupingReady" class="wrap-anywhere">
-          {{ stackCount }} stacks · {{ selectableCount }} selectable updates ·
-          {{ stoppedCount }} stopped/unverified · {{ snoozedCount }} snoozed
-          <template v-if="unmatchedReviewCountLabel"> · {{ unmatchedReviewCountLabel }}</template>.
-          {{ searchActive ? 'These counts reflect the current search.' : 'These counts cover the whole queue.' }}
-          Selectable means included by Select all; review still requires fresh WUD metadata.
-          Stopped/unverified services are excluded from bulk selection.
-          Needs review means no actionable Compose match; inspect those entries below.
-        </p>
-        <p v-else>Pending entries in source order. Compose grouping is unavailable; review checks the selected entries.</p>
-        <p>Select all replaces the selection with the visible selectable updates. Review includes hidden selections; Clear selection clears all selections.</p>
-        <n-flex class="pending-actions" align="center" :size="8">
-          <n-button
-            size="small"
-            secondary
-            :disabled="globalRescanDisabled"
-            :loading="loading"
-            :title="globalRescanDisabledMessage || 'Ask WUD to check registries for updates.'"
-            @click="emit('rescanAll')"
-          >
-            <template #icon><RefreshCw :size="16" /></template>
-            Rescan WUD
-          </n-button>
-          <n-button
-            v-if="selectedCount && selectedRescanVisible"
-            size="small"
-            secondary
-            :disabled="selectedRescanDisabled"
-            :loading="loading"
-            :title="selectedRescanDisabledMessage"
-            @click="emit('rescanSelected')"
-          >
-            <template #icon><RefreshCw :size="16" /></template>
-            Rescan selected in WUD
-          </n-button>
-        </n-flex>
-        <slot name="tools" />
-        <p v-if="globalRescanDisabledMessage">{{ globalRescanDisabledMessage }}</p>
-        <p v-if="selectedCount && selectedRescanDisabledMessage">{{ selectedRescanDisabledMessage }}</p>
-      </div>
-    </details>
+    <p
+      v-if="groupingReady"
+      class="queue-counts wrap-anywhere"
+      title="Select all adds the selectable updates. Stopped services and entries that need review are left out."
+    >
+      {{ queueCounts }}
+    </p>
+    <p v-else class="queue-counts wrap-anywhere">Compose grouping unavailable · entries in source order</p>
     <div class="selection-tools-actions">
       <slot name="scan" />
       <n-button size="small" quaternary :disabled="!selectableCount" @click="emit('selectAll')">
@@ -107,11 +80,25 @@ const emit = defineEmits<{
       <span v-else class="wrap-anywhere">Review changes nothing.<span class="selection-helper-detail"> Apply follows in the plan.</span></span>
     </div>
     <n-flex class="pending-actions" align="center" :size="8">
+      <span v-if="selectedCount && selectedRescanVisible" :title="selectedRescanDisabledMessage || 'Ask WUD to check registries for the selected containers.'">
+        <n-button
+          size="small"
+          quaternary
+          :disabled="selectedRescanDisabled"
+          :loading="loading"
+          aria-label="Rescan selected in WUD"
+          @click="emit('rescanSelected')"
+        >
+          <template #icon><RefreshCw :size="16" /></template>
+          <span>Rescan<span class="selection-helper-detail"> selected in WUD</span></span>
+        </n-button>
+      </span>
       <n-button v-if="selectedCount" size="small" quaternary aria-label="Clear selection" @click="emit('clearSelection')">
         <template #icon><X :size="16" /></template>
         <span>Clear<span class="selection-helper-detail"> selection</span></span>
       </n-button>
       <n-button
+        class="review-selected-button"
         type="primary"
         size="small"
         :disabled="!selectedCount || updateSelectedDisabled"
@@ -123,6 +110,7 @@ const emit = defineEmits<{
       </n-button>
     </n-flex>
   </section>
+  <p v-if="pendingLoaded && selectedRescanBlocker" class="selection-warning">{{ selectedRescanBlocker }}</p>
   <p v-if="pendingLoaded && selectedMetadataWarning" class="selection-warning">{{ selectedMetadataWarning }}</p>
   <p v-if="pendingLoaded && hasSelectedTagUpdates" class="selection-warning">Tag rewrites are confirmed in review before Apply.</p>
 </template>
@@ -134,7 +122,7 @@ const emit = defineEmits<{
 
 .selection-tools {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -148,27 +136,14 @@ const emit = defineEmits<{
   min-width: 0;
 }
 
-.queue-tools {
+.queue-counts {
   min-width: 0;
   color: var(--color-muted-text);
   font-size: var(--text-metadata-size);
+  font-variant-numeric: tabular-nums;
 }
 
-.queue-tools summary {
-  width: fit-content;
-  min-height: 32px;
-  align-content: center;
-  cursor: pointer;
-}
-
-.queue-tools-content {
-  display: grid;
-  gap: 8px;
-  padding-block: 8px;
-  max-width: 75ch;
-}
-
-.queue-tools p,
+.queue-counts,
 .selection-warning {
   margin: 0;
 }
@@ -239,7 +214,7 @@ const emit = defineEmits<{
     flex-wrap: nowrap;
   }
 
-  .batch-action-bar .pending-actions :deep(.n-button:last-child) {
+  .batch-action-bar .pending-actions .review-selected-button {
     flex: 1;
     min-width: 0;
     white-space: normal;
@@ -250,8 +225,7 @@ const emit = defineEmits<{
   }
 
   .pending-actions :deep(.n-button),
-  .selection-tools :deep(.n-button),
-  .queue-tools summary {
+  .selection-tools :deep(.n-button) {
     min-height: var(--size-touch-target);
   }
 }
