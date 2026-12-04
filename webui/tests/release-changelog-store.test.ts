@@ -70,6 +70,26 @@ describe("release changelog store", () => {
     setActivePinia(createPinia());
   });
 
+  it("does not offer a changelog load when the backend already included it", () => {
+    const store = useReleaseChangelogStore();
+    const note = githubReleaseNote();
+
+    expect(store.releaseChangelogCanLoad(note)).toBe(true);
+    expect(
+      store.releaseChangelogCanLoad({
+        ...note,
+        links: [
+          ...note.links,
+          {
+            label: "Changelog",
+            url: "https://github.com/t-mart/mousehole/blob/master/CHANGELOG.md",
+            kind: "changelog",
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
   it("loads release changelogs on demand", async () => {
     const fetchMock = mockReleaseChangelogFetch(
       "- **Breaking**: Live updates use Server-Sent Events instead of WebSockets.",

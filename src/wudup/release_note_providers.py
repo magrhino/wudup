@@ -22,6 +22,10 @@ from .lsio_updates import (
     normalize_lsio_version,
     parse_lsio_tag,
 )
+from .release_note_changelog import (
+    changelog_section_for_release,
+    fetch_changelog_text,
+)
 from .release_note_models import (
     ReleaseNoteContext,
     ReleaseNoteInfo,
@@ -76,10 +80,17 @@ class GitHubClient:
         token: str = "",
         timeout: float = DEFAULT_GITHUB_TIMEOUT_SECONDS,
         fetch_json: Callable[[str], object] | None = None,
+        fetch_text: Callable[[str], str] | None = None,
     ) -> None:
         self.token = token
         self.timeout = timeout
         self._fetch_json = fetch_json
+        self._fetch_text = fetch_text
+
+    def get_text(self, url: str) -> str:
+        """Fetch a raw changelog file; the token is never sent to the raw host."""
+
+        return (self._fetch_text or fetch_changelog_text)(url)
 
     def get_json(self, url: str) -> object:
         if self._fetch_json is not None:
@@ -151,6 +162,25 @@ def _breaking_check_version(release_tag: str, repo: str) -> str:
     return release_tag_version(release_tag, repo) or release_tag
 
 
+def _release_body_with_changelog(
+    client: GitHubClient,
+    repo: str,
+    body: str,
+    release_tag: str,
+) -> tuple[str, list[ReleaseNoteLink]]:
+    """Append the linked changelog section when a release body only links to it."""
+
+    # Resolve get_text only when a changelog link is fetched, so release lookups
+    # that never reach a changelog work with any client exposing get_json.
+    section = changelog_section_for_release(
+        repo, body, release_tag, fetch_text=lambda url: client.get_text(url)
+    )
+    if section is None:
+        return body, []
+    combined = "\n\n".join(part for part in (body.strip(), section.body) if part)
+    return combined, [ReleaseNoteLink("Changelog", section.source_url, "changelog")]
+
+
 def _github_release_link_tag(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     if parsed.netloc.lower() != GITHUB_HOST:
@@ -181,8 +211,10 @@ def _fetch_github_release_note(
             links=[ReleaseNoteLink("GitHub project", project_url, "github_project")],
             refreshed_at=timestamp,
         )
-    body = str(release.get("body") or "")
     release_tag = str(release.get("tag_name") or "")
+    body, changelog_links = _release_body_with_changelog(
+        client, context.upstream_repo, str(release.get("body") or ""), release_tag
+    )
     breaking, reasons = detect_breaking(
         body,
         context.current_tag,
@@ -204,7 +236,8 @@ def _fetch_github_release_note(
                 "GitHub release",
                 str(release.get("html_url") or _github_url(context.upstream_repo)),
                 "github_release",
-            )
+            ),
+            *changelog_links,
         ],
         refreshed_at=timestamp,
         body=body,
@@ -275,8 +308,13 @@ def _fetch_lsio_release_note(
     )
     if upstream_release is None:
         return lsio_info
-    body = str(upstream_release.get("body") or "")
     release_tag = str(upstream_release.get("tag_name") or "")
+    body, changelog_links = _release_body_with_changelog(
+        client,
+        context.upstream_repo,
+        str(upstream_release.get("body") or ""),
+        release_tag,
+    )
     breaking, reasons = detect_breaking(
         "\n".join([body, lsio_body]),
         context.current_tag,
@@ -289,6 +327,7 @@ def _fetch_lsio_release_note(
             "github_release",
         )
     )
+    links.extend(changelog_links)
     return ReleaseNoteInfo(
         line_no=context.line_no,
         status="ready",

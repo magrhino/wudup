@@ -105,6 +105,10 @@ function releaseChangelogKeyFor(note: ReleaseNoteInfo | null): string {
 }
 
 function releaseChangelogCanLoad(note: ReleaseNoteInfo | null): boolean {
+  // The backend already appended the changelog section to the release body.
+  if (note?.links.some((link) => link.kind === "changelog")) {
+    return false;
+  }
   const link = releaseChangelogLinkFor(note);
   return Boolean(link && releaseChangelogKey(link));
 }

@@ -68,6 +68,16 @@ Available release, upstream, changelog, or project links use compact labels.
 Raw digests and full release bodies remain in WUDup details instead of the
 summary notification.
 
+Some projects publish a GitHub release whose body only links to a Markdown
+changelog, for example `[changelog](https://github.com/owner/app/blob/main/CHANGELOG.md)`.
+When the release body has little text of its own, WUDup fetches that file from
+`raw.githubusercontent.com` (HTTPS only, at most 512 KiB, 6-second timeout, no
+GitHub token) and appends the section whose heading names the release version.
+Breaking-change and security detection then read those changes, the summary
+gains a `changelog` link, and full-verbosity notifications include the section.
+If the file cannot be loaded or has no heading for the version, the release
+notes keep the GitHub release text and WUDup logs why.
+
 ## Security Evidence
 
 WUDup scans the resolved release title and body for bounded urgency signals,
