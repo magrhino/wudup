@@ -1,34 +1,64 @@
 const VERSION_TAG_PATTERN =
-  /^\d+(?:[._-]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$/;
+  /^\d+(?:[._]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$/;
+
+const FENCE_PATTERN = /^(`{3,}|~{3,})/;
+
+type MarkdownHeading = { index: number; level: number; text: string };
 
 export function extractChangelogSection(
   markdown: string,
   releaseTag: string,
 ): string {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
-  let startIndex = -1;
-  let startLevel = 0;
-  for (const [index, line] of lines.entries()) {
-    const heading = parseAtxHeading(line);
-    if (heading && headingMatchesTag(heading.text, releaseTag)) {
-      startIndex = index;
-      startLevel = heading.level;
-      break;
+  const headings = markdownHeadings(lines);
+  // The outermost heading naming the version is the release entry; a deeper
+  // one such as "Upgrading from v1.2" under a later release only mentions it.
+  let start: MarkdownHeading | null = null;
+  for (const heading of headings) {
+    if (
+      headingMatchesTag(heading.text, releaseTag) &&
+      (start === null || heading.level < start.level)
+    ) {
+      start = heading;
     }
   }
-  if (startIndex === -1) {
+  if (start === null) {
     return "";
   }
+  const { index: startIndex, level: startLevel } = start;
+  const endIndex =
+    headings.find(
+      (heading) => heading.index > startIndex && heading.level <= startLevel,
+    )?.index ?? lines.length;
+  return lines.slice(startIndex, endIndex).join("\n").trim();
+}
 
-  let endIndex = lines.length;
-  for (let index = startIndex + 1; index < lines.length; index += 1) {
-    const heading = parseAtxHeading(lines[index]);
-    if (heading && heading.level <= startLevel) {
-      endIndex = index;
-      break;
+function markdownHeadings(lines: string[]): MarkdownHeading[] {
+  const headings: MarkdownHeading[] = [];
+  let fence = "";
+  for (const [index, line] of lines.entries()) {
+    const stripped = line.trim();
+    const marker = FENCE_PATTERN.exec(stripped)?.[1] ?? "";
+    if (fence) {
+      if (
+        stripped === marker &&
+        marker.startsWith(fence[0]) &&
+        marker.length >= fence.length
+      ) {
+        fence = "";
+      }
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      continue;
+    }
+    const heading = parseAtxHeading(line);
+    if (heading) {
+      headings.push({ index, ...heading });
     }
   }
-  return lines.slice(startIndex, endIndex).join("\n").trim();
+  return headings;
 }
 
 function parseAtxHeading(
@@ -76,8 +106,9 @@ function headingMatchesTag(heading: string, releaseTag: string): boolean {
 }
 
 function plainMarkdownText(value: string): string {
+  // Drop emphasis markers but keep underscores inside words such as v1_2.
   return replaceMarkdownLinksWithLabels(value)
-    .replace(/[`*_~]+/g, "")
+    .replace(/[`*~]+|(?<![0-9A-Za-z])_+|_+(?![0-9A-Za-z])/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }

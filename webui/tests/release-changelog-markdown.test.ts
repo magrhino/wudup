@@ -102,6 +102,57 @@ describe("release changelog markdown sections", () => {
     expect(section).not.toContain("Wrong section");
   });
 
+  it("prefers the release heading over a subsection that mentions it", () => {
+    const markdown = [
+      "## v2.0",
+      "### Upgrading from v1.2",
+      "- Breaking migration",
+      "## v1.2",
+      "- Bugfix",
+    ].join("\n");
+
+    expect(extractChangelogSection(markdown, "v1.2")).toBe("## v1.2\n- Bugfix");
+    expect(extractChangelogSection("## Release v1.2\n\n- Named", "v1.2"))
+      .toContain("Named");
+  });
+
+  it("ignores headings inside fenced code", () => {
+    const markdown = [
+      "## v1.2",
+      "```sh",
+      "# Configuration",
+      "",
+      "export FOO=1",
+      "```",
+      "~~~",
+      "## v1.2 example",
+      "~~~",
+      "- **Breaking**: later change",
+      "## v1.1",
+      "- Older",
+    ].join("\n");
+
+    const section = extractChangelogSection(markdown, "v1.2");
+
+    expect(section.startsWith("## v1.2\n```sh")).toBe(true);
+    expect(section).toContain("later change");
+    expect(section).not.toContain("Older");
+  });
+
+  it("keeps underscores inside version tags while dropping emphasis", () => {
+    expect(extractChangelogSection("## v12\n\n- Wrong\n\n## v1_2\n\n- Right", "v1_2"))
+      .toBe("## v1_2\n\n- Right");
+    expect(extractChangelogSection("## _v1.2_\n\n- Emphasised", "v1.2"))
+      .toContain("Emphasised");
+  });
+
+  it("matches hyphen-suffixed version tags and rejects long non-versions", () => {
+    expect(extractChangelogSection("## 1.2-3a\n\n- Hyphen suffix", "v1.2-3a"))
+      .toContain("Hyphen suffix");
+    const longTag = `1${"-1".repeat(5000)}!`;
+    expect(extractChangelogSection("## 1.0\n\n- Old", longTag)).toBe("");
+  });
+
   it("does not match version headings with delimiter suffixes", () => {
     for (const suffix of [".1", "-rc.1", "+build", "/alpine", "_hotfix"]) {
       const markdown = [

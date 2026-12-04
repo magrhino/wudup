@@ -76,8 +76,9 @@ requests retain a warning and request details even when current health is good.
 Each candidate shows **Release notes** beside its target, outside **Details**.
 Release notes open directly in a compact panel with version, GitHub/source links,
 and breaking/security evidence. The release body is shown
-as text; **Read changelog** optionally loads a linked changelog. Source links stay
-available if changelog loading fails. When the release version does not match
+as text. When a release only links to a changelog file, WUDup includes that
+version's changelog section in the body; otherwise **Read changelog** optionally
+loads a linked changelog. Source links stay available if changelog loading fails. When the release version does not match
 the candidate tag, the row shows **Upstream notes for** the release version: the
 notes are general upstream information, not confirmation of what a mutable tag
 or digest contains. The release notes panel states whether the release matched

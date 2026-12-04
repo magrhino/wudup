@@ -18,6 +18,11 @@ export const useReleaseChangelogStore = defineStore("releaseChangelog", () => {
   function releaseChangelogStateFor(
     note: ReleaseNoteInfo | null,
   ): ReleaseChangelogState {
+    // A section loaded earlier in the browser would repeat the body the
+    // backend now includes, so it is no longer shown.
+    if (backendIncludesChangelog(note)) {
+      return IDLE_RELEASE_CHANGELOG;
+    }
     const key = releaseChangelogKeyFor(note);
     return key
       ? releaseChangelogs.value[key] ?? IDLE_RELEASE_CHANGELOG
@@ -105,8 +110,16 @@ function releaseChangelogKeyFor(note: ReleaseNoteInfo | null): string {
 }
 
 function releaseChangelogCanLoad(note: ReleaseNoteInfo | null): boolean {
+  if (backendIncludesChangelog(note)) {
+    return false;
+  }
   const link = releaseChangelogLinkFor(note);
   return Boolean(link && releaseChangelogKey(link));
+}
+
+// The backend appended the changelog section to the release body.
+function backendIncludesChangelog(note: ReleaseNoteInfo | null): boolean {
+  return Boolean(note?.links.some((link) => link.kind === "changelog"));
 }
 
 function releaseChangelogLinkFor(note: ReleaseNoteInfo | null): string {
