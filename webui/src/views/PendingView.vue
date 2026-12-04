@@ -635,7 +635,7 @@ onBeforeUnmount(() => {
         </p>
         <h2>{{ pendingHeadingText }}</h2>
         <p v-if="pendingLoaded && wudRescanBlockedNote" class="pending-rescan-note">
-          Rescan unavailable: {{ wudRescanBlockedNote }}
+          {{ wudRescanBlockedNote }}
         </p>
       </div>
       <n-flex align="center" :size="8">

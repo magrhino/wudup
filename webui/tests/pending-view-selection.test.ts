@@ -741,7 +741,9 @@ describe("pending view selection actions", () => {
     await rescanButton?.trigger("click");
 
     expect(wrapper.text()).toContain("Read-only");
-    expect(wrapper.find(".pending-rescan-note").exists()).toBe(false);
+    expect(wrapper.find(".pending-rescan-note").text()).toBe(
+      "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to rescan WUD, scan images, or apply updates.",
+    );
     expect(rescanPending).not.toHaveBeenCalled();
   });
 
@@ -761,6 +763,7 @@ describe("pending view selection actions", () => {
     expect(wrapper.text()).not.toContain(
       "Set WUD_WEB_MUTATIONS_ENABLED=true on the server to rescan WUD.",
     );
+    expect(wrapper.find(".pending-rescan-note").exists()).toBe(false);
     expect(rescanButton?.attributes("disabled")).toBeUndefined();
     await rescanButton?.trigger("click");
 

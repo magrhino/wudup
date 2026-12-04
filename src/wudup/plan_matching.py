@@ -71,7 +71,7 @@ COMPOSE_LABEL_UNDISCOVERED_POSSIBLE_REASONS = (
 COMPOSE_LABEL_UNDISCOVERED_RECOMMENDED_ACTIONS = (
     "Update Docker base or ignore paths so discovery includes the stack.",
     "Move the stack back under the discovered Docker base if it should be managed.",
-    "If WUDup should not manage the stack, add the wud.watch=false label to its services so WUD stops reporting them.",
+    "If WUDup should not manage the stack, add the wud.watch=false label to its services and recreate them so WUD stops reporting them.",
 )
 MATCHING_CONTAINER_UNLABELED_HINT = (
     "Preflight found a matching running container, but Docker did not report "
@@ -83,7 +83,7 @@ MATCHING_CONTAINER_UNLABELED_POSSIBLE_REASONS = (
 )
 MATCHING_CONTAINER_UNLABELED_RECOMMENDED_ACTIONS = (
     "Inspect where the container came from before changing it.",
-    "If WUDup should not manage this container, add the wud.watch=false label to it so WUD stops reporting it.",
+    "If WUDup should not manage this container, recreate it with the wud.watch=false label so WUD stops reporting it.",
 )
 
 
