@@ -98,6 +98,7 @@ const selectedRescanBlocker = computed(() =>
         <span>Clear<span class="selection-helper-detail"> selection</span></span>
       </n-button>
       <n-button
+        class="review-selected-button"
         type="primary"
         size="small"
         :disabled="!selectedCount || updateSelectedDisabled"
@@ -213,7 +214,7 @@ const selectedRescanBlocker = computed(() =>
     flex-wrap: nowrap;
   }
 
-  .batch-action-bar .pending-actions :deep(.n-button:last-child) {
+  .batch-action-bar .pending-actions .review-selected-button {
     flex: 1;
     min-width: 0;
     white-space: normal;
