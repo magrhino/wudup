@@ -10,6 +10,7 @@ the actual changes. Parsing is network-free; the provider supplies the fetch.
 
 from __future__ import annotations
 
+import http.client
 import logging
 import re
 import urllib.error
@@ -64,11 +65,13 @@ def changelog_section_for_release(
         return None
     try:
         markdown = (fetch_text or fetch_changelog_text)(raw_url)
-    except (OSError, ValueError, urllib.error.URLError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         LOGGER.warning(
             "Could not load the changelog linked from the %s release %s, so its "
-            "release notes show only the GitHub release text. WUDup retries on "
-            "the next release-note refresh. Detail: %s (%s)",
+            "release notes show only the GitHub release text. WUDup tries again "
+            "when these release notes are next fetched from GitHub: after their "
+            "cache expires, or right away on a forced refresh (POST "
+            "/api/v1/release-notes/refresh?force=true). Detail: %s (%s)",
             repo,
             release_tag,
             exc,
@@ -142,6 +145,10 @@ def fetch_changelog_text(url: str) -> str:
         data = response.read(CHANGELOG_MAX_BYTES + 1)
     if len(data) > CHANGELOG_MAX_BYTES:
         raise ValueError("changelog is larger than 512 KiB")
+    if length.isdigit() and len(data) < int(length):
+        raise ValueError(
+            f"changelog download ended early ({len(data)} of {length} bytes)"
+        )
     return data.decode("utf-8", errors="replace")
 
 
