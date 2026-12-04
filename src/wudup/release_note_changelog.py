@@ -138,7 +138,7 @@ def _markdown_headings(lines: list[str]) -> list[tuple[int, int, str]]:
         marker_match = _FENCE_RE.match(stripped)
         marker = marker_match.group(1) if marker_match else ""
         if fence:
-            if stripped == marker and marker[0] == fence[0] and len(marker) >= len(fence):
+            if stripped == marker and marker.startswith(fence[0]) and len(marker) >= len(fence):
                 fence = ""
             continue
         if marker:

@@ -42,7 +42,7 @@ function markdownHeadings(lines: string[]): MarkdownHeading[] {
     if (fence) {
       if (
         stripped === marker &&
-        marker[0] === fence[0] &&
+        marker.startsWith(fence[0]) &&
         marker.length >= fence.length
       ) {
         fence = "";

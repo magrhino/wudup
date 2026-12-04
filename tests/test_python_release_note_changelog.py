@@ -139,6 +139,7 @@ class ExtractChangelogSectionTests(unittest.TestCase):
                 "## v1.2",
                 "```sh",
                 "# Configuration",
+                "",
                 "export FOO=1",
                 "```",
                 "~~~",
