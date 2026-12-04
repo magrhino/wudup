@@ -83,9 +83,13 @@ For larger runs it shows the exact record count and asks you to open the run for
 verification, without claiming that a partial set was verified. Full run detail
 retains all records. These reads do not initiate new Docker or health checks.
 
-**Queue details and actions** explains count scopes and contains WUD rescans.
-The WebUI does not remove pending entries. Unmatched entries stay listed with
-diagnostics until WUD stops reporting them.
+**Rescan WUD** sits beside the pending count; with updates selected, the
+selection bar also offers **Rescan selected in WUD**. A one-line summary above
+the queue counts stacks, selectable updates, stopped/unverified and snoozed
+services, and entries that need review. The WebUI does not remove pending entries. Unmatched entries
+stay listed with diagnostics until WUD stops reporting them: remove a leftover
+container (for example an exited one-off run), then rescan WUD. Label one-off
+services `wud.watch=false` to keep them out of WUD.
 Search narrows the visible queue; hidden selections still
 participate in review. **Select all** replaces the selection with the currently
 visible selectable updates; **Clear selection** clears hidden selections too.

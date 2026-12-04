@@ -132,7 +132,7 @@ export const stalePendingPossibleReasons = [
 export const stalePendingRecommendedActions = [
   "Restore or rename the active Compose file to a supported Compose filename.",
   "Update Docker base or ignore paths if the stack moved.",
-  "Remove the stale WUD line if the stack is intentionally gone.",
+  "If the stack is intentionally gone, remove its leftover containers, then use Rescan WUD.",
 ];
 
 export function unmatchedPendingItem() {

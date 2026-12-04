@@ -980,9 +980,7 @@ test("selection toolbar stays compact without hiding selection scope or actions"
     await page.keyboard.press("Enter");
     await expect(review).toBeDisabled();
     await expect(toolbar).not.toContainText("hidden by search");
-    await page.getByText("Queue tools", { exact: true }).click();
     await expect(page.getByRole("button", { name: "Rescan WUD", exact: true })).toBeVisible();
-    await page.getByText("Queue tools", { exact: true }).click();
     await page.getByRole("textbox", { name: "Search pending updates" }).fill("");
   }
   expect(state.calls.some((call) => call.path === "/api/v1/plans/apply")).toBe(false);

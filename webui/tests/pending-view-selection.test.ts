@@ -157,7 +157,8 @@ describe("pending view selection actions", () => {
     await wrapper.findAll("button").find((button) => button.text().includes("Clear selection"))!.trigger("click");
     expect(review().text()).toBe("Review selected (0)");
     expect(review().attributes("disabled")).toBeDefined();
-    expect(wrapper.find(".queue-tools").text()).toContain("These counts do not form a simple sum");
+    expect(wrapper.find(".queue-counts").text()).toContain("selectable");
+    expect(wrapper.find(".queue-counts").text()).not.toContain("Matching search");
   });
 
   it("keeps updates with stopped effective services out of bulk selection", async () => {
@@ -584,13 +585,12 @@ describe("pending view selection actions", () => {
     return { pinia, updates };
   }
 
-  it("shows the candidate scan action and status once outside queue tools", () => {
+  it("shows the candidate scan action and status once", () => {
     const { pinia } = scannedQueue(["not_scanned", "not_scanned"]);
     const wrapper = mountPendingView(pinia);
 
     const controls = wrapper.find(".candidate-scan-controls");
     expect(controls.exists()).toBe(true);
-    expect(wrapper.find(".queue-tools .candidate-scan-controls").exists()).toBe(false);
     expect(controls.text()).toContain("No candidate scans yet");
     expect(controls.find('[aria-live="polite"]').text()).toBe("No candidate scans yet");
     expect(controls.text()).toContain("Scan candidate images");
@@ -741,6 +741,7 @@ describe("pending view selection actions", () => {
     await rescanButton?.trigger("click");
 
     expect(wrapper.text()).toContain("Read-only");
+    expect(wrapper.find(".pending-rescan-note").exists()).toBe(false);
     expect(rescanPending).not.toHaveBeenCalled();
   });
 
@@ -781,7 +782,9 @@ describe("pending view selection actions", () => {
     const rescanPending = vi.spyOn(updates, "rescanPending");
     const wrapper = mountPendingView(pinia);
 
-    expect(wrapper.text()).toContain("WUD API is unavailable: connection refused");
+    expect(wrapper.find(".pending-rescan-note").text()).toBe(
+      "Rescan unavailable: WUD API is unavailable: connection refused",
+    );
     const rescanButton = wrapper
       .findAll("button")
       .find((button) => button.text().includes("Rescan WUD"));

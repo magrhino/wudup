@@ -1469,9 +1469,11 @@ def test_pending_endpoint_reports_unmatched_grouping_items(tmp_path: Path) -> No
     assert "The Compose service was removed or renamed." in diagnostic["details"][
         "possible_reasons"
     ]
-    assert "Remove the stale WUD line" in " ".join(
-        diagnostic["details"]["recommended_actions"]
-    )
+    recommended_actions = " ".join(diagnostic["details"]["recommended_actions"])
+    assert "remove the leftover container" in recommended_actions
+    assert "use Rescan WUD" in recommended_actions
+    assert "wud.watch=false" in recommended_actions
+    assert "WUD line" not in recommended_actions
     _assert_pending_grouping_did_not_mutate(_fake_docker_calls(fake_root))
 
 

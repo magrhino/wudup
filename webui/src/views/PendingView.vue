@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { RefreshCw } from "@lucide/vue";
 import {
   NAlert,
   NButton,
@@ -213,6 +214,7 @@ const {
   selectedRescanDisabled,
   selectedRescanDisabledMessage,
   selectedRescanVisible,
+  wudRescanBlockedNote,
   wudRescanUnavailableMessage,
 } = usePendingRescan({
   pendingItems,
@@ -632,8 +634,23 @@ onBeforeUnmount(() => {
           {{ pendingSourceDisplay }}
         </p>
         <h2>{{ pendingHeadingText }}</h2>
+        <p v-if="pendingLoaded && wudRescanBlockedNote" class="pending-rescan-note">
+          Rescan unavailable: {{ wudRescanBlockedNote }}
+        </p>
       </div>
       <n-flex align="center" :size="8">
+        <span v-if="pendingLoaded" :title="wudRescanUnavailableMessage || 'Ask WUD to check registries for updates.'">
+          <n-button
+            size="small"
+            secondary
+            :disabled="globalRescanDisabled"
+            :loading="updates.loading"
+            @click="rescanAllPending"
+          >
+            <template #icon><RefreshCw :size="16" /></template>
+            Rescan WUD
+          </n-button>
+        </span>
         <n-tag size="small" :type="mutationStateType">{{ mutationStateLabel }}</n-tag>
       </n-flex>
     </div>
@@ -738,7 +755,6 @@ onBeforeUnmount(() => {
 
     <PendingSelectionToolbar
       :batch-summary-label="batchSummaryLabel"
-      :global-rescan-disabled="globalRescanDisabled"
       :global-rescan-disabled-message="wudRescanUnavailableMessage"
       :grouping-ready="groupingReady"
       :has-selected-tag-updates="selectedHasTagUpdates"
@@ -762,7 +778,6 @@ onBeforeUnmount(() => {
       :update-selected-disabled="updateSelectedDisabled"
       :update-selected-button-label="updateSelectedButtonLabel"
       @clear-selection="clearSelection"
-      @rescan-all="rescanAllPending"
       @rescan-selected="rescanSelectedPending"
       @select-all="selectAllVisible"
       @start-update="startSelectedUpdate"
@@ -779,9 +794,6 @@ onBeforeUnmount(() => {
           :summary-type="securityScanSummaryType"
           @scan="refreshSecurityScans"
         />
-      </template>
-      <template #tools>
-        <p>Release advisory evidence and candidate-image scans are separate checks. Neither guarantees an update is safe.</p>
       </template>
     </PendingSelectionToolbar>
 
@@ -978,6 +990,12 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+}
+
+.pending-rescan-note {
+  margin: 4px 0 0;
+  color: var(--color-muted-text);
+  font-size: var(--text-metadata-size);
 }
 
 .pending-loading-state {

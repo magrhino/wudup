@@ -37,6 +37,10 @@ export function usePendingRescan(options: UsePendingRescanOptions) {
     }
     return "";
   });
+  // Read-only mode already has its own tag beside the rescan button; spell out every other blocker.
+  const wudRescanBlockedNote = computed(() =>
+    auth.session?.mutations_enabled === false ? "" : wudRescanUnavailableMessage.value,
+  );
   const wudMetadataUnavailableMessage = computed(() => {
     const status = updates.pending?.wud_api;
     if (!status) {
@@ -131,6 +135,7 @@ export function usePendingRescan(options: UsePendingRescanOptions) {
     selectedRescanDisabled,
     selectedRescanDisabledMessage,
     selectedRescanVisible,
+    wudRescanBlockedNote,
     wudRescanUnavailableMessage,
   };
 }

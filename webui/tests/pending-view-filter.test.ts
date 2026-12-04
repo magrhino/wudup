@@ -265,7 +265,7 @@ describe("pending view search filter", () => {
       "1 selected update hidden by search; included in review.",
     );
     expect(wrapper.text()).toContain("Review selected (");
-    expect(wrapper.find(".queue-tools").text()).toContain("These counts reflect the current search.");
+    expect(wrapper.find(".queue-counts").text()).toMatch(/^Matching search: /);
     const createPlan = vi.spyOn(updates, "createPlan").mockResolvedValue();
     await wrapper.findAll("button").find((button) => button.text().includes("Review selected (1)"))!.trigger("click");
     expect(createPlan.mock.calls[0]?.[0]).toEqual([1]);
