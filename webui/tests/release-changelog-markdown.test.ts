@@ -102,6 +102,13 @@ describe("release changelog markdown sections", () => {
     expect(section).not.toContain("Wrong section");
   });
 
+  it("matches hyphen-suffixed version tags and rejects long non-versions", () => {
+    expect(extractChangelogSection("## 1.2-3a\n\n- Hyphen suffix", "v1.2-3a"))
+      .toContain("Hyphen suffix");
+    const longTag = `1${"-1".repeat(5000)}!`;
+    expect(extractChangelogSection("## 1.0\n\n- Old", longTag)).toBe("");
+  });
+
   it("does not match version headings with delimiter suffixes", () => {
     for (const suffix of [".1", "-rc.1", "+build", "/alpine", "_hotfix"]) {
       const markdown = [

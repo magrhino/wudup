@@ -1,5 +1,5 @@
 const VERSION_TAG_PATTERN =
-  /^\d+(?:[._-]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$/;
+  /^\d+(?:[._]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$/;
 
 export function extractChangelogSection(
   markdown: string,

@@ -33,7 +33,7 @@ _MARKDOWN_LINK_RE = re.compile(r'\[([^\[\]\n]+)\]\(([^()\s]+)(?:\s+"[^"\n]*")?\)
 _FORMATTING_RE = re.compile(r"[`*_~]+")
 _WHITESPACE_RE = re.compile(r"\s+")
 _VERSION_TAG_RE = re.compile(
-    r"^\d+(?:[._-]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$", re.ASCII
+    r"^\d+(?:[._]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$", re.ASCII
 )
 _TAG_CHAR_RE = re.compile(r"[0-9A-Za-z._+/-]", re.ASCII)
 _HEADING_WHITESPACE = " \t\n\r\f\v"
@@ -172,7 +172,12 @@ class _RawGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def _thin_release_body(release_body: str) -> bool:
-    text = _MARKDOWN_LINK_RE.sub("", release_body)
+    # Link labels are part of the release's own notes; only changelog links
+    # are dropped, so a link-only release still counts as thin.
+    text = _MARKDOWN_LINK_RE.sub(
+        lambda match: "" if _changelog_label(match.group(1)) else match.group(1),
+        release_body,
+    )
     return len(_WHITESPACE_RE.sub(" ", text).strip()) <= CHANGELOG_THIN_BODY_MAX_CHARS
 
 

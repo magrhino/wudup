@@ -125,6 +125,14 @@ class ExtractChangelogSectionTests(unittest.TestCase):
                 self.assertIn("Exact release", section)
                 self.assertNotIn("Wrong section", section)
 
+    def test_version_tag_matching_handles_hyphen_suffixes_and_long_tags(self) -> None:
+        self.assertIn(
+            "Hyphen suffix",
+            extract_changelog_section("## 1.2-3a\n\n- Hyphen suffix", "v1.2-3a"),
+        )
+        long_tag = "1" + "-1" * 5000 + "!"
+        self.assertEqual(extract_changelog_section("## 1.0\n\n- Old", long_tag), "")
+
     def test_keeps_subheadings_and_returns_empty_when_missing(self) -> None:
         markdown = "## v2.0.0\n\n### Fixed\n\n- Bug\n\n## v1.9.0\n\n- Old"
 
@@ -149,11 +157,27 @@ class ChangelogSectionForReleaseTests(unittest.TestCase):
 
         self.assertEqual(calls, [CHANGELOG_RAW])
         assert section is not None
+        self.assertTrue(section.body.startswith("## [v0.5.0]"))
         self.assertIn("Docker secrets support", section.body)
+        self.assertNotIn("Future work", section.body)
+        self.assertNotIn("Older release", section.body)
         self.assertEqual(section.source_url, CHANGELOG_BLOB)
 
     def test_skips_fetch_when_release_body_has_its_own_notes(self) -> None:
         body = f"{'Fixed many things in this release. ' * 10}\n\n{CHANGELOG_LINK}"
+
+        section = changelog_section_for_release(
+            REPO, body, "v0.5.0", fetch_text=lambda url: self.fail(url)
+        )
+
+        self.assertIsNone(section)
+
+    def test_link_labels_count_as_release_notes(self) -> None:
+        pr_link = "(https://github.com/t-mart/mousehole/pull/12)"
+        body = "\n".join(
+            [f"- [Fix a long-standing issue number {n} in sync]{pr_link}" for n in range(6)]
+            + [CHANGELOG_LINK]
+        )
 
         section = changelog_section_for_release(
             REPO, body, "v0.5.0", fetch_text=lambda url: self.fail(url)
