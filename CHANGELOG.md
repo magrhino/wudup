@@ -4,6 +4,14 @@ All notable changes to WUD-Updater are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com) and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.69.1](https://github.com/magrhino/wudup/compare/v0.69.0...v0.69.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **release-notes:** include linked changelog sections in release notes ([#1004](https://github.com/magrhino/wudup/issues/1004)) ([715e38a](https://github.com/magrhino/wudup/commit/715e38aa69e1ccc3e1a355f4ace5990e69b4e39e))
+* **webui:** surface WUD rescan and update stale-entry guidance ([#1007](https://github.com/magrhino/wudup/issues/1007)) ([5a047e7](https://github.com/magrhino/wudup/commit/5a047e7fffcdf8023972c9a2aac116c742c4049d))
+
 ## [0.69.0](https://github.com/magrhino/wudup/compare/v0.68.0...v0.69.0) (2026-12-03)
 
 
