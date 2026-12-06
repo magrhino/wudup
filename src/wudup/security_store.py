@@ -6,7 +6,6 @@ import json
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import asdict
-from typing import Any
 
 from .digest_verifier import ResolvedImageSubject
 from .platforms import platform_value
@@ -346,7 +345,9 @@ def _json_string_list(value: str) -> list[str]:
     return [str(item) for item in parsed if isinstance(item, str)]
 
 
-def _safe_int(value: Any) -> int:
+def _safe_int(value: object) -> int:
+    if not isinstance(value, str | bytes | int | float):
+        return 0
     try:
         return int(value or 0)
     except (TypeError, ValueError):
