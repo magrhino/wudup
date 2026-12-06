@@ -129,7 +129,9 @@ class DatabaseTests(unittest.TestCase):
         with closing(sqlite3.connect(":memory:")) as conn:
             cursor = conn.cursor()
 
-            with self.assertRaisesRegex(DatabaseError, "did not report its id"):
+            with self.assertRaisesRegex(
+                DatabaseError, "could not confirm the new database record"
+            ):
                 inserted_row_id(cursor)
 
     def test_empty_digest_provenance_sql_values_returns_empty_columns(self) -> None:

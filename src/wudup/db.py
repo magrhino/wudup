@@ -50,8 +50,9 @@ def inserted_row_id(cursor: sqlite3.Cursor) -> int:
     row_id = cursor.lastrowid
     if row_id is None:
         raise DatabaseError(
-            "The database saved a record but did not report its id. "
-            "Retry the action; if it keeps failing, check the database file."
+            "WUDup could not confirm the new database record, so the change "
+            "was not saved. Retry the action; if it keeps failing, check the "
+            "database file."
         )
     return row_id
 
