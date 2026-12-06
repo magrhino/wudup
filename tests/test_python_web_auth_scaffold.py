@@ -212,7 +212,10 @@ def test_require_auth_session_lookup_runs_off_the_event_loop(
     monkeypatch.setattr(web_auth_module, "_session_user", recording_session_user)
 
     assert client.get("/api/v1/status").status_code == 200
-    _assert_generic_auth_failed(_client(tmp_path).get("/api/v1/status"))
+    # An unknown session cookie forces the SQLite lookup on the rejected path too.
+    rejected_client = _client(tmp_path)
+    rejected_client.cookies.set(web_auth_module.SESSION_COOKIE, "unknown-session")
+    _assert_generic_auth_failed(rejected_client.get("/api/v1/status"))
     assert calls == [False, False]
 
 
