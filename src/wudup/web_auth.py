@@ -175,7 +175,7 @@ async def request_safety_middleware(
     return await call_next(request)
 
 
-async def require_auth(
+def require_auth(
     request: Request,
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:

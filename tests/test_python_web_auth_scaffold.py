@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import inspect
 import ipaddress
 import logging
 from pathlib import Path
@@ -184,6 +186,34 @@ def test_api_rejects_unauthenticated_requests_after_setup(
 
     assert response.status_code == 401
     assert response.json()["detail"] == "authentication required"
+
+
+def test_require_auth_session_lookup_runs_off_the_event_loop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A sync dependency runs in FastAPI's threadpool, so its blocking SQLite
+    # session lookup cannot stall other requests or SSE streams.
+    assert not inspect.iscoroutinefunction(web_auth_module.require_auth)
+    client = _client(tmp_path)
+    _setup_admin(client)
+    original_session_user = web_auth_module._session_user
+    calls: list[bool] = []
+
+    def recording_session_user(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            calls.append(False)
+        else:
+            calls.append(True)
+        return original_session_user(*args, **kwargs)
+
+    monkeypatch.setattr(web_auth_module, "_session_user", recording_session_user)
+
+    assert client.get("/api/v1/status").status_code == 200
+    _assert_generic_auth_failed(_client(tmp_path).get("/api/v1/status"))
+    assert calls == [False, False]
 
 
 def test_api_allows_dev_auth_bypass_only_when_explicitly_enabled(
