@@ -75,11 +75,12 @@ def test_session_write_blocked_by_lock_returns_busy_instead_of_401(
     assert response.headers["retry-after"] == "5"
 
 
-def test_missing_session_is_still_401_while_another_writer_holds_the_lock(
+def test_unknown_session_is_still_401_while_another_writer_holds_the_lock(
     tmp_path: Path,
     signed_in_client: TestClient,
 ) -> None:
-    signed_in_client.cookies.delete(web_auth_module.SESSION_COOKIE)
+    # An unknown cookie makes the lookup read the database, unlike no cookie.
+    signed_in_client.cookies.set(web_auth_module.SESSION_COOKIE, "not-a-session")
     with _held_write_lock(tmp_path):
         response = signed_in_client.get("/api/v1/status")
 
