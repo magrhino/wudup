@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import logging
 import secrets
 import socket
 import sqlite3
@@ -135,6 +136,7 @@ DATABASE_BUSY_DETAIL = (
 )
 DATABASE_BUSY_RETRY_AFTER_SECONDS = "5"
 PASSWORD_HASHER = PasswordHasher()
+LOGGER = logging.getLogger(__name__)
 
 
 class WebConfigError(ValueError):
@@ -1061,9 +1063,17 @@ def _revoke_web_session(settings: WebSettings, session_id: str) -> None:
                     (utc_timestamp(), _secret_hash(session_id)),
                 )
     except (OSError, sqlite3.Error, DatabaseError) as exc:
-        # Fail before the cookies are cleared: reporting a sign-out while the
-        # session stays valid on the server would be worse than an error.
-        raise _auth_database_error(settings, "could not sign out", exc) from exc
+        if _database_busy(exc):
+            # Fail before the cookies are cleared so the operator can retry;
+            # a busy database clears within seconds.
+            raise _database_busy_http_error() from exc
+        LOGGER.warning(
+            "Sign-out cleared the browser cookies, but WUDup could not mark the "
+            "session as signed out in its database, so it stays valid until it "
+            "expires. Check the WUDup database file and its permissions. "
+            "Details: %s",
+            exc,
+        )
 
 
 def _request_authenticated(
