@@ -134,6 +134,21 @@ class DatabaseTests(unittest.TestCase):
             ):
                 inserted_row_id(cursor)
 
+    def test_unconfirmed_insert_is_rolled_back(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wud-python-db.") as tmpdir:
+            db_path = Path(tmpdir) / "wudup.sqlite"
+            with open_db(db_path) as conn:
+                init_db(conn)
+                with patch(
+                    "wudup.db.inserted_row_id",
+                    side_effect=DatabaseError("unconfirmed insert"),
+                ), self.assertRaises(DatabaseError):
+                    insert_update_run(conn, status="success")
+
+                count = conn.execute("SELECT COUNT(*) FROM update_runs").fetchone()[0]
+
+            self.assertEqual(count, 0)
+
     def test_empty_digest_provenance_sql_values_returns_empty_columns(self) -> None:
         self.assertEqual(
             empty_digest_provenance_sql_values(),

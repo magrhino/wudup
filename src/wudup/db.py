@@ -146,7 +146,7 @@ def insert_update_run(
                 metadata_json,
             ),
         )
-    return inserted_row_id(cursor)
+        return inserted_row_id(cursor)
 
 
 def insert_update_event(
@@ -218,7 +218,7 @@ def insert_update_event(
                 provenance["digest_provenance_confidence"],
             ),
         )
-    return inserted_row_id(cursor)
+        return inserted_row_id(cursor)
 
 
 def insert_snooze(
@@ -252,7 +252,7 @@ def insert_snooze(
                 metadata_json,
             ),
         )
-    return inserted_row_id(cursor)
+        return inserted_row_id(cursor)
 
 
 def insert_dependency_snooze(
@@ -286,7 +286,7 @@ def insert_dependency_snooze(
                 metadata_json,
             ),
         )
-    return inserted_row_id(cursor)
+        return inserted_row_id(cursor)
 
 
 def active_snooze(
@@ -533,7 +533,7 @@ def insert_pending_update(
                 provenance["digest_provenance_confidence"],
             ),
         )
-    return inserted_row_id(cursor)
+        return inserted_row_id(cursor)
 
 
 def update_pending_update(
