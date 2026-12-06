@@ -135,6 +135,16 @@ DATABASE_BUSY_DETAIL = (
     "update run, is using it. Try again in a few seconds."
 )
 DATABASE_BUSY_RETRY_AFTER_SECONDS = "5"
+SETUP_DONE_BUSY_DETAIL = (
+    "Your admin account was created, but WUDup could not sign you in because "
+    "another task, such as an update run, is using its database. Sign in with "
+    "your new username and password in a few seconds."
+)
+RESET_DONE_BUSY_DETAIL = (
+    "Your admin password was reset, but WUDup could not sign you in because "
+    "another task, such as an update run, is using its database. Sign in with "
+    "your new password in a few seconds."
+)
 PASSWORD_HASHER = PasswordHasher()
 LOGGER = logging.getLogger(__name__)
 
@@ -237,8 +247,12 @@ def api_setup_claim(
     user_id, password_hash = _claim_initial_admin(
         settings, payload.claim, username, payload.password
     )
-    session_id = _create_web_session(
-        settings, user_id=user_id, password_hash=password_hash, request=request
+    session_id = _create_session_after_account_change(
+        settings,
+        user_id=user_id,
+        password_hash=password_hash,
+        request=request,
+        busy_detail=SETUP_DONE_BUSY_DETAIL,
     )
     if session_id is None:
         raise _auth_failed()
@@ -317,8 +331,12 @@ def api_auth_reset_admin_claim(
         username=username,
         password=payload.password,
     )
-    session_id = _create_web_session(
-        settings, user_id=user_id, password_hash=password_hash, request=request
+    session_id = _create_session_after_account_change(
+        settings,
+        user_id=user_id,
+        password_hash=password_hash,
+        request=request,
+        busy_detail=RESET_DONE_BUSY_DETAIL,
     )
     if session_id is None:
         raise _auth_failed()
@@ -963,6 +981,30 @@ def _create_web_session(
     return session_id
 
 
+def _create_session_after_account_change(
+    settings: WebSettings,
+    *,
+    user_id: int,
+    password_hash: str,
+    request: Request,
+    busy_detail: str,
+) -> str | None:
+    """Create a session once setup or recovery has already committed.
+
+    Retrying the request cannot succeed because its claim is used up, so a
+    busy database tells the operator to sign in instead of to retry.
+    """
+
+    try:
+        return _create_web_session(
+            settings, user_id=user_id, password_hash=password_hash, request=request
+        )
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            raise _database_busy_http_error(busy_detail) from exc
+        raise
+
+
 def _session_user(
     settings: WebSettings,
     request: Request,
@@ -1024,12 +1066,12 @@ def _database_busy(exc: BaseException) -> bool:
     return code & 0xFF == sqlite3.SQLITE_BUSY
 
 
-def _database_busy_http_error() -> HTTPException:
+def _database_busy_http_error(detail: str = DATABASE_BUSY_DETAIL) -> HTTPException:
     # A busy database is not a missing session: answering 401 would look like
     # a sign-out even though the session may be valid.
     return HTTPException(
         status_code=503,
-        detail=DATABASE_BUSY_DETAIL,
+        detail=detail,
         headers={"Retry-After": DATABASE_BUSY_RETRY_AFTER_SECONDS},
     )
 

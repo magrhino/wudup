@@ -308,3 +308,80 @@ def test_admin_recovery_blocked_by_lock_returns_busy_and_can_be_retried(
     retry = client.post("/api/v1/auth/reset-admin/claim", json=payload, headers=headers)
     assert retry.status_code == 200
     assert retry.json()["authenticated"] is True
+
+
+@contextmanager
+def _lock_before_session_insert(tmp_path: Path, monkeypatch) -> Iterator[None]:
+    # Take the write lock while the session INSERT is being prepared, after
+    # the setup or recovery transaction has already committed.
+    db_path = tmp_path / "state" / WEB_DB_NAME
+    original_user_agent_hash = web_auth_module._user_agent_hash
+    with closing(
+        sqlite3.connect(db_path, isolation_level=None, check_same_thread=False)
+    ) as writer:
+
+        def lock_then_hash(request) -> str:
+            if not writer.in_transaction:
+                writer.execute("BEGIN IMMEDIATE")
+            return original_user_agent_hash(request)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(web_auth_module, "_user_agent_hash", lock_then_hash)
+            try:
+                yield
+            finally:
+                if writer.in_transaction:
+                    writer.rollback()
+
+
+def test_setup_claim_busy_after_admin_created_says_to_sign_in(
+    tmp_path: Path,
+    short_lock_wait: None,
+    monkeypatch,
+) -> None:
+    client = _client(tmp_path)
+    headers = _csrf_headers(client)
+    payload = {
+        "claim": client.app.state.web_setup_claim,
+        "username": "admin",
+        "password": "correct horse battery staple",
+    }
+    with _lock_before_session_insert(tmp_path, monkeypatch):
+        busy = client.post("/api/v1/setup/claim", json=payload, headers=headers)
+
+    assert busy.status_code == 503, busy.text
+    assert busy.json() == {"detail": web_auth_module.SETUP_DONE_BUSY_DETAIL}
+    assert client.cookies.get(web_auth_module.SESSION_COOKIE) is None
+    assert client.post("/api/v1/setup/claim", json=payload, headers=headers).status_code == 409
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin", "password": "correct horse battery staple"},
+        headers=headers,
+    )
+    assert login.status_code == 200
+
+
+def test_admin_recovery_busy_after_reset_says_to_sign_in(
+    tmp_path: Path,
+    signed_in_client: TestClient,
+    monkeypatch,
+) -> None:
+    settings = signed_in_client.app.state.web_settings
+    recovery = web_auth_module.issue_admin_recovery_claim(settings, "admin")
+    client = _client(tmp_path)
+    headers = _csrf_headers(client)
+    new_password = "a different horse battery staple"
+    payload = {"claim": recovery.claim, "username": "admin", "password": new_password}
+    with _lock_before_session_insert(tmp_path, monkeypatch):
+        busy = client.post("/api/v1/auth/reset-admin/claim", json=payload, headers=headers)
+
+    assert busy.status_code == 503
+    assert busy.json() == {"detail": web_auth_module.RESET_DONE_BUSY_DETAIL}
+    retry = client.post("/api/v1/auth/reset-admin/claim", json=payload, headers=headers)
+    assert retry.status_code != 200
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"username": "admin", "password": new_password},
+        headers=headers,
+    )
+    assert login.status_code == 200
