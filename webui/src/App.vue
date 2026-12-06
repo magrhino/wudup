@@ -58,9 +58,9 @@ async function handleLogout(): Promise<void> {
   logoutError.value = "";
   try {
     await auth.logout();
-  } catch (exc) {
+  } catch (error_) {
     // The server kept the session, so stay in the shell and show why.
-    logoutError.value = errorMessage(exc);
+    logoutError.value = errorMessage(error_);
     return;
   }
   await router.replace({ name: "login" });
