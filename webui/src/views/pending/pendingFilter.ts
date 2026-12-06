@@ -200,7 +200,7 @@ function groupedItemParts(item: PendingItem): string[] {
     item.action.replace(/[-_]+/g, " "),
     groupedItemActionLabel(item),
     item.runtime_state,
-    item.runtime_state.replace(/-/g, " "),
+    item.runtime_state.replaceAll("-", " "),
     item.runtime_state === "running" ? "running" : "stopped unverified",
     ...item.compose_images,
     ...item.services,

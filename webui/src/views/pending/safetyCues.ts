@@ -245,7 +245,7 @@ function parseVersion(tag: string): ParsedVersion | null {
   if (!match?.[1]) {
     return null;
   }
-  const parts = match[1].split(".").map((part) => parseInt(part, 10));
+  const parts = match[1].split(".").map((part) => Number.parseInt(part, 10));
   return {
     major: parts[0] ?? 0,
     minor: parts[1] ?? 0,
