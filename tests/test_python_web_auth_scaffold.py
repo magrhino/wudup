@@ -193,30 +193,38 @@ def test_require_auth_session_lookup_runs_off_the_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # A sync dependency runs in FastAPI's threadpool, so its blocking SQLite
-    # session lookup cannot stall other requests or SSE streams.
+    # setup check and session lookup cannot stall other requests or SSE streams.
     assert not inspect.iscoroutinefunction(web_auth_module.require_auth)
     client = _client(tmp_path)
     _setup_admin(client)
-    original_session_user = web_auth_module._session_user
-    calls: list[bool] = []
+    calls: dict[str, list[bool]] = {"_setup_required": [], "_session_user": []}
 
-    def recording_session_user(*args, **kwargs):
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            calls.append(False)
-        else:
-            calls.append(True)
-        return original_session_user(*args, **kwargs)
+    def record_loop_state(name: str) -> None:
+        original = getattr(web_auth_module, name)
 
-    monkeypatch.setattr(web_auth_module, "_session_user", recording_session_user)
+        def recording(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                calls[name].append(False)
+            else:
+                calls[name].append(True)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(web_auth_module, name, recording)
+
+    for name in calls:
+        record_loop_state(name)
 
     assert client.get("/api/v1/status").status_code == 200
     # An unknown session cookie forces the SQLite lookup on the rejected path too.
     rejected_client = _client(tmp_path)
     rejected_client.cookies.set(web_auth_module.SESSION_COOKIE, "unknown-session")
     _assert_generic_auth_failed(rejected_client.get("/api/v1/status"))
-    assert calls == [False, False]
+    assert calls["_session_user"] == [False, False]
+    # require_auth checks setup on both requests; the status route may check again.
+    assert len(calls["_setup_required"]) >= 2
+    assert not any(calls["_setup_required"])
 
 
 def test_api_allows_dev_auth_bypass_only_when_explicitly_enabled(
