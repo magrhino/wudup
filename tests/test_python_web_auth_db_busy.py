@@ -101,9 +101,80 @@ def test_setup_check_reports_busy_database_as_503(
     assert response.json() == {"detail": web_auth_module.DATABASE_BUSY_DETAIL}
 
 
-def test_other_sqlite_errors_are_not_reported_as_busy() -> None:
+def test_logout_blocked_by_lock_keeps_the_session_and_returns_busy(
+    tmp_path: Path,
+    signed_in_client: TestClient,
+) -> None:
+    with _held_write_lock(tmp_path):
+        response = signed_in_client.post(
+            "/api/v1/auth/logout",
+            headers=_csrf_headers(signed_in_client),
+        )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": web_auth_module.DATABASE_BUSY_DETAIL}
+    assert "set-cookie" not in response.headers
+    session = signed_in_client.get("/api/v1/auth/session")
+    assert session.json()["authenticated"] is True
+
+    retry = signed_in_client.post(
+        "/api/v1/auth/logout",
+        headers=_csrf_headers(signed_in_client),
+    )
+    assert retry.status_code == 200
+    assert signed_in_client.get("/api/v1/auth/session").json()["authenticated"] is False
+
+
+def test_login_blocked_by_lock_returns_busy_without_counting_a_failure(
+    tmp_path: Path,
+    signed_in_client: TestClient,
+) -> None:
+    signed_in_client.cookies.delete(web_auth_module.SESSION_COOKIE)
+    credentials = {"username": "admin", "password": "correct horse battery staple"}
+    with _held_write_lock(tmp_path):
+        busy = signed_in_client.post(
+            "/api/v1/auth/login",
+            json=credentials,
+            headers=_csrf_headers(signed_in_client),
+        )
+
+    assert busy.status_code == 503
+    assert busy.json() == {"detail": web_auth_module.DATABASE_BUSY_DETAIL}
+    assert not signed_in_client.app.state.web_login_throttle
+    retry = signed_in_client.post(
+        "/api/v1/auth/login",
+        json=credentials,
+        headers=_csrf_headers(signed_in_client),
+    )
+    assert retry.status_code == 200
+
+
+def test_busy_classifier_uses_real_sqlite_error_codes(tmp_path: Path) -> None:
+    db_path = tmp_path / "busy.sqlite"
+    with (
+        closing(sqlite3.connect(db_path, isolation_level=None)) as writer,
+        closing(sqlite3.connect(db_path, timeout=0, isolation_level=None)) as other,
+    ):
+        writer.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError) as busy:
+            other.execute("BEGIN IMMEDIATE")
+        writer.rollback()
+        with pytest.raises(sqlite3.OperationalError) as missing_table:
+            other.execute("SELECT * FROM web_sessions")
+
+    assert busy.value.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+    assert web_auth_module._database_busy(busy.value)
+    assert missing_table.value.sqlite_errorcode == sqlite3.SQLITE_ERROR
+    assert not web_auth_module._database_busy(missing_table.value)
+
+
+def test_table_lock_and_other_errors_are_not_reported_as_busy() -> None:
+    table_locked = sqlite3.OperationalError("database table is locked")
+    table_locked.sqlite_errorcode = sqlite3.SQLITE_LOCKED
+
     assert web_auth_module._database_busy(sqlite3.OperationalError("database is locked"))
+    assert not web_auth_module._database_busy(table_locked)
     assert not web_auth_module._database_busy(
-        sqlite3.OperationalError("no such table: web_sessions")
+        sqlite3.OperationalError("database table is locked")
     )
     assert not web_auth_module._database_busy(sqlite3.DatabaseError("file is not a database"))

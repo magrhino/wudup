@@ -130,8 +130,8 @@ RESET_ADMIN_CLAIM_EXPIRES_KEY = "reset_admin_claim_expires_at"
 RESET_ADMIN_CLAIM_USER_ID_KEY = "reset_admin_claim_user_id"
 DEFAULT_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DATABASE_BUSY_DETAIL = (
-    "Sign-in could not be checked because the WUDup database is busy with "
-    "another task, such as an update run. Try again in a few seconds."
+    "WUDup could not use its database because another task, such as an "
+    "update run, is using it. Try again in a few seconds."
 )
 DATABASE_BUSY_RETRY_AFTER_SECONDS = "5"
 PASSWORD_HASHER = PasswordHasher()
@@ -421,16 +421,7 @@ def _setup_required(settings: WebSettings) -> bool:
             init_db(conn)
             return _web_user_count(conn) == 0
     except (OSError, sqlite3.Error, DatabaseError) as exc:
-        if _database_busy(exc):
-            raise _database_busy_http_error() from exc
-        raise HTTPException(
-            status_code=500,
-            detail=_safe_exception_detail(
-                settings,
-                "could not read web auth state",
-                exc,
-            ),
-        ) from exc
+        raise _auth_database_error(settings, "could not read web auth state", exc) from exc
 
 
 def _claim_initial_admin(
@@ -476,10 +467,7 @@ def _claim_initial_admin(
     except sqlite3.IntegrityError as exc:
         raise HTTPException(status_code=409, detail="username is unavailable") from exc
     except (OSError, sqlite3.Error, DatabaseError) as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=_safe_exception_detail(settings, "could not complete setup", exc),
-        ) from exc
+        raise _auth_database_error(settings, "could not complete setup", exc) from exc
 
 
 def issue_admin_recovery_claim(
@@ -641,14 +629,7 @@ def _redeem_admin_recovery_claim(
     except HTTPException:
         raise
     except (OSError, sqlite3.Error, DatabaseError) as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=_safe_exception_detail(
-                settings,
-                "could not reset admin password",
-                exc,
-            ),
-        ) from exc
+        raise _auth_database_error(settings, "could not reset admin password", exc) from exc
 
 
 def _verify_web_user(
@@ -695,14 +676,7 @@ def _verify_web_user(
                 return _rehash_web_user(conn, user, password)
             return user
     except (OSError, sqlite3.Error, DatabaseError) as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=_safe_exception_detail(
-                settings,
-                "could not verify credentials",
-                exc,
-            ),
-        ) from exc
+        raise _auth_database_error(settings, "could not verify credentials", exc) from exc
 
 
 @cache
@@ -983,14 +957,7 @@ def _create_web_session(
                 if cursor.rowcount != 1:
                     return None
     except (OSError, sqlite3.Error, DatabaseError) as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=_safe_exception_detail(
-                settings,
-                "could not create session",
-                exc,
-            ),
-        ) from exc
+        raise _auth_database_error(settings, "could not create session", exc) from exc
     return session_id
 
 
@@ -1041,14 +1008,18 @@ def _session_user(
 
 
 def _database_busy(exc: BaseException) -> bool:
-    """Return True when SQLite gave up waiting for another connection's lock."""
+    """Return True when SQLite gave up waiting for another connection's lock.
+
+    Only SQLITE_BUSY clears on retry. SQLITE_LOCKED is a conflict inside one
+    connection, so it keeps the ordinary error path.
+    """
 
     if not isinstance(exc, sqlite3.OperationalError):
         return False
     code = getattr(exc, "sqlite_errorcode", None)
     if code is None:
-        return str(exc) in {"database is locked", "database table is locked"}
-    return code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+        return str(exc) == "database is locked"
+    return code & 0xFF == sqlite3.SQLITE_BUSY
 
 
 def _database_busy_http_error() -> HTTPException:
@@ -1058,6 +1029,19 @@ def _database_busy_http_error() -> HTTPException:
         status_code=503,
         detail=DATABASE_BUSY_DETAIL,
         headers={"Retry-After": DATABASE_BUSY_RETRY_AFTER_SECONDS},
+    )
+
+
+def _auth_database_error(
+    settings: WebSettings,
+    action: str,
+    exc: BaseException,
+) -> HTTPException:
+    if _database_busy(exc):
+        return _database_busy_http_error()
+    return HTTPException(
+        status_code=500,
+        detail=_safe_exception_detail(settings, action, exc),
     )
 
 
@@ -1076,8 +1060,10 @@ def _revoke_web_session(settings: WebSettings, session_id: str) -> None:
                     """,
                     (utc_timestamp(), _secret_hash(session_id)),
                 )
-    except (OSError, sqlite3.Error, DatabaseError):
-        return
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        # Fail before the cookies are cleared: reporting a sign-out while the
+        # session stays valid on the server would be worse than an error.
+        raise _auth_database_error(settings, "could not sign out", exc) from exc
 
 
 def _request_authenticated(
