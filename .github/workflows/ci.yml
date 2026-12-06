@@ -203,11 +203,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # python tests covers 3.14; these install the same hashed locks.
+        # python tests covers 3.15; these install the same hashed locks.
         python-version:
           - "3.11"
           - "3.12"
           - "3.13"
+          - "3.14"
 
     steps:
       - name: Harden the runner (Audit all outbound calls)

@@ -112,8 +112,8 @@ or eliminate the reviewed local build.
 ## Validation and maintenance
 
 `make lock` regenerates all three pip-tools locks; review and commit them
-together. Lock generation uses Python 3.14. CI also installs these locks on
-Python 3.11–3.13; older interpreters can require additional marker-dependent
+together. Lock generation uses Python 3.15. CI also installs these locks on
+Python 3.11–3.14; older interpreters can require additional marker-dependent
 packages, which hash-checking mode rejects as unpinned rather than resolving. The
 development lock includes the lock-generation tools themselves.
 All three locks remain at the root under the existing Dependabot pip entry.

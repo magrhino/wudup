@@ -5,11 +5,11 @@ deployment docs start in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Local Setup
 
-Use Python 3.14 for the locked CI/development toolchain. Install its dependencies
+Use Python 3.15 for the locked CI/development toolchain. Install its dependencies
 in a virtual environment before running the full local suite:
 
 ```bash
-python3.14 -m venv .venv
+python3.15 -m venv .venv
 . .venv/bin/activate
 python -m pip install --require-hashes --only-binary=:all: -r requirements.txt -r requirements-dev.txt -r requirements-build.txt
 python -m pip install --only-binary=:all: --no-deps --no-build-isolation -e '.[dev]'
@@ -17,8 +17,8 @@ python -m pip install --only-binary=:all: --no-deps --no-build-isolation -e '.[d
 
 WUDup supports Python 3.11 and newer. To work on another supported Python
 version, create the venv with that interpreter and run the same locked install
-commands. CI installs these locks on Python 3.11, 3.12, and 3.13 and runs the
-pytest suite there. Regenerate the committed locks with Python 3.14. Environment
+commands. CI installs these locks on Python 3.11, 3.12, 3.13, and 3.14 and runs the
+pytest suite there. Regenerate the committed locks with Python 3.15. Environment
 markers can change the dependency set on older interpreters; if a hashed install
 then reports a requirement that is not pinned, the locks need per-interpreter
 entries before that version can stay in CI.
@@ -360,8 +360,8 @@ Merged Release Please PRs can still run the release automation needed to tag the
 release.
 
 Changes to Python sources, tests, scripts, or the hashed locks also run the
-pytest suite on Python 3.11, 3.12, and 3.13 (`python tests (3.11)` and so on),
-installing the same locks as the 3.14 `python tests` job. These jobs are not
+pytest suite on Python 3.11, 3.12, 3.13, and 3.14 (`python tests (3.11)` and so
+on), installing the same locks as the 3.15 `python tests` job. These jobs are not
 branch-required, but a failure fails the `ci` run, which blocks dependency
 auto-merge.
 
