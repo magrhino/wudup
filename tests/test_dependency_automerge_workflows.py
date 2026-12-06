@@ -314,7 +314,11 @@ else:
         self.assertNotIn("allow-ghsas", options)
         self.assertEqual(
             options["allow-dependencies-licenses"].split(", "),
-            ["pkg:pypi/certifi@2026.7.22", "pkg:pypi/typing-extensions@4.16.0"],
+            [
+                "pkg:pypi/certifi@2026.7.22",
+                "pkg:pypi/typing-extensions@4.16.0",
+                "pkg:pypi/pathspec@1.1.1",
+            ],
         )
         program = self._step(
             workflow, "dependency-review", "Require complete license evidence"
@@ -342,6 +346,7 @@ else:
         )["run"]
         for package, license_expression in (
             ("pkg:pypi/certifi@2026.7.22", "MPL-2.0"),
+            ("pkg:pypi/pathspec@1.1.1", "MPL-2.0"),
             ("pkg:pypi/typing-extensions@4.16.0", "PSF-2.0"),
             ("pkg:pypi/typing-extensions@4.16.0", (
                 "Python-2.0 AND GPL-1.0-or-later AND Python-2.0 AND BSD-3-Clause "

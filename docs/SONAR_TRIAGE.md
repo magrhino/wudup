@@ -67,6 +67,14 @@ Changed versions, distribution scope, or metadata require renewed review.
   expression containing `GPL-1.0-or-later` is a metadata misclassification.
   Preserve the shipped license/notices. This version already exists in the
   runtime lock; this decision covers its additional development-lock entry.
+- `pkg:pypi/pathspec@1.1.1`: the installed wheel's license classifier and the
+  [upstream license](https://github.com/cpburnz/python-pathspec/blob/v1.1.1/LICENSE)
+  identify MPL-2.0. mypy requires it to match file patterns when type-checking
+  `src/` in development and CI; it is absent from the runtime/build locks and
+  default image. Preserve the upstream license and source reference; do not
+  modify or redistribute it under this development-only decision. Maintainer
+  acceptance of [PR #1014](https://github.com/magrhino/wudup/pull/1014) records
+  approval of this use, on the same terms as the `certifi` decision above.
 
 ## Gate and enforcement
 
