@@ -450,6 +450,83 @@ class DatabaseTests(unittest.TestCase):
             list(range(1, SCHEMA_VERSION + 1)),
         )
 
+    def test_init_db_on_current_schema_reads_without_the_write_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wud.sqlite"
+            with open_db(path) as conn:
+                init_db(conn)
+            with (
+                closing(sqlite3.connect(path, isolation_level=None)) as writer,
+                closing(sqlite3.connect(path, timeout=0.05)) as reader,
+            ):
+                writer.execute("BEGIN IMMEDIATE")
+                try:
+                    init_db(reader)
+                finally:
+                    writer.rollback()
+
+                self.assertEqual(reader.total_changes, 0)
+                self.assertFalse(reader.in_transaction)
+
+    def test_init_db_still_migrates_an_older_schema_under_the_write_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wud.sqlite"
+            with open_db(path) as conn:
+                init_db(conn)
+                with conn:
+                    conn.execute("DROP TABLE release_skips")
+                    conn.execute("DELETE FROM schema_migrations WHERE version = 15")
+                conn.execute("PRAGMA user_version = 14")
+            with (
+                closing(sqlite3.connect(path, isolation_level=None)) as writer,
+                closing(sqlite3.connect(path, timeout=0.05)) as migrator,
+            ):
+                writer.execute("BEGIN IMMEDIATE")
+                try:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                        init_db(migrator)
+                finally:
+                    writer.rollback()
+
+                init_db(migrator)
+                version = migrator.execute("PRAGMA user_version").fetchone()[0]
+                skips_table = migrator.execute(
+                    "SELECT name FROM sqlite_master WHERE name = 'release_skips'"
+                ).fetchone()
+                recorded = migrator.execute(
+                    "SELECT COUNT(*) FROM schema_migrations WHERE version = 15"
+                ).fetchone()[0]
+
+        self.assertEqual(version, SCHEMA_VERSION)
+        self.assertIsNotNone(skips_table)
+        self.assertEqual(recorded, 1)
+
+    def test_init_db_backfills_a_missing_migration_record_on_current_schema(self) -> None:
+        with db_connection(":memory:") as conn:
+            init_db(conn)
+            with conn:
+                conn.execute("DELETE FROM schema_migrations WHERE version = 3")
+
+            init_db(conn)
+            versions = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT version FROM schema_migrations ORDER BY version"
+                )
+            ]
+
+        self.assertEqual(versions, list(range(1, SCHEMA_VERSION + 1)))
+
+    def test_init_db_rejects_current_version_with_a_missing_table(self) -> None:
+        with db_connection(":memory:") as conn:
+            init_db(conn)
+            conn.execute("DROP TABLE release_skips")
+
+            with self.assertRaisesRegex(
+                DatabaseError, "Missing expected table: release_skips"
+            ):
+                init_db(conn)
+
     def test_migration_registries_cover_supported_versions(self) -> None:
         self.assertEqual(
             set(_EXPECTED_SCHEMAS_BY_VERSION),

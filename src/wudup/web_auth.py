@@ -129,6 +129,11 @@ RESET_ADMIN_CLAIM_HASH_KEY = "reset_admin_claim_hash"
 RESET_ADMIN_CLAIM_EXPIRES_KEY = "reset_admin_claim_expires_at"
 RESET_ADMIN_CLAIM_USER_ID_KEY = "reset_admin_claim_user_id"
 DEFAULT_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+DATABASE_BUSY_DETAIL = (
+    "Sign-in could not be checked because the WUDup database is busy with "
+    "another task, such as an update run. Try again in a few seconds."
+)
+DATABASE_BUSY_RETRY_AFTER_SECONDS = "5"
 PASSWORD_HASHER = PasswordHasher()
 
 
@@ -416,6 +421,8 @@ def _setup_required(settings: WebSettings) -> bool:
             init_db(conn)
             return _web_user_count(conn) == 0
     except (OSError, sqlite3.Error, DatabaseError) as exc:
+        if _database_busy(exc):
+            raise _database_busy_http_error() from exc
         raise HTTPException(
             status_code=500,
             detail=_safe_exception_detail(
@@ -1027,8 +1034,31 @@ def _session_user(
                         (utc_timestamp(), row["id_hash"]),
                     )
             return row
-    except (OSError, sqlite3.Error, DatabaseError):
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        if _database_busy(exc):
+            raise _database_busy_http_error() from exc
         return None
+
+
+def _database_busy(exc: BaseException) -> bool:
+    """Return True when SQLite gave up waiting for another connection's lock."""
+
+    if not isinstance(exc, sqlite3.OperationalError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is None:
+        return str(exc) in {"database is locked", "database table is locked"}
+    return code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+def _database_busy_http_error() -> HTTPException:
+    # A busy database is not a missing session: answering 401 would look like
+    # a sign-out even though the session may be valid.
+    return HTTPException(
+        status_code=503,
+        detail=DATABASE_BUSY_DETAIL,
+        headers={"Retry-After": DATABASE_BUSY_RETRY_AFTER_SECONDS},
+    )
 
 
 def _revoke_web_session(settings: WebSettings, session_id: str) -> None:
