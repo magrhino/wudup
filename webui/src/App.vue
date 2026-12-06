@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import { Monitor, Moon, Sun } from "@lucide/vue";
 
@@ -8,6 +8,7 @@ import AppSidebar from "./components/app/AppSidebar.vue";
 import AppTopbar from "./components/app/AppTopbar.vue";
 import { provideRouteRefreshRegistry } from "./components/app/routeRefresh";
 import { useAuthStore } from "./stores/auth";
+import { errorMessage } from "./stores/storeState";
 import { themePreferenceLabels, useWebuiTheme } from "./theme";
 
 const route = useRoute();
@@ -51,8 +52,17 @@ async function refreshCurrentView(): Promise<void> {
   await routeRefreshRegistry.refresh();
 }
 
+const logoutError = ref("");
+
 async function handleLogout(): Promise<void> {
-  await auth.logout();
+  logoutError.value = "";
+  try {
+    await auth.logout();
+  } catch (exc) {
+    // The server kept the session, so stay in the shell and show why.
+    logoutError.value = errorMessage(exc);
+    return;
+  }
   await router.replace({ name: "login" });
 }
 </script>
@@ -74,6 +84,15 @@ async function handleLogout(): Promise<void> {
             @refresh="refreshCurrentView"
             @logout="handleLogout"
           />
+
+          <n-alert
+            v-if="showShell && logoutError"
+            class="logout-error"
+            type="error"
+            role="alert"
+          >
+            {{ logoutError }}
+          </n-alert>
 
           <AppSelfUpdatePanel v-if="showShell" />
 
@@ -106,6 +125,10 @@ async function handleLogout(): Promise<void> {
 .main-panel {
   min-width: 0;
   padding: 24px;
+}
+
+.logout-error {
+  margin-bottom: 16px;
 }
 
 @media (--wud-app-shell) {
