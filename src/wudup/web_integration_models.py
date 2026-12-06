@@ -6,13 +6,13 @@ only add optional fields; renaming or removing a field needs a new version.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel, Field
 
 from .web_models import WudApiState
 
-INTEGRATIONS_API_VERSION = 1
+INTEGRATIONS_API_VERSION: Final = 1
 
 IntegrationSecurity = Literal["critical_high", "review", "none", "unknown"]
 IntegrationIssueSeverity = Literal["urgent", "digest"]

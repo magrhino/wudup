@@ -7,6 +7,7 @@ import logging
 import socket
 import sys
 from contextlib import ExitStack
+from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
@@ -19,6 +20,7 @@ DOCTOR_COMMAND = "docker compose exec wudup doctor"
 
 def run_web_server(app: FastAPI, *, host: str, port: int) -> None:
     """Serve the container wildcard on both families; keep specific binds exact."""
+    addresses: list[tuple[socket.AddressFamily, tuple[Any, ...]]]
     if host == "0.0.0.0":
         addresses = [(socket.AF_INET, (host, port)), (socket.AF_INET6, ("::", port))]
     else:
@@ -31,7 +33,7 @@ def run_web_server(app: FastAPI, *, host: str, port: int) -> None:
 
     # Separate sockets preserve native IPv4 client addresses for auth/readiness.
     with ExitStack() as stack:
-        listeners = []
+        listeners: list[socket.socket] = []
         for family, address in addresses:
             if listeners:
                 address = (address[0], listeners[0].getsockname()[1], *address[2:])

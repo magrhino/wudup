@@ -11,7 +11,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
@@ -638,7 +638,9 @@ def _render_compose_retag_updates(
     source, yaml, parsed, services = _load_compose_yaml(compose_path, width=4096)
     line_offsets = _line_start_offsets(source)
     counts = {id(update): 0 for update in updates}
-    label_rewrites = {id(update): [] for update in updates}
+    label_rewrites: dict[int, list[DigestPinLabelRewrite]] = {
+        id(update): [] for update in updates
+    }
     added_transforms: dict[int, list[tuple[str, str]]] = {id(update): [] for update in updates}
     seen_spans: set[tuple[int, int]] = set()
     stream_by_service = _tag_stream_updates_by_service(
@@ -1150,7 +1152,7 @@ def _comment_token_resolved_tag_markers(token: object) -> set[str]:
     return values
 
 
-def _clear_comment_token_resolved_tag_markers(token: object) -> bool:
+def _clear_comment_token_resolved_tag_markers(token: Any) -> bool:
     value = str(getattr(token, "value", ""))
     token.value = "".join(
         line

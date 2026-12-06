@@ -6,6 +6,7 @@ import json
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import asdict
+from typing import Any
 
 from .digest_verifier import ResolvedImageSubject
 from .platforms import platform_value
@@ -225,8 +226,8 @@ def row_to_scan_info(
     severity_counts = _counts(str(row["severity_counts_json"]))
     return SecurityScanInfo(
         line_no=request.line_no,
-        state=str(row["state"]),  # type: ignore[arg-type]
-        verdict=str(row["verdict"]) or "unknown",  # type: ignore[arg-type]
+        state=str(row["state"]),
+        verdict=str(row["verdict"]) or "unknown",
         scanner=str(row["scanner"]),
         scanner_version=str(row["scanner_version"]),
         scanner_schema=str(row["scanner_schema"]),
@@ -345,7 +346,7 @@ def _json_string_list(value: str) -> list[str]:
     return [str(item) for item in parsed if isinstance(item, str)]
 
 
-def _safe_int(value: object) -> int:
+def _safe_int(value: Any) -> int:
     try:
         return int(value or 0)
     except (TypeError, ValueError):

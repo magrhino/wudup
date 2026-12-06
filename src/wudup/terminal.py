@@ -14,11 +14,11 @@ try:  # pragma: no cover - exercised by Rich-specific tests when installed.
     from rich.table import Table
     from rich.text import Text
 except ImportError:  # pragma: no cover - plain fallback is tested directly.
-    box = None
-    Console = None
-    Panel = None
-    Table = None
-    Text = None
+    box = None  # type: ignore[assignment]
+    Console = None  # type: ignore[assignment,misc]
+    Panel = None  # type: ignore[assignment,misc]
+    Table = None  # type: ignore[assignment,misc]
+    Text = None  # type: ignore[assignment,misc]
 
 RICH_AVAILABLE = Console is not None
 _BANNER_BOX_HORIZONTAL_OVERHEAD = 4
@@ -123,7 +123,7 @@ class TerminalRenderer:
         if not self.rich_enabled(target) or Panel is None:
             print(str(body), file=target)
             return
-        panel_options = {
+        panel_options: dict[str, Any] = {
             "title": f" {title} ",
             "title_align": "left",
             "border_style": _STYLE_INFO,

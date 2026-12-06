@@ -29,7 +29,7 @@ Run the full validation entrypoint:
 tests/run-all.sh
 ```
 
-The suite runs Ruff, shell syntax checks, ShellCheck, Python syntax checks,
+The suite runs Ruff, mypy, shell syntax checks, ShellCheck, Python syntax checks,
 Python unit tests (which generate an XML coverage report via `pytest-cov`),
 updater behavior tests, and WebUI type, unit, and build checks. The full
 entrypoint runs its Python, shell, and WebUI sections in parallel locally,
@@ -39,6 +39,7 @@ matching CI's split validation jobs.
 
 ```bash
 ruff check .
+mypy
 shellcheck entrypoint.sh bin/docker-update-from-wud
 bash -n entrypoint.sh bin/docker-update-from-wud
 python3 -m compileall -q src tests webui/scripts

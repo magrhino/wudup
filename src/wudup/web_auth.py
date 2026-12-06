@@ -21,7 +21,13 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from .db import DatabaseError, init_db, open_db, utc_timestamp
+from .db import (
+    DatabaseError,
+    init_db,
+    inserted_row_id,
+    open_db,
+    utc_timestamp,
+)
 from .web_database import (
     delete_web_setting as _delete_web_setting,
 )
@@ -457,7 +463,7 @@ def _claim_initial_admin(
                 )
                 _delete_web_setting(conn, SETUP_CLAIM_HASH_KEY)
                 _delete_web_setting(conn, SETUP_CLAIM_EXPIRES_KEY)
-                return int(cursor.lastrowid), password_hash
+                return inserted_row_id(cursor), password_hash
     except HTTPException:
         raise
     except sqlite3.IntegrityError as exc:
@@ -1131,7 +1137,7 @@ def _insert_auth_audit(
             _json_object(metadata),
         ),
     )
-    run_id = int(cursor.lastrowid)
+    run_id = inserted_row_id(cursor)
     conn.execute(
         """
         INSERT INTO update_events (

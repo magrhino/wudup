@@ -201,7 +201,7 @@ DEMO_WUDUP_DIGEST = (
     "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 )
 
-DEMO_STACKS = (
+DEMO_STACKS: tuple[dict[str, Any], ...] = (
     {
         "name": "jarvis",
         "services": (
@@ -247,7 +247,7 @@ DEMO_COMPOSE_LABELS = {
     },
 }
 
-DEMO_KNOWN_IMAGES = (
+DEMO_KNOWN_IMAGES: tuple[dict[str, Any], ...] = (
     {
         "service_key": "media/wudup",
         "image": DEMO_WUDUP_LATEST_IMAGE,
@@ -402,7 +402,7 @@ DEMO_TAG_EXCLUSIONS = (
     },
 )
 
-RUNS = (
+RUNS: tuple[dict[str, Any], ...] = (
     {
         "started_at": "2026-05-28T12:12:00+00:00",
         "finished_at": "2026-05-28T12:13:41+00:00",

@@ -17,6 +17,7 @@ from .db import (
     DatabaseError,
     dependency_snooze_satisfied,
     init_db,
+    inserted_row_id,
     open_db,
     utc_timestamp,
 )
@@ -514,7 +515,7 @@ def _create_snooze(
         """,
         (service_key, snoozed_until, reason, utc_timestamp()),
     )
-    snooze_id = int(cursor.lastrowid)
+    snooze_id = inserted_row_id(cursor)
     after_row = _snooze_row(conn, snooze_id)
     if after_row is None:
         raise HTTPException(status_code=500, detail="snooze was not saved")
@@ -602,7 +603,7 @@ def _create_dependency_snooze(
         """,
         (service_key, wait_for_service_key, reason, utc_timestamp()),
     )
-    snooze_id = int(cursor.lastrowid)
+    snooze_id = inserted_row_id(cursor)
     after_row = _dependency_snooze_row(conn, snooze_id)
     if after_row is None:
         raise HTTPException(status_code=500, detail="dependency snooze was not saved")
@@ -1064,7 +1065,7 @@ def _insert_managed_settings_audit(
             _json_object(metadata),
         ),
     )
-    run_id = int(cursor.lastrowid)
+    run_id = inserted_row_id(cursor)
     event_metadata = {
         **metadata,
         "before": before,
@@ -1135,7 +1136,7 @@ def _insert_state_audit(
             _json_object(metadata),
         ),
     )
-    run_id = int(cursor.lastrowid)
+    run_id = inserted_row_id(cursor)
     event_metadata = {
         **metadata,
         "before": before,

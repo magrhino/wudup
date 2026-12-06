@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, cast
 
 from . import updater_preflight, updater_tag_exclusions
 from .command import CommandError, CommandResult
@@ -24,6 +25,7 @@ from .updater_models import (
     DigestPinCandidate,
     DigestPinUpdate,
     DigestRequirementKey,
+    DigestRequirementOutcomes,
     DigestUnpinUpdate,
     FailureRecord,
     ImageState,
@@ -36,10 +38,34 @@ from .updater_models import (
 )
 from .wud_file import ParsedWudFile, WudTarget
 
+if TYPE_CHECKING:
+    from .updater_lifecycle import StackLifecycleExecutor
+
 _SERVICES_UNSET = object()
 
 
 class _RunnerOperationsMixin:
+    # Set by UpdateFromWudRunner.__init__.
+    applied_digest_pins: dict[tuple[int, int, str], DigestPinUpdate]
+    applied_digest_unpins: dict[tuple[int, int, str], DigestUnpinUpdate]
+    expected_digest_outcomes: DigestRequirementOutcomes
+    failures: list[FailureRecord]
+    lifecycle: StackLifecycleExecutor
+    preflight_digest_outcomes: DigestRequirementOutcomes
+
+    if TYPE_CHECKING:
+        # Defined by _RunnerMatchingMixin.
+        def _progress(
+            self,
+            phase: str,
+            status: str,
+            message: str,
+            *,
+            stack: str = "",
+            services: Sequence[str] | None = (),
+            matches: Sequence[Match] = (),
+        ) -> None: ...
+
     def _build_tag_exclusion_matches(
         self,
         parsed: ParsedWudFile,
@@ -402,7 +428,7 @@ class _RunnerOperationsMixin:
         elif services is None:
             failure_services = None
         else:
-            failure_services = tuple(services)
+            failure_services = tuple(cast(Sequence[str], services))
         self.failures.append(
             FailureRecord(
                 stack=stack,

@@ -22,7 +22,13 @@ from .credential_env import (
     WUD_WEB_READONLY_TOKEN_ENV,
     WUD_WEB_READONLY_TOKEN_FILE_ENV,
 )
-from .db import DatabaseError, init_db, open_db, utc_timestamp
+from .db import (
+    DatabaseError,
+    init_db,
+    inserted_row_id,
+    open_db,
+    utc_timestamp,
+)
 from .web_auth import (
     WEB_TOKEN_RECOMMENDED_MIN_LENGTH,
     WebConfigError,
@@ -421,7 +427,7 @@ def _insert_readonly_token_audit(
         """,
         (now, now, str(settings.config.wud_out_file), json_object(metadata)),
     )
-    run_id = int(cursor.lastrowid)
+    run_id = inserted_row_id(cursor)
     conn.execute(
         """
         INSERT INTO update_events (

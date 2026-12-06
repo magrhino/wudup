@@ -39,26 +39,26 @@ def render_plan_actions(
                 cwd=str(stack.directory),
             )
         )
-    for update in tag_stream_updates:
+    for stream_update in tag_stream_updates:
         actions.append(
             DryRunPlanAction(
                 kind="compose-tag-stream",
                 description=(
-                    f"Set {update.label_key} from "
-                    f"{update.current_label_value or '<missing>'} to "
-                    f"{update.proposed_label_regex} for {update.service}"
+                    f"Set {stream_update.label_key} from "
+                    f"{stream_update.current_label_value or '<missing>'} to "
+                    f"{stream_update.proposed_label_regex} for {stream_update.service}"
                 ),
                 cwd=str(stack.directory),
             )
         )
-    for update in digest_unpin_updates:
+    for unpin_update in digest_unpin_updates:
         actions.append(
             DryRunPlanAction(
                 kind="compose-digest-unpin",
                 description=(
-                    f"Unpin {update.source_image} to {update.tag_image}, "
-                    f"remove {update.marker}, and preserve {update.label_key} "
-                    f"for {', '.join(update.services)}"
+                    f"Unpin {unpin_update.source_image} to {unpin_update.tag_image}, "
+                    f"remove {unpin_update.marker}, and preserve {unpin_update.label_key} "
+                    f"for {', '.join(unpin_update.services)}"
                 ),
                 cwd=str(stack.directory),
             )
@@ -72,14 +72,14 @@ def render_plan_actions(
             "Pull matched image updates",
         )
     )
-    for update in digest_pin_updates:
+    for pin_update in digest_pin_updates:
         actions.append(
             DryRunPlanAction(
                 kind="compose-digest-pin",
                 description=(
-                    f"Pin {update.source_image} to {update.final_image}, "
-                    f"write {update.marker}, and set {update.label_key} "
-                    f"for {', '.join(update.services)}"
+                    f"Pin {pin_update.source_image} to {pin_update.final_image}, "
+                    f"write {pin_update.marker}, and set {pin_update.label_key} "
+                    f"for {', '.join(pin_update.services)}"
                 ),
                 cwd=str(stack.directory),
             )

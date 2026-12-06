@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
+from typing import TextIO
 from urllib.parse import urlparse
 
 from ruamel.yaml import YAML
@@ -84,7 +85,7 @@ class InitPrompter:
         self,
         *,
         input_func: Callable[[str], str] | None = None,
-        stream: object = sys.stdout,
+        stream: TextIO = sys.stdout,
     ) -> None:
         self.input_func = input if input_func is None else input_func
         self.stream = stream

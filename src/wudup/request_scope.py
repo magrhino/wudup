@@ -123,7 +123,7 @@ def reuse_read(key: Hashable, compute: Callable[[], _Result]) -> _Result:
     return result
 
 
-def reuse_registry_check(key: Hashable, check: Callable[[], None]) -> None:
+def reuse_registry_check(key: Hashable, check: Callable[[], object]) -> None:
     """Run ``check()``, skipping it after a recent identical success.
 
     ``check`` raises when the registry lookup fails. Only requests whose scope

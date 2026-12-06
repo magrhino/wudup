@@ -13,10 +13,10 @@ import subprocess
 import sys
 import threading
 from collections import deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, TypedDict
 
 from . import request_scope
 
@@ -25,9 +25,9 @@ try:  # pragma: no cover - platform availability is covered by fallback tests.
     import pty
     import termios
 except ImportError:  # pragma: no cover - Windows fallback.
-    fcntl = None
-    pty = None
-    termios = None
+    fcntl = None  # type: ignore[assignment]
+    pty = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
 
 
 CommandArg = str | os.PathLike[str]
@@ -261,7 +261,6 @@ class CommandRunner:
 
         try:
             os.close(slave_fd)
-            slave_fd = None
             while True:
                 try:
                     chunk = os.read(master_fd, 4096)
@@ -481,7 +480,13 @@ def normalize_args(args: Sequence[CommandArg]) -> tuple[str, ...]:
     return tuple(os.fspath(arg) for arg in args)
 
 
-def _process_group_popen_kwargs(isolate_process_group: bool) -> dict[str, object]:
+class _ProcessGroupPopenOptions(TypedDict, total=False):
+    start_new_session: bool
+
+
+def _process_group_popen_kwargs(
+    isolate_process_group: bool,
+) -> _ProcessGroupPopenOptions:
     """Return POSIX isolation options when interruption must include descendants."""
 
     if isolate_process_group and os.name == "posix":
@@ -546,7 +551,7 @@ def _terminate_interrupted_process(
 def _signal_process(
     process: subprocess.Popen,
     signum: int,
-    fallback: object,
+    fallback: Callable[[], object],
     *,
     process_group: bool = False,
 ) -> None:
@@ -663,9 +668,9 @@ def _terminal_size_bytes(stream: TextIO) -> bytes:
         except (OSError, ValueError):
             pass
 
-    size = shutil.get_terminal_size(fallback=(80, 24))
-    lines = min(max(size.lines, 1), MAX_WINSIZE_VALUE)
-    columns = min(max(size.columns, 1), MAX_WINSIZE_VALUE)
+    terminal_size = shutil.get_terminal_size(fallback=(80, 24))
+    lines = min(max(terminal_size.lines, 1), MAX_WINSIZE_VALUE)
+    columns = min(max(terminal_size.columns, 1), MAX_WINSIZE_VALUE)
     return struct.pack("HHHH", lines, columns, 0, 0)
 
 

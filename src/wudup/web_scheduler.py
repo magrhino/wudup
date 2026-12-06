@@ -22,6 +22,7 @@ from .db import (
     active_release_skip_rows,
     active_snooze,
     init_db,
+    inserted_row_id,
     open_db,
     utc_timestamp,
 )
@@ -927,7 +928,7 @@ def _record_missed_auto_update_slots(
         """,
         (now, now, AUTO_UPDATE_MISSED_MODE, _json_object(metadata)),
     )
-    run_id = int(cursor.lastrowid)
+    run_id = inserted_row_id(cursor)
     conn.executemany(
         """
         UPDATE auto_update_schedule_runs

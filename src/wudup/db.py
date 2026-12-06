@@ -44,6 +44,18 @@ from .digest_provenance import (
     digest_provenance_or_empty,
 )
 
+
+def inserted_row_id(cursor: sqlite3.Cursor) -> int:
+    """Return the id of the row the cursor's INSERT just saved."""
+    row_id = cursor.lastrowid
+    if row_id is None:
+        raise DatabaseError(
+            "The database saved a record but did not report its id. "
+            "Retry the action; if it keeps failing, check the database file."
+        )
+    return row_id
+
+
 # Run modes that change what a service runs: the updater's update modes and
 # WebUI retags. Other WebUI runs only audit settings or notifications.
 SERVICE_UPDATE_RUN_MODES = (*sorted(VALID_UPDATE_MODES), "web-retag")
@@ -133,7 +145,7 @@ def insert_update_run(
                 metadata_json,
             ),
         )
-    return int(cursor.lastrowid)
+    return inserted_row_id(cursor)
 
 
 def insert_update_event(
@@ -205,7 +217,7 @@ def insert_update_event(
                 provenance["digest_provenance_confidence"],
             ),
         )
-    return int(cursor.lastrowid)
+    return inserted_row_id(cursor)
 
 
 def insert_snooze(
@@ -239,7 +251,7 @@ def insert_snooze(
                 metadata_json,
             ),
         )
-    return int(cursor.lastrowid)
+    return inserted_row_id(cursor)
 
 
 def insert_dependency_snooze(
@@ -273,7 +285,7 @@ def insert_dependency_snooze(
                 metadata_json,
             ),
         )
-    return int(cursor.lastrowid)
+    return inserted_row_id(cursor)
 
 
 def active_snooze(
@@ -520,7 +532,7 @@ def insert_pending_update(
                 provenance["digest_provenance_confidence"],
             ),
         )
-    return int(cursor.lastrowid)
+    return inserted_row_id(cursor)
 
 
 def update_pending_update(

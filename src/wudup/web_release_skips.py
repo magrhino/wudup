@@ -14,6 +14,7 @@ from . import web_database
 from .db import (
     DatabaseError,
     active_release_skip_rows,
+    inserted_row_id,
     release_skip_rows_with_status,
     service_updated_since,
     utc_timestamp,
@@ -180,7 +181,7 @@ def insert_release_skips(
                 _json_object({"digest": payload.digest.strip()}),
             ),
         )
-        row = release_skip_row(conn, int(cursor.lastrowid))
+        row = release_skip_row(conn, inserted_row_id(cursor))
         if row is None:
             raise HTTPException(status_code=500, detail="release skip was not saved")
         rows.append(row)

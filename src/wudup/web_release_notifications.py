@@ -21,7 +21,13 @@ from . import (
     web_wud_refresh,
 )
 from .config import VALID_UPDATE_MODES
-from .db import DatabaseError, init_db, open_db, utc_timestamp
+from .db import (
+    DatabaseError,
+    init_db,
+    inserted_row_id,
+    open_db,
+    utc_timestamp,
+)
 from .release_notes import refresh_release_notes
 from .web_auth import request_actor_type as _request_actor_type
 from .web_database import ReadOnlyDatabaseMissing, connect_readonly_db
@@ -48,7 +54,7 @@ from .web_effective_settings import (
 from .web_metadata import json_object
 from .web_models import (
     PendingSourceInfo,
-    ReleaseNoteInfo,
+    ReleaseNoteInfo,  # noqa: F401 - compatibility re-export
     ReleaseNoteLink,
     ReleaseNotificationDestination,
     ReleaseNotificationItem,
@@ -63,6 +69,7 @@ from .web_models import (
 )
 from .web_notification_reasons import (
     SEMVER_PARTS_RE,  # noqa: F401 - compatibility re-export
+    NotificationReleaseNote,
     _NotificationTarget,
 )
 from .web_redaction import redact_sensitive_text as _redact_sensitive_text
@@ -669,7 +676,7 @@ def _unique_line_numbers(line_numbers: Sequence[int]) -> tuple[int, ...]:
 def _release_note_infos(
     settings: WebSettings,
     source: _NotificationSource,
-) -> dict[int, ReleaseNoteInfo]:
+) -> dict[int, NotificationReleaseNote]:
     try:
         with open_db(settings.config.db_path, owner_uid=settings.config.out_uid) as conn:
             init_db(conn)
@@ -701,7 +708,7 @@ def _release_note_infos(
 def _notification_items(
     settings: WebSettings,
     source: _NotificationSource,
-    notes: Mapping[int, ReleaseNoteInfo],
+    notes: Mapping[int, NotificationReleaseNote],
     *,
     config: web_release_notification_state.ReleaseNotificationConfig,
     resend: bool,
@@ -870,7 +877,7 @@ def _notification_annotations(
         ) from exc
 
 
-def _release_note_links(note: ReleaseNoteInfo) -> list[ReleaseNoteLink]:
+def _release_note_links(note: NotificationReleaseNote) -> list[ReleaseNoteLink]:
     return [
         ReleaseNoteLink(
             label=str(link.label),
@@ -946,7 +953,7 @@ def _insert_release_notification_test_audit_start(
                     json_object(metadata),
                 ),
             )
-            return int(cursor.lastrowid)
+            return inserted_row_id(cursor)
 
 
 def _finish_release_notification_test_audit(
@@ -1091,7 +1098,7 @@ def _insert_release_notification_audit_start(
                     json_object(metadata),
                 ),
             )
-            return int(cursor.lastrowid)
+            return inserted_row_id(cursor)
 
 
 def _finish_release_notification_audit(

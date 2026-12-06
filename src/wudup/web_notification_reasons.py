@@ -13,9 +13,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from . import web_wud_api
+from .release_note_models import ReleaseNoteInfo as ReleaseNoteRecord
+from .release_note_models import ReleaseNoteLink as ReleaseNoteLinkRecord
+from .release_note_models import (
+    ReleaseSecurityAssessment as ReleaseSecurityRecord,
+)
 from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .web_models import ReleaseNoteInfo, ReleaseNoteLink, ReleaseSecurityAssessment
 from .wud_file import WudTarget, is_digest_target_line
+
+# Notes arrive as cached release-note records or as WebUI response models.
+NotificationReleaseNote = ReleaseNoteInfo | ReleaseNoteRecord
 
 SEMVER_PARTS_RE = re.compile(
     r"(?<![\dA-Za-z.])v?(\d{1,10})[.](\d{1,10})(?:[.](\d{1,10}))?",
@@ -42,7 +50,7 @@ def _is_digest_update(
 
 def _notification_digest_reason(
     target: _NotificationTarget,
-    note: ReleaseNoteInfo,
+    note: NotificationReleaseNote,
     metadata: web_wud_api.WudApiContainer | None,
     *,
     current_version: str,
@@ -92,7 +100,7 @@ def _notification_digest_reason(
 
 
 def _release_note_status_reason(
-    note: ReleaseNoteInfo,
+    note: NotificationReleaseNote,
     provider_prefix: str,
 ) -> tuple[str, str, str] | None:
     """Return a needs-review reason when the release notes could not be shown."""
@@ -126,7 +134,7 @@ def _version_change_reason(
 
 
 def _security_digest_reason(
-    security: ReleaseSecurityAssessment,
+    security: ReleaseSecurityAssessment | ReleaseSecurityRecord,
 ) -> tuple[str, str, str] | None:
     if security.outcome == "verified_critical_high":
         advisory_label = ", ".join(security.advisory_ids[:3])
@@ -189,7 +197,9 @@ def _semver_diff(current_version: str, target_version: str) -> str:
     return ""
 
 
-def _has_release_or_changelog_link(links: Sequence[ReleaseNoteLink]) -> bool:
+def _has_release_or_changelog_link(
+    links: Sequence[ReleaseNoteLink | ReleaseNoteLinkRecord],
+) -> bool:
     return any(
         link.url
         and (
