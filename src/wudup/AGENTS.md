@@ -93,7 +93,7 @@ If the exact owner does not exist yet, create the narrowest reasonable module in
 
 Choose the smallest useful set:
 
-- Python backend/config change: `ruff check .`, Python syntax check, and `tests/run-all.sh --python` when practical.
+- Python backend/config change: `ruff check .`, `make typecheck` (mypy over `src/`), Python syntax check, and `tests/run-all.sh --python` when practical.
 - Updater behavior change: `tests/test-docker-update-from-wud.sh` plus focused Python updater tests.
 - WebUI backend auth, CSRF, mutation, plan/apply, scheduler, or self-update change: focused Python WebUI backend tests plus `tests/run-all.sh --python`.
 - API contract change that affects frontend types or behavior: also run relevant WebUI typecheck/unit/build commands from `webui/AGENTS.md`.

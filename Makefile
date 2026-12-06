@@ -1,4 +1,4 @@
-.PHONY: webui-demo-state webui-dev webui-demo lock test lint python-env
+.PHONY: webui-demo-state webui-dev webui-demo lock test lint typecheck python-env
 
 # First runnable .venv interpreter: this checkout's, else the main checkout's
 # (git worktrees share it). Override with PYTHON_BIN=/path/to/python or a name on PATH.
@@ -37,3 +37,7 @@ test: python-env
 
 lint: python-env
 	"$(PYTHON_BIN)" -m ruff check .
+
+# Checks src/ with the [tool.mypy] settings in pyproject.toml.
+typecheck: python-env
+	"$(PYTHON_BIN)" -m mypy

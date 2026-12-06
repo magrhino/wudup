@@ -425,7 +425,7 @@ def _placeholder_info(
 ) -> SecurityScanInfo:
     return SecurityScanInfo(
         line_no=request.line_no,
-        state=state,  # type: ignore[arg-type]
+        state=state,
         verdict="unknown",
         error_code="" if request.identity_status == "pending" else request.identity_status,
         error_message=request.error,
@@ -441,7 +441,7 @@ def _subject_info(
 ) -> SecurityScanInfo:
     return SecurityScanInfo(
         line_no=request.line_no,
-        state=state,  # type: ignore[arg-type]
+        state=state,
         verdict="unknown",
         error_code=subject.identity_status,
         error_message=subject.error,
@@ -457,8 +457,8 @@ def _result_info(
 ) -> SecurityScanInfo:
     return SecurityScanInfo(
         line_no=request.line_no,
-        state=result.state,  # type: ignore[arg-type]
-        verdict=result.verdict,  # type: ignore[arg-type]
+        state=result.state,
+        verdict=result.verdict,
         scanner=result.scanner,
         scanner_version=result.scanner_version,
         scanner_schema=result.scanner_schema,
@@ -651,7 +651,7 @@ def _comparison(
         introduced.extend(candidate_rows[shared_count:])
     status = _comparison_status(fixed, remaining, introduced)
     return SecurityScanComparison(
-        status=status,  # type: ignore[arg-type]
+        status=status,
         current_subject=current.subject,
         fixed_findings=fixed,
         remaining_findings=remaining,
@@ -877,7 +877,7 @@ def _counts_model(values: Mapping[str, int]) -> SecurityScanSeverityCounts:
 def _job_response(job: WebSecurityScanJob) -> SecurityScanJobResponse:
     return SecurityScanJobResponse(
         job_id=job.id,
-        status=job.status,  # type: ignore[arg-type]
+        status=job.status,
         total_count=job.total_count,
         completed_count=job.completed_count,
         result=job.result,

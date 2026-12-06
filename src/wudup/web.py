@@ -95,9 +95,11 @@ def create_app(
         app.state.web_setup_claim = web_auth._prepare_web_auth_state(
             active_settings
         )
+    # Starlette types handlers as taking any Exception; this one is registered
+    # only for RequestValidationError.
     app.add_exception_handler(
         RequestValidationError,
-        web_auth._validation_exception_handler,
+        web_auth._validation_exception_handler,  # type: ignore[arg-type]
     )
 
     if active_settings.mutations_enabled:

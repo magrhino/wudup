@@ -108,7 +108,8 @@ def _atomic_replace_compose(
         prefix=f".{compose_path.name}.{prefix}.",
         dir=str(compose_path.parent),
     )
-    tmp_path: Path | None = Path(tmp_name)
+    tmp_path = Path(tmp_name)
+    replaced = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as tmp:
             tmp.write(rendered)
@@ -122,7 +123,7 @@ def _atomic_replace_compose(
                     raise ComposeTagRewriteError("Compose file changed before tracking repair; preview it again.")
                 raise ComposeTagRewriteError("Compose file changed before it could be rewritten; retry from a fresh state.")
             os.replace(tmp_path, compose_path)
-            tmp_path = None
+            replaced = True
             # Record the written version before syncing the directory so a
             # sync failure still tells callers the Compose file changed.
             if written_hashes is not None:
@@ -131,7 +132,7 @@ def _atomic_replace_compose(
                 compose_path, can_roll_back=written_hashes is not None,
             )
     finally:
-        if tmp_path is not None:
+        if not replaced:
             try:
                 tmp_path.unlink()
             except FileNotFoundError:

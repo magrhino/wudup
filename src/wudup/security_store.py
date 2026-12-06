@@ -225,8 +225,8 @@ def row_to_scan_info(
     severity_counts = _counts(str(row["severity_counts_json"]))
     return SecurityScanInfo(
         line_no=request.line_no,
-        state=str(row["state"]),  # type: ignore[arg-type]
-        verdict=str(row["verdict"]) or "unknown",  # type: ignore[arg-type]
+        state=str(row["state"]),
+        verdict=str(row["verdict"]) or "unknown",
         scanner=str(row["scanner"]),
         scanner_version=str(row["scanner_version"]),
         scanner_schema=str(row["scanner_schema"]),
@@ -346,6 +346,8 @@ def _json_string_list(value: str) -> list[str]:
 
 
 def _safe_int(value: object) -> int:
+    if not isinstance(value, str | bytes | int | float):
+        return 0
     try:
         return int(value or 0)
     except (TypeError, ValueError):

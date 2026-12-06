@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from .command import CommandError
-from .compose import ComposeStack
+from .compose import ComposeCli, ComposeStack
+from .docker_cli import DockerCli
 from .updater_matching import (
     RECREATE_STACK_LABEL,
     RECREATE_STACK_LABEL_FORMAT,
@@ -31,6 +32,10 @@ def runtime_services_for_scope(
 
 
 class _UpdateScopeMixin:
+    # Set by each host: StackLifecycleExecutor (via its runner) and _PlanBuilder.
+    compose: ComposeCli
+    docker: DockerCli
+
     def _update_scope(
         self, stack: ComposeStack, matches: Sequence[Match], *, strict: bool = False,
     ) -> UpdateScope:

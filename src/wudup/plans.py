@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TypedDict
 
 from .command import CommandRunner
 from .compose import ComposeCli, ComposeDiscoveryError, ComposeStack
@@ -1455,7 +1456,14 @@ def _service_count(stacks: Sequence[DryRunPlanStack]) -> int:
     return len(services)
 
 
-def _unpin_transform_fields(added: Sequence[tuple[str, str]]) -> dict[str, object]:
+class _UnpinTransformFields(TypedDict, total=False):
+    transform_label_value: str
+    transform_services: tuple[str, ...]
+
+
+def _unpin_transform_fields(
+    added: Sequence[tuple[str, str]],
+) -> _UnpinTransformFields:
     """Plan fields for the transform an unpin adds; every one comes from the same tag."""
 
     if not added:

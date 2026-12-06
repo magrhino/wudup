@@ -9,7 +9,11 @@ from typing import Any
 
 from .command import CommandRunner
 from .digest_verifier import ResolvedImageSubject
-from .security_severity import SECURITY_SEVERITIES, normalize_security_severity
+from .security_severity import (
+    SECURITY_SEVERITIES,
+    SecuritySeverity,
+    normalize_security_severity,
+)
 from .web_models import SecurityScanConfig
 
 
@@ -188,7 +192,7 @@ def _summarize_trivy_findings(
     tuple[SecurityScanFinding, ...],
 ]:
     severity_counts = _empty_counts()
-    advisory_severities: dict[str, str] = {}
+    advisory_severities: dict[str, SecuritySeverity] = {}
     fixable_counts = _empty_counts()
     unfixed_count = 0
     findings: list[SecurityScanFinding] = []

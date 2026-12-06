@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import ipaddress
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from types import SimpleNamespace
 
 from fastapi import Request, Response
 
@@ -201,7 +201,7 @@ def doctor_response(
         warnings=result.warnings,
         checks=[
             DoctorCheckResponse(
-                status=check.status,  # type: ignore[arg-type]
+                status=check.status,
                 code=check.code,
                 category=check.category,
                 name=check.name,
@@ -228,7 +228,7 @@ def _web_doctor_options_and_env(
     settings: WebSettings,
 ) -> tuple[DoctorDataOptions, dict[str, str]]:
     env = _doctor_command_env(settings)
-    args = SimpleNamespace(
+    args = argparse.Namespace(
         base=str(settings.config.docker_base),
         file=str(settings.config.wud_out_file),
         log_dir=str(settings.config.log_dir),
@@ -439,6 +439,7 @@ def _web_wud_api_doctor_check(settings: WebSettings) -> DoctorDataCheck:
         and snapshot.degraded_container_count == 0
         else "WARN"
     )
+    suggestions: tuple[DoctorDataSuggestion, ...]
     if snapshot.status.state == "auth_required":
         detail = snapshot.status.detail or "WUD API metadata requires authentication"
         suggestions = (_wud_api_auth_suggestion(settings),)

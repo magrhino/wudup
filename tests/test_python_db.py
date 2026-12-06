@@ -28,6 +28,7 @@ from wudup.db import (
     insert_snooze,
     insert_update_event,
     insert_update_run,
+    inserted_row_id,
     open_db,
     release_skip_rows_with_status,
     service_updated_since,
@@ -115,6 +116,38 @@ class DatabaseTests(unittest.TestCase):
             ],
         )
         self.assertNotIn("PRAGMA busy_timeout = 5000", conn.statements)
+
+    def test_inserted_row_id_returns_the_new_row_id(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+            conn.execute("INSERT INTO items (name) VALUES ('first')")
+            cursor = conn.execute("INSERT INTO items (name) VALUES ('second')")
+
+            self.assertEqual(inserted_row_id(cursor), 2)
+
+    def test_inserted_row_id_fails_clearly_without_an_insert(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as conn:
+            cursor = conn.cursor()
+
+            with self.assertRaisesRegex(
+                DatabaseError, "could not confirm the new database record"
+            ):
+                inserted_row_id(cursor)
+
+    def test_unconfirmed_insert_is_rolled_back(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="wud-python-db.") as tmpdir:
+            db_path = Path(tmpdir) / "wudup.sqlite"
+            with open_db(db_path) as conn:
+                init_db(conn)
+                with patch(
+                    "wudup.db.inserted_row_id",
+                    side_effect=DatabaseError("unconfirmed insert"),
+                ), self.assertRaises(DatabaseError):
+                    insert_update_run(conn, status="success")
+
+                count = conn.execute("SELECT COUNT(*) FROM update_runs").fetchone()[0]
+
+            self.assertEqual(count, 0)
 
     def test_empty_digest_provenance_sql_values_returns_empty_columns(self) -> None:
         self.assertEqual(

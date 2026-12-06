@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -116,7 +117,9 @@ def digest_provenance_from_digest_target(
     )
 
 
-def digest_provenance_from_row(row: Mapping[str, Any]) -> DigestTagProvenance | None:
+def digest_provenance_from_row(
+    row: Mapping[str, Any] | sqlite3.Row,
+) -> DigestTagProvenance | None:
     row_values = dict(row)
     values = {
         "source_image": str(row_values.get("digest_source_image") or ""),

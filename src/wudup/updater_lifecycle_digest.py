@@ -26,6 +26,7 @@ from .updater_digest_pin import (
     _resolve_digest_pin_candidate,
     digest_pin_update_from_values,
 )
+from .updater_lifecycle_state import _RunnerDelegatingMixin
 from .updater_models import (
     STALE_PENDING_DIGEST_REASON,
     DigestPinCandidate,
@@ -76,7 +77,7 @@ def _expected_digest_key(match: Match) -> tuple[int, int, str]:
     )
 
 
-class _LifecycleDigestMixin:
+class _LifecycleDigestMixin(_RunnerDelegatingMixin):
     @staticmethod
     def _expected_digest_image(match: Match) -> str:
         return _expected_digest_image(match)

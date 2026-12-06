@@ -172,8 +172,7 @@ def _digest_unpin_updates_for_target(
             target_digest=target.digest,
             services=tuple(sorted(services)),
         )
-        stack = stack_by_index.get(stack_index)
-        if stack is not None:
+        if stack_index in stack_by_index:
             by_stack.setdefault(stack_index, []).append(update)
             updates_by_stack.setdefault(stack_index, ())
 

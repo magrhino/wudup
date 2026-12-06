@@ -29,6 +29,7 @@ from wudup.digest_verifier import (
 from wudup.platforms import ImagePlatform, platform_value
 from wudup.security_scanner import SecurityScanFinding, SecurityScanResult
 from wudup.security_store import (
+    _safe_int,
     cached_scan_by_request,
     cached_scan_by_request_or_unambiguous_platform,
     row_to_scan_info,
@@ -54,6 +55,11 @@ from wudup.wud_file import parse_wud_text
 
 VALID_DIGEST = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 DEFAULT_SECURITY_PLATFORM = ImagePlatform("linux", "amd64")
+
+
+def test_safe_int_reads_scalar_counts_and_defaults_other_values_to_zero() -> None:
+    assert [_safe_int(value) for value in (3, "4", b"5", 6.0, True)] == [3, 4, 5, 6, 1]
+    assert [_safe_int(value) for value in (None, "", "x", [1], {"a": 1})] == [0] * 5
 
 
 def test_security_scan_config_defaults_to_writable_trivy_cache() -> None:

@@ -19,7 +19,7 @@ from typing import Any, Literal, cast
 
 from fastapi import BackgroundTasks, HTTPException, Request
 
-from . import __version__, web_job_registry
+from . import __version__, updater_models, web_job_registry
 from .banner import (
     current_tag,
     fetch_latest_release_tag,
@@ -36,7 +36,7 @@ from .compose_rewrite import (
     restore_compose_backup,
 )
 from .config import UpdaterConfig
-from .db import DatabaseError, init_db, open_db, utc_timestamp
+from .db import DatabaseError, init_db, inserted_row_id, open_db, utc_timestamp
 from .digest_verifier import DigestVerifier, DockerManifestResolver
 from .docker_cli import DockerCli
 from .images import (
@@ -772,7 +772,7 @@ def _prepare_self_update_tag_update(
     backup_hash = _compose_source_hash(backup)
     restore_error = ""
     restore_succeeded = True
-    applied_digest_pins = ()
+    applied_digest_pins: tuple[updater_models.AppliedDigestPinUpdate, ...] = ()
     written_hashes: list[str] = []
     try:
         applied = apply_compose_tag_updates(
@@ -1219,7 +1219,7 @@ def _self_update_semver_key(tag: str) -> tuple[int, int, int] | None:
     match = re.match(r"^v?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].*)?$", tag.strip())
     if not match:
         return None
-    return tuple(int(part) for part in match.groups())
+    return (int(match[1]), int(match[2]), int(match[3]))
 
 
 def _normalize_self_update_tag(tag: str) -> str:
@@ -1317,7 +1317,7 @@ def _insert_container_restart_audit(
             _json_object(metadata),
         ),
     )
-    run_id = int(cursor.lastrowid)
+    run_id = inserted_row_id(cursor)
     conn.execute(
         """
         INSERT INTO update_events (
@@ -1388,7 +1388,7 @@ def _insert_self_update_audit(
             _json_object(metadata),
         ),
     )
-    run_id = int(cursor.lastrowid)
+    run_id = inserted_row_id(cursor)
     conn.execute(
         """
         INSERT INTO update_events (

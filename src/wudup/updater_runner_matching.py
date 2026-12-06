@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
-from . import updater_audit
+from . import updater_audit, updater_logging
 from .compose import ComposeStack
 from .digest_provenance import digest_from_image
+from .docker_cli import DockerCli
 from .images import image_has_tag, image_tag, normalize_digest, repo_key
 from .line_specs import parse_line_spec
 from .plan_matching import (
@@ -16,7 +17,12 @@ from .plan_matching import (
 )
 from .plan_models import PlanInputError
 from .updater_matching import _services_for_target_match
-from .updater_models import Match, UpdaterError, UpdaterProgressEvent
+from .updater_models import (
+    Match,
+    UpdaterError,
+    UpdaterOptions,
+    UpdaterProgressEvent,
+)
 from .wud_file import (
     ParsedWudFile,
     WudTarget,
@@ -26,6 +32,12 @@ from .wud_file import (
 
 
 class _RunnerMatchingMixin:
+    # Set by UpdateFromWudRunner.__init__.
+    docker: DockerCli
+    log: updater_logging.Logger
+    options: UpdaterOptions
+    progress_callback: Callable[[UpdaterProgressEvent], None] | None
+
     def _parse_wud_files(self) -> tuple[ParsedWudFile, ParsedWudFile]:
         opts = self.options
         full_parse = parse_wud_file(opts.wud_file)

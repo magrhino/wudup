@@ -277,14 +277,14 @@ def build_retag_plan(
     keep_current_count = sum(
         1 for choice in choices.values() if choice.choice == KEEP_CURRENT_CHOICE
     )
-    selected, issues = _selected_retag_plan_updates(
+    candidates, issues = _selected_retag_plan_updates(
         settings,
         choices,
         records_by_target_id,
         digest_pins=_retag_digest_pins(settings),
     )
 
-    selected, preview_issues = _preview_retag_updates(settings, selected)
+    selected, preview_issues = _preview_retag_updates(settings, candidates)
     issues.extend(preview_issues)
     compose_hashes = _compose_hashes(selected)
     status = _retag_plan_status(selected, choices, issues)

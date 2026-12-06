@@ -57,7 +57,7 @@ jobs:
           allow-licenses: MIT, MIT-0, BSD-2-Clause, BSD-3-Clause, ISC, Apache-2.0, 0BSD, CC0-1.0, Unlicense, BlueOak-1.0.0, PSF-2.0, Python-2.0, BSL-1.0, Zlib
           # Exact-version evidence: docs/SONAR_TRIAGE.md#license-evidence.
           # The next step limits these exceptions to the reviewed dev manifest.
-          allow-dependencies-licenses: pkg:pypi/certifi@2026.7.22, pkg:pypi/typing-extensions@4.16.0
+          allow-dependencies-licenses: pkg:pypi/certifi@2026.7.22, pkg:pypi/typing-extensions@4.16.0, pkg:pypi/pathspec@1.1.1
 
       # The action reports missing licenses without failing; enforce our policy.
       - name: Require complete license evidence
@@ -80,6 +80,9 @@ jobs:
             type == "array" and all(.[];
               if .change_type == "removed" then true
               elif .package_url == "pkg:pypi/certifi@2026.7.22" then
+                .manifest == "requirements-dev.txt" and .scope == "development" and
+                .license == "MPL-2.0"
+              elif .package_url == "pkg:pypi/pathspec@1.1.1" then
                 .manifest == "requirements-dev.txt" and .scope == "development" and
                 .license == "MPL-2.0"
               elif .package_url == "pkg:pypi/typing-extensions@4.16.0" then

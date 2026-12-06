@@ -45,6 +45,8 @@ EOF
 
   run "$python_bin" -m ruff check .
 
+  run "$python_bin" -m mypy
+
   run "$python_bin" -m compileall -q src tests webui/scripts
 
   run "$python_bin" -m unittest tests.test_dependency_automerge_workflows

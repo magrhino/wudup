@@ -6,12 +6,17 @@ import hashlib
 import time
 from dataclasses import dataclass, replace
 from threading import Lock
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from . import web_pending_sources
 from .command import CommandRunner
 from .compose import ComposeCli, ComposeDiscoveryError, ServiceImage
-from .digest_verifier import DigestResolveResult, DigestVerifier, ResolvedImageSubject
+from .digest_verifier import (
+    DigestResolveResult,
+    DigestVerifier,
+    IdentityStatus,
+    ResolvedImageSubject,
+)
 from .docker_cli import DockerCli
 from .images import image_with_tag, normalize_digest
 from .plan_matching import _match_targets
@@ -21,6 +26,10 @@ from .wud_file import WudTarget
 
 if TYPE_CHECKING:
     from .web_models import WebSettings
+
+
+# A request is "pending" until its image identity has been resolved.
+PendingIdentityStatus = Literal["pending"] | IdentityStatus
 
 
 @dataclass(frozen=True)
@@ -36,7 +45,7 @@ class PendingSecurityRequest:
     current_digest: str = ""
     current_digest_source: str = ""
     missing_reported_digest_resolvable: bool = False
-    identity_status: str = "pending"
+    identity_status: PendingIdentityStatus = "pending"
     warnings: tuple[str, ...] = ()
     error: str = ""
 
@@ -122,7 +131,7 @@ def resolve_security_subject(
     verifier: DigestVerifier,
 ) -> ResolvedImageSubject:
     if request.identity_status != "pending":
-        return _unresolved_subject(request)
+        return _unresolved_subject(request, request.identity_status)
     subject = verifier.resolve_subject(
         request.candidate_image,
         request.reported_digest,
@@ -143,7 +152,9 @@ def current_security_request(
 ) -> PendingSecurityRequest | None:
     if not request.current_digest:
         return None
-    identity_status = "pending" if request.platform is not None else "unsupported"
+    identity_status: PendingIdentityStatus = (
+        "pending" if request.platform is not None else "unsupported"
+    )
     error = "" if request.platform is not None else "platform is required"
     return cast(
         PendingSecurityRequest,
@@ -224,7 +235,7 @@ def _request_for_target(
     platform_source = "compose" if compose_platform is not None else "wud"
     if compose_platform is None and wud_platform is None:
         platform_source = ""
-    identity_status = "pending"
+    identity_status: PendingIdentityStatus = "pending"
     error = ""
     if compose_platform_conflict:
         identity_status = "mismatch"
@@ -456,7 +467,10 @@ def _platform_for_match(
     return None
 
 
-def _unresolved_subject(request: PendingSecurityRequest) -> ResolvedImageSubject:
+def _unresolved_subject(
+    request: PendingSecurityRequest,
+    identity_status: IdentityStatus,
+) -> ResolvedImageSubject:
     platform = request.platform
     return ResolvedImageSubject(
         requested_ref=request.candidate_image,
@@ -465,7 +479,7 @@ def _unresolved_subject(request: PendingSecurityRequest) -> ResolvedImageSubject
         architecture=platform.architecture if platform is not None else "",
         variant=platform.variant if platform is not None else "",
         platform_source=request.platform_source,
-        identity_status=request.identity_status,
+        identity_status=identity_status,
         warnings=request.warnings,
         error=request.error,
     )

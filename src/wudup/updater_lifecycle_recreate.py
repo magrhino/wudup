@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from .command import CommandError
-from .updater_lifecycle_state import _StackUpdateState, _StopResult
+from .updater_lifecycle_state import (
+    _RunnerDelegatingMixin,
+    _StackUpdateState,
+    _StopResult,
+)
 from .updater_models import StackStatus, UpResult
 
 
-class _LifecycleRecreateMixin:
+class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
     def _recreate_and_verify_stack(self, state: _StackUpdateState) -> StackStatus:
         stack = state.stack
         self.runner.stack_runtime_states_after.pop(stack.index, None)

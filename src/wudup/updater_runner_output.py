@@ -5,8 +5,11 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import updater_logging, updater_tag_exclusions
+from .compose import ComposeStack
+from .file_ops import OwnerConfig
 from .images import image_with_tag
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_matching import (
@@ -23,11 +26,30 @@ from .updater_models import (
     StackStatus,
     TagExclusionUpdate,
     UpdaterError,
+    UpdaterOptions,
+    UpdateScope,
 )
 from .wud_file import ParsedWudFile, WudTarget
 
 
 class _RunnerOutputMixin:
+    # Set by UpdateFromWudRunner.__init__.
+    failures: list[FailureRecord]
+    log: updater_logging.Logger
+    log_file: Path
+    options: UpdaterOptions
+    owner: OwnerConfig
+
+    if TYPE_CHECKING:
+        # Defined by _RunnerOperationsMixin.
+        def _update_scope(
+            self, stack: ComposeStack, matches: Sequence[Match],
+        ) -> UpdateScope: ...
+
+        def _digest_pin_updates(
+            self, matches: Sequence[Match],
+        ) -> tuple[DigestPinUpdate, ...]: ...
+
     def _failure_summary(
         self,
         fail_count: int,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from .command import CommandError
 from .compose import ComposeStack
@@ -20,6 +21,14 @@ from .updater_models import (
     TagUpdate,
     UpdateScope,
 )
+
+
+class _RunnerDelegatingMixin:
+    """Base for StackLifecycleExecutor mixins, which read runner state through it."""
+
+    if TYPE_CHECKING:
+        # StackLifecycleExecutor forwards other attributes to the updater runner.
+        def __getattr__(self, name: str) -> Any: ...
 
 
 @dataclass

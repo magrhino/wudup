@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -232,7 +232,7 @@ SELF_UPDATE_RELEASE_NOTES_CAP = 10
 
 PASSWORD_MIN_LENGTH = 12
 
-DEFAULT_CORE_UPDATE_TOUR_STEP = "dashboard"
+DEFAULT_CORE_UPDATE_TOUR_STEP: Final = "dashboard"
 
 LineNumber = Annotated[int, Field(ge=1)]
 

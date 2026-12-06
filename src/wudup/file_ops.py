@@ -150,15 +150,16 @@ def atomic_rewrite(
         prefix=f".{target.name}.",
         dir=str(target.parent),
     )
-    tmp_path: Path | None = Path(tmp_name)
+    tmp_path = Path(tmp_name)
+    replaced = False
     try:
         with os.fdopen(fd, "w", encoding=encoding, newline="") as tmp:
             tmp.write(content)
         apply_metadata(tmp_path, metadata)
         os.replace(tmp_path, target)
-        tmp_path = None
+        replaced = True
     finally:
-        if tmp_path is not None:
+        if not replaced:
             try:
                 tmp_path.unlink()
             except FileNotFoundError:

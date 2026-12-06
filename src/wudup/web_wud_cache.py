@@ -819,6 +819,7 @@ def _watch_rate_limit_cooldown_remaining(
     now = time.monotonic()
     with _cache_lock:
         _prune_expired_watch_rate_limits(now)
+        cooldown_keys: tuple[tuple[WudApiCacheKey, str], ...]
         if container_id:
             cooldown_keys = (
                 (cache_key, _WATCH_ALL_COOLDOWN_CONTAINER_ID),

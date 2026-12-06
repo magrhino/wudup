@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from . import compose_rewrite, updater_logging
 from .command import CommandError
 from .compose import ComposeStack, ServiceImage
-from .updater_lifecycle_state import _StackUpdateState
+from .updater_lifecycle_state import _RunnerDelegatingMixin, _StackUpdateState
 from .updater_matching import _update_services
 from .updater_models import (
     STALE_PENDING_DIGEST_REASON,
@@ -21,7 +21,7 @@ from .updater_models import (
 )
 
 
-class _LifecycleRewriteMixin:
+class _LifecycleRewriteMixin(_RunnerDelegatingMixin):
     def _apply_compose_tag_updates(
         self,
         state: _StackUpdateState,

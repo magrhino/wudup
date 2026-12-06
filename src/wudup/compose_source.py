@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from io import StringIO
 from pathlib import Path
 
@@ -1076,9 +1077,7 @@ def _append_comment_slots(
             _append_comment_token_list(
                 token_lists,
                 slot,
-                lambda kept, slots=slots, index=index, slot=slot: (
-                    _replace_comment_slot_list(slots, index, slot, kept)
-                ),
+                partial(_replace_comment_slot_list, slots, index, slot),
             )
         elif _is_comment_token(slot):
             _append_standalone_comment_token(token_lists, slots, index, slot)
@@ -1108,10 +1107,7 @@ def _append_standalone_comment_token(
     token_lists.append(
         _CommentTokenList(
             [token],
-            lambda kept, slots=slots, index=index: slots.__setitem__(
-                index,
-                kept[0] if kept else None,
-            ),
+            lambda kept: slots.__setitem__(index, kept[0] if kept else None),
         )
     )
 

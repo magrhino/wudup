@@ -10,6 +10,7 @@ from . import updater_logging
 from .command import CommandError, CommandResult
 from .compose import ComposeCli, ComposeStack
 from .images import image_repo_ref
+from .updater_lifecycle_state import _RunnerDelegatingMixin
 from .updater_models import ImageState, Match, UpResult
 
 CONTAINER_SUMMARY_FORMAT = "{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.RestartCount}}|{{.State.ExitCode}}"
@@ -56,7 +57,7 @@ class _ContainerImageCheck:
         return " ".join(parts)
 
 
-class _LifecycleHealthMixin:
+class _LifecycleHealthMixin(_RunnerDelegatingMixin):
     def _remove_orphans(self, stack: ComposeStack) -> bool:
         return stack.index not in self.runner.stacks_keeping_orphans
 
@@ -440,7 +441,7 @@ def running_service_containers(
     """
     if not services:
         try:
-            cids = compose.ps_quiet_checked(
+            stack_cids = compose.ps_quiet_checked(
                 stack.directory,
                 stack.file,
                 services,
@@ -448,7 +449,7 @@ def running_service_containers(
             )
         except CommandError:
             return [], [], [ALL_SERVICES_LOOKUP]
-        return cids, [], []
+        return stack_cids, [], []
 
     cids: list[str] = []
     missing: list[str] = []

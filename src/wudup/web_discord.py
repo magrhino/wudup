@@ -13,19 +13,23 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TypedDict
 
 from . import web_wud_api
 from .images import image_repo_ref, image_tag
 from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .web_effective_settings import effective_release_notification_webhook
 from .web_models import (
-    ReleaseNoteInfo,
     ReleaseNoteLink,
     ReleaseNotificationItem,
     ReleaseNotificationTrigger,
     WebSettings,
 )
-from .web_notification_reasons import _is_digest_update, _NotificationTarget
+from .web_notification_reasons import (
+    NotificationReleaseNote,
+    _is_digest_update,
+    _NotificationTarget,
+)
 from .web_redaction import redact_sensitive_text as _redact_sensitive_text
 from .wud_file import is_digest_target_line
 
@@ -78,7 +82,7 @@ DISCORD_DIGEST_CATEGORIES = (
 
 def _notification_versions(
     target: _NotificationTarget,
-    note: ReleaseNoteInfo,
+    note: NotificationReleaseNote,
     metadata: web_wud_api.WudApiContainer | None,
 ) -> tuple[str, str]:
     current_version = str(getattr(metadata, "local_tag", "") or "")
@@ -117,7 +121,7 @@ def _should_annotate_latest_release(
 def _notification_copy(
     settings: WebSettings,
     target: _NotificationTarget,
-    note: ReleaseNoteInfo,
+    note: NotificationReleaseNote,
     triggers: Sequence[ReleaseNotificationTrigger],
     *,
     image_repo: str,
@@ -224,7 +228,7 @@ def _upstream_application_update_title(
 def _notification_description_lines(
     settings: WebSettings,
     target: _NotificationTarget,
-    note: ReleaseNoteInfo,
+    note: NotificationReleaseNote,
     triggers: Sequence[ReleaseNotificationTrigger],
     *,
     repo: str,
@@ -269,7 +273,7 @@ def _notification_description_lines(
     return lines
 
 
-def _status_line(settings: WebSettings, note: ReleaseNoteInfo) -> str:
+def _status_line(settings: WebSettings, note: NotificationReleaseNote) -> str:
     if note.status == "ready":
         return "Release metadata is ready in WUDup."
     if note.provider == LINK_ONLY_PROVIDER:
@@ -290,16 +294,23 @@ def _trigger_label(trigger: ReleaseNotificationTrigger) -> str:
     return trigger.name or trigger.type or trigger.id
 
 
+class _DiscordPayloadBatch(TypedDict):
+    index: int
+    count: int
+    items: list[ReleaseNotificationItem]
+    payload: dict[str, object]
+
+
 def _payload_batches(
     items: Sequence[ReleaseNotificationItem],
     mode: str = "digest",
-) -> list[dict[str, object]]:
+) -> list[_DiscordPayloadBatch]:
     sendable = [item for item in items if not item.skipped_reason]
     if mode == "digest":
         return _digest_payload_batches(sendable)
-    batches: list[dict[str, object]] = []
+    batches: list[_DiscordPayloadBatch] = []
     for item in sendable:
-        payload = {
+        payload: dict[str, object] = {
             "username": DISCORD_WEBHOOK_USERNAME,
             "allowed_mentions": {"parse": []},
             "embeds": [_discord_embed(item)],
@@ -317,11 +328,11 @@ def _payload_batches(
 
 def _digest_payload_batches(
     items: Sequence[ReleaseNotificationItem],
-) -> list[dict[str, object]]:
+) -> list[_DiscordPayloadBatch]:
     if not items:
         return []
     total_header = f"🧾 WUDup batch — {len(items)} updates found"
-    batches: list[dict[str, object]] = []
+    batches: list[_DiscordPayloadBatch] = []
     lines: list[str] = []
     batch_items: list[ReleaseNotificationItem] = []
     current_category = ""
