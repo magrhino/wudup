@@ -31,4 +31,19 @@ describe("settings snippet helpers", () => {
     expect(composeSnippet).toContain("      # DISCORD_WEBHOOK omitted: not configured");
     expect(`${envSnippet}\n${composeSnippet}`).not.toContain("github-token-secret");
   });
+
+  it("escapes backslashes, quotes and dollar signs in snippet values", () => {
+    const [dockerBase] = settingsResponse().updater;
+    const settings = settingsResponse({
+      updater: [{ ...dockerBase!, value: 'C:\\stacks "$HOME"' }],
+      webui: [],
+    });
+
+    expect(buildSettingsEnvSnippet(settings)).toContain(
+      'DOCKER_BASE="C:\\\\stacks \\"\\$HOME\\""',
+    );
+    expect(buildSettingsComposeSnippet(settings)).toContain(
+      '      DOCKER_BASE: "C:\\\\stacks \\"$HOME\\""',
+    );
+  });
 });
