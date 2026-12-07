@@ -456,6 +456,8 @@ class DatabaseError(RuntimeError):
 def init_schema(conn: sqlite3.Connection) -> None:
     """Create or validate the current database schema."""
 
+    if _schema_is_current(conn):
+        return
     version = _user_version(conn)
     if version > 0:
         with _migration_transaction(conn):
@@ -747,6 +749,42 @@ def init_schema(conn: sqlite3.Connection) -> None:
             "PRAGMA user_version = 15"
         )
 
+
+
+def _schema_is_current(conn: sqlite3.Connection) -> bool:
+    """Return True when the schema is current, using reads only.
+
+    A current schema with every migration recorded needs no write, so callers
+    that only read must not queue behind another process's write transaction.
+    The checks run in one read snapshot. Anything unexpected returns False so
+    the locked path upgrades, backfills, or raises its usual error. A caller's
+    open transaction also takes the locked path, which commits it as before.
+    """
+
+    if conn.in_transaction:
+        return False
+    conn.execute("BEGIN")
+    try:
+        if _user_version(conn) != SCHEMA_VERSION:
+            return False
+        try:
+            _validate_schema(conn)
+        except DatabaseError:
+            return False
+        with closing(
+            conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM schema_migrations
+                WHERE version BETWEEN 1 AND ?
+                """,
+                (SCHEMA_VERSION,),
+            )
+        ) as cursor:
+            recorded = int(cursor.fetchone()[0])
+        return recorded == SCHEMA_VERSION
+    finally:
+        conn.rollback()
 
 
 def utc_timestamp() -> str:
