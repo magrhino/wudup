@@ -8,6 +8,7 @@ import { createMemoryHistory, type Router } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
+import { ApiError } from "../src/api/client";
 import type { SetupStatusResponse } from "../src/api/types";
 import App from "../src/App.vue";
 import { createWudRouter } from "../src/router";
@@ -673,6 +674,39 @@ describe("app shell", () => {
     expect(notice.text()).toContain("WebUI mutations are disabled.");
     expect(notice.find("button").attributes("disabled")).toBeDefined();
     expect(wrapper.find(".self-update-message").text()).toContain("Check registry access and try again");
+  });
+
+  it("keeps the shell and shows the reason when sign-out fails", async () => {
+    const stores = createAppStores(true);
+    stubAppShellLoads(stores);
+    const auth = useAuthStore();
+    const busy = "WUDup could not use its database. Try again in a few seconds.";
+    vi.spyOn(auth, "logout").mockRejectedValue(new ApiError(503, busy));
+    const { router, wrapper } = await mountAppAt(stores);
+    await flushPromises();
+
+    await buttonByText(wrapper, "Sign out").trigger("click");
+    await flushPromises();
+
+    expect(router.currentRoute.value.name).not.toBe("login");
+    expect(wrapper.find(".logout-error").text()).toContain(busy);
+  });
+
+  it("routes to login after a successful sign-out", async () => {
+    const stores = createAppStores(true);
+    stubAppShellLoads(stores);
+    const auth = useAuthStore();
+    vi.spyOn(auth, "logout").mockImplementation(async () => {
+      auth.session = unauthenticatedSession(false);
+    });
+    const { router, wrapper } = await mountAppAt(stores);
+    await flushPromises();
+
+    await buttonByText(wrapper, "Sign out").trigger("click");
+    await flushPromises();
+
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(wrapper.find(".logout-error").exists()).toBe(false);
   });
 
   it("shows pinned self-update tag prepare preview before applying", async () => {
