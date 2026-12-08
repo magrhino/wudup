@@ -16,6 +16,8 @@ run_python_checks() {
       PATH="$REPO_ROOT/.venv/bin:${PATH:-}"
       export PATH
       python_bin="$REPO_ROOT/.venv/bin/python"
+    elif command -v python3.15 >/dev/null 2>&1; then
+      python_bin="python3.15"
     elif command -v python3.14 >/dev/null 2>&1; then
       python_bin="python3.14"
     elif command -v python3.13 >/dev/null 2>&1; then
