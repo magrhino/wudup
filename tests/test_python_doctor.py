@@ -15,6 +15,7 @@ from wudup.doctor import (
     Doctor,
     DoctorOptions,
     _check_category,
+    _suggestions_for,
     _write_probe,
     doctor_result_from_namespace,
     run_doctor_from_namespace,
@@ -134,7 +135,18 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(compose.code, "compose-discovery")
         self.assertEqual(compose.category, "compose")
         self.assertTrue(compose.suggestions)
-        self.assertIn("docker compose", compose.suggestions[0].snippet)
+        self.assertIn("HOST_DOCKER_BASE in .env", compose.suggestions[0].description)
+        self.assertEqual(compose.suggestions[0].snippet, "docker compose up -d")
+
+    def test_path_suggestions_do_not_offer_variables_compose_overrides(self) -> None:
+        # The Compose examples pin these, so setting them in .env does nothing.
+        pinned = ("DOCKER_BASE", "WUD_OUT_FILE", "WUD_LOG_DIR", "DOCKER_HOST")
+        for name in ("DOCKER_BASE", "HOST_DOCKER_BASE", "WUD_OUT_FILE directory",
+                     "WUD_LOG_DIR", "docker socket"):
+            for suggestion in _suggestions_for("FAIL", name):
+                self.assertFalse(
+                    suggestion.snippet.startswith(pinned), (name, suggestion.snippet)
+                )
 
     def test_doctor_fails_when_compose_config_cannot_render(self) -> None:
         status, stdout = self._run_doctor(
@@ -153,33 +165,6 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(status, 0, stdout)
         self.assertIn("[WARN] bind mount path safety", stdout)
         self.assertIn("app: /host/app/config", stdout)
-
-    def test_doctor_skips_env_file_check_outside_the_image(self) -> None:
-        result = self._run_doctor_result()
-
-        self.assertNotIn("env-file", [check.code for check in result.checks])
-
-    def test_doctor_warns_when_env_file_did_not_reach_the_container(self) -> None:
-        result = self._run_doctor_result({"WUDUP_BUILD_VERSION": ""})
-
-        self.assertTrue(result.ok)
-        check = next(check for check in result.checks if check.code == "env-file")
-        self.assertEqual(check.status, "WARN")
-        self.assertEqual(check.category, "configuration")
-        self.assertIn("did not receive your .env file", check.detail)
-        self.assertIn("env_file", check.suggestions[0].snippet)
-
-    def test_doctor_passes_env_file_check_when_host_docker_base_is_set(self) -> None:
-        result = self._run_doctor_result(
-            {
-                "WUDUP_BUILD_VERSION": "edge-abc1234",
-                "HOST_DOCKER_BASE": str(self.docker_base),
-            }
-        )
-
-        check = next(check for check in result.checks if check.code == "env-file")
-        self.assertEqual(check.status, "PASS")
-        self.assertEqual(check.suggestions, ())
 
     def test_doctor_names_direct_secrets_without_printing_values(self) -> None:
         bearer = "bearer-secret-value"

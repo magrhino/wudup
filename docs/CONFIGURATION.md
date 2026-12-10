@@ -53,6 +53,37 @@ WUD receives only the variables listed under its own service and never loads
 `.env` with `env_file`. WUD reads its own `WUD_*` settings, so do not pass
 WUDup variables to the `wud` service.
 
+### Apply A Changed Setting
+
+After editing `.env` or the Compose file, recreate the changed containers from
+the directory that holds `docker-compose.yml`:
+
+```bash
+docker compose up -d
+```
+
+`docker compose restart` and the WebUI's **Restart container** button keep the
+old settings. A changed secret **file** is the exception: the variable that names
+it stays the same, so `docker compose up -d` sees nothing to do. Run
+`docker compose restart wudup` instead, or `docker compose restart wud wudup`
+after changing `wud_api_password`, which both services read.
+
+### Stack Folder Limits
+
+WUDup finds stacks by looking under `HOST_DOCKER_BASE` for files named
+`compose.yaml`, `compose.yml`, `docker-compose.yaml`, or `docker-compose.yml`. It
+skips:
+
+- Folders more than two levels down. With `HOST_DOCKER_BASE=/srv/docker`, it
+  finds `/srv/docker/media/sonarr/compose.yaml` but not
+  `/srv/docker/apps/media/sonarr/compose.yaml`.
+- Symbolic links, both folders and files.
+
+WUDup cannot update a skipped stack: it is missing from Containers, and its
+pending updates are listed under **Stale pending entries**. To include it, move it
+closer to `HOST_DOCKER_BASE`, or point `HOST_DOCKER_BASE` at a folder nearer to
+your stacks.
+
 ## Variable Groups
 
 | Group | Set it in |
@@ -75,7 +106,7 @@ the other defaults fit a loopback, read-only first run.
 |---|---|---|
 | `WUDUP_ENV_FILE` | `.env` | Read only by Compose, from the shell or a file passed with `--env-file`. Names the env file the `wudup` service loads with `env_file`; a relative path is relative to the Compose file. `wudup init` writes it into the env file it generates. |
 | `WUDUP_SECRETS_DIR` | `./secrets` | Read only by Compose. Directory that holds `wud_api_password`, the [WUD password secret](#wud-password-secret); a relative path is relative to the Compose file. |
-| `HOST_DOCKER_BASE` | Compose examples: `/srv/docker`; host commands: unset | Host directory that contains your Compose stacks. The Compose examples mount it at the same absolute path and set `DOCKER_BASE` from it. For host commands it is an optional daemon-visible host root matching `DOCKER_BASE` inside the helper. The path must also be mounted/readable inside the helper because Compose uses it as `--project-directory`. |
+| `HOST_DOCKER_BASE` | Compose examples: `/srv/docker`; host commands: unset | Host directory that contains your Compose stacks. WUDup looks at most two folders below it and skips symbolic links; see [Stack Folder Limits](#stack-folder-limits). The Compose examples mount it at the same absolute path and set `DOCKER_BASE` from it. For host commands it is an optional daemon-visible host root matching `DOCKER_BASE` inside the helper. The path must also be mounted/readable inside the helper because Compose uses it as `--project-directory`. |
 | `WEBUI_LOG_DIR` | `./logs` | Host-side directory mounted at `/logs` by the long-running WebUI Compose examples; persists updater logs and SQLite state. |
 | `WEBUI_HTTP_BIND` | `127.0.0.1` | Host-side bind address used by the long-running WebUI Compose examples. Keep loopback for first run; use a LAN address or `0.0.0.0` only with `WUD_WEB_PUBLIC_ORIGIN` configured. |
 | `WUD_WEB_PORT` | `7417` | Port passed to Uvicorn when running `wudup web`. The WebUI Compose examples also publish this port on `WEBUI_HTTP_BIND`. |
@@ -115,7 +146,7 @@ the read-only API token have `_FILE` forms.
 | `WUD_API_AUTH_BASIC_USER` + `WUD_API_AUTH_BASIC_PASSWORD_FILE` / `WUD_API_AUTH_BASIC_PASSWORD` | unset | Optional basic auth credentials for WUDup's outbound WUD API calls. The user and one password source must be set together. Prefer the `_FILE` password form in containers. |
 | `WUD_API_HEADERS_FILE` | unset | Optional UTF-8 JSON object of static WUD API request headers, such as `{"X-Api-Key":"example"}`. Header names and values are validated, values are redacted, and an `Authorization` header cannot be combined with bearer or basic auth. |
 | `WUD_WEB_TOKEN` | unset | Optional bearer token for API clients after first-run setup. Use a long random value of at least 32 characters; startup warns about shorter tokens. Five wrong tokens from one client address lock out bearer requests from that address for a minute, including the correct token; password logins are unaffected. Behind a reverse proxy, list it in `WUD_WEB_TRUSTED_PROXIES` so clients are not grouped under the proxy address. This token is not accepted by the browser login form and does not bypass setup. It has full admin access to the WebUI API, including updates when `WUD_WEB_MUTATIONS_ENABLED=true`; give integrations the read-only API token instead. |
-| `WUD_WEB_READONLY_TOKEN_FILE` / `WUD_WEB_READONLY_TOKEN` | unset | Optional [read-only API token](INTEGRATIONS_API.md) for dashboards, bots, and scripts. It only works on `/api/integrations/v1` and cannot apply updates or change settings. Use at least 32 random characters, different from `WUD_WEB_TOKEN`, or WUDup refuses to start. When set, it replaces any token generated in WebUI Settings; that token stops working but stays stored until you revoke it in Settings or with `wudup web readonly-token revoke`. Rotate the container-config token by changing the value and restarting. Wrong tokens are throttled per client address like `WUD_WEB_TOKEN`. |
+| `WUD_WEB_READONLY_TOKEN_FILE` / `WUD_WEB_READONLY_TOKEN` | unset | Optional [read-only API token](INTEGRATIONS_API.md) for dashboards, bots, and scripts. It only works on `/api/integrations/v1` and cannot apply updates or change settings. Use at least 32 random characters, different from `WUD_WEB_TOKEN`, or WUDup refuses to start. When set, it replaces any token generated in WebUI Settings; that token stops working but stays stored until you revoke it in Settings or with `wudup web readonly-token revoke`. To rotate the container-config token, change it, then run `docker compose up -d --force-recreate wudup`; a plain restart is enough only for the `_FILE` form. Wrong tokens are throttled per client address like `WUD_WEB_TOKEN`. |
 | `GITHUB_TOKEN` | unset | Optional GitHub API token for higher release-note and public advisory lookup rate limits in WebUI notifications and metadata refreshes. |
 | `DISCORD_WEBHOOK` | unset | Discord webhook for WebUI-sent release-note notifications, including immediate verified Critical/High alerts. When set, it overrides and disables the WebUI-managed webhook field. |
 
