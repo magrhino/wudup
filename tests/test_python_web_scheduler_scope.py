@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,8 @@ from tests.web_test_helpers import (
 )
 
 from wudup import web_scheduler
+from wudup.command import CommandError, CommandResult
+from wudup.compose import ComposeCli
 from wudup.db import open_db
 from wudup.plans import _PlanSelectionScope
 from wudup.updater_models import UpdateSelection
@@ -448,3 +451,227 @@ def test_slot_is_released_when_a_reachable_wud_reports_nothing(
 
     assert _auto_update_tick(client, SCHEDULED) is None
     assert _held(client) == {}
+
+
+def _network_case(tmp_path: Path, fake_root: Path) -> None:
+    """An app on the updated VPN's network that also depends on a stopped db."""
+    _make_fake_stack(
+        tmp_path,
+        fake_root,
+        "media",
+        [
+            ("vpn", "redis:7", "cid-vpn"),
+            ("app", "app:1", "cid-app"),
+            ("db", "postgres:17", None),
+        ],
+    )
+    (fake_root / "stacks" / "media" / "config_json").write_text(
+        json.dumps(
+            {
+                "name": "media",
+                "services": {
+                    "vpn": {"image": "redis:7"},
+                    "app": {
+                        "image": "app:1",
+                        "network_mode": "service:vpn",
+                        "depends_on": {"db": {"condition": "service_started"}},
+                    },
+                    "db": {"image": "postgres:17"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    _write_pending(tmp_path, "redis:7\n")
+
+
+def test_scheduled_network_update_leaves_dependencies_alone(
+    scheduler, tmp_path: Path
+) -> None:
+    client, fake_root = scheduler
+    _network_case(tmp_path, fake_root)
+    _set_policy(client, "media/vpn")
+    _set_policy(client, "media/app")
+
+    response = _auto_update_tick(client, SCHEDULED)
+
+    assert response is not None
+    job = _wait_apply_job(client, response.job_id)
+    assert job["status"] == "success"
+    ups = [call for call in _mutations(fake_root) if ".yml up " in call]
+    # Without --no-deps, Compose would also start db, which is not opted in.
+    assert [call.split(" --no-deps ")[1:] for call in ups] == [["vpn app"]]
+
+
+def test_scheduled_network_update_needs_the_sharing_service_opted_in(
+    scheduler, tmp_path: Path, monkeypatch
+) -> None:
+    client, fake_root = scheduler
+    _network_case(tmp_path, fake_root)
+    _set_policy(client, "media/vpn")
+    submitted = _capture_submissions(monkeypatch)
+
+    assert _auto_update_tick(client, SCHEDULED) is None
+
+    assert submitted == []
+    assert "media/app" in _held(client)[_slot("media/vpn")]
+
+
+@pytest.mark.parametrize(
+    ("wait_for", "runs"), [("media/vpn", True), ("media/db", False)]
+)
+def test_dependency_snooze_only_blocks_updates_it_is_not_waiting_for(
+    scheduler, tmp_path: Path, wait_for: str, runs: bool
+) -> None:
+    client, fake_root = scheduler
+    _network_case(tmp_path, fake_root)
+    _set_policy(client, "media/vpn")
+    _set_policy(client, "media/app")
+    _state_operation(
+        client,
+        kind="create_dependency_snooze",
+        service_key="media/app",
+        wait_for_service_key=wait_for,
+    )
+
+    response = _auto_update_tick(client, SCHEDULED)
+
+    if not runs:
+        assert response is None
+        assert "media/app" in _held(client)[_slot("media/vpn")]
+        return
+    assert response is not None
+    # A finished job means the plan and the updater allowed it too.
+    assert _wait_apply_job(client, response.job_id)["status"] == "success"
+
+
+def test_dependency_snooze_on_several_services_waits_for_all_of_them() -> None:
+    scope = AutoUpdateScope(
+        recreatable_service_keys=frozenset({"s/free"}),
+        waits_for={"s/app": frozenset({"s/vpn", "s/db"})},
+    )
+
+    assert scope.recreatable_with({"s/vpn"}) == {"s/free"}
+    assert scope.recreatable_with({"s/vpn", "s/db"}) == {"s/free", "s/app"}
+
+
+def test_update_with_an_unknown_recreate_scope_is_refused() -> None:
+    reason = AutoUpdateScope().refusal(("stack/cache",), ())
+
+    assert "could not determine which services updating stack/cache" in reason
+
+
+def test_ambiguous_service_is_not_recreated_by_another_update(
+    scheduler, tmp_path: Path, monkeypatch
+) -> None:
+    client, fake_root = scheduler
+    for parent, services in (
+        ("one", [("cache", "redis:7", "cid-cache"), ("db", "postgres:17", "cid-db")]),
+        ("two", [("db", "postgres:17", "cid-db2")]),
+    ):
+        directory = _make_fake_stack(
+            tmp_path,
+            fake_root,
+            f"immich-{parent}",
+            services,
+            parent=tmp_path / "docker" / parent,
+        )
+        directory.rename(directory.with_name("immich"))
+    _write_fake_container_labels(
+        fake_root, "cid-cache", {"WUD-UPDATER-RECREATE-STACK": "true"}
+    )
+    _write_pending(tmp_path, "redis:7\n")
+    _set_policy(client, "immich/cache")
+    _set_policy(client, "immich/db")
+    submitted = _capture_submissions(monkeypatch)
+
+    assert _auto_update_tick(client, SCHEDULED) is None
+
+    assert submitted == []
+    assert "immich/db" in _held(client)[_slot("immich/cache")]
+
+
+def _redis_container(stack: str, running: str, offered: str) -> dict[str, object]:
+    container = _wud_api_container(
+        name=f"{stack}-redis",
+        image="redis",
+        tag="7",
+        remote_tag="",
+        remote_digest=offered,
+        update_kind="digest",
+        update_available=running != offered,
+    )
+    container["id"] = f"cid-{stack}"
+    container["image"]["digest"] = {"value": running}
+    return container
+
+
+DIGESTS = ["sha256:" + letter * 64 for letter in "abc"]
+
+
+def test_updated_stack_does_not_run_again_while_another_stack_waits(
+    tmp_path: Path, monkeypatch
+) -> None:
+    client, fake_root = _wud_api_client(tmp_path, "repeat-slots")
+    _make_fake_stack(tmp_path, fake_root, "test", [("redis", "redis:7", "cid-test")])
+    _make_fake_stack(tmp_path, fake_root, "prod", [("redis", "redis:7", "cid-prod")])
+    _set_policy(client, "test/redis")
+    submitted = _capture_submissions(monkeypatch)
+    old, new, newer = DIGESTS
+
+    def slot(week: int, *, running: str, offered: str):
+        _install_wud_api(
+            monkeypatch,
+            containers=[
+                _redis_container("test", running, offered),
+                _redis_container("prod", old, offered),
+            ],
+        )
+        return _auto_update_tick(client, SCHEDULED + timedelta(weeks=week))
+
+    assert slot(0, running=old, offered=new) is not None
+    # prod still needs the update, so WUD keeps reporting it.
+    assert slot(1, running=new, offered=new) is None
+    assert _held(client) == {}
+    # A newer build must still reach the opted-in stack.
+    assert slot(2, running=new, offered=newer) is not None
+    assert [[stack.name for stack in plan.stacks] for plan, _ in submitted] == [
+        ["test"],
+        ["test"],
+    ]
+
+
+@pytest.mark.parametrize("doubt", ["replaced", "no-digest", "second-replica", "ps-fails"])
+def test_update_still_runs_when_the_running_image_is_uncertain(
+    tmp_path: Path, monkeypatch, doubt: str
+) -> None:
+    client, fake_root = _wud_api_client(tmp_path, f"uncertain-{doubt}")
+    _make_fake_stack(tmp_path, fake_root, "test", [("redis", "redis:7", "cid-test")])
+    _make_fake_stack(tmp_path, fake_root, "prod", [("redis", "redis:7", "cid-prod")])
+    _set_policy(client, "test/redis")
+    submitted = _capture_submissions(monkeypatch)
+    old, new, _newer = DIGESTS
+    current = _redis_container("test", new, new)
+    cids = fake_root / "stacks" / "test" / "cids-redis.txt"
+    if doubt == "replaced":
+        # Recreated since WUD's last scan, so WUD's digest is for another container.
+        cids.write_text("cid-replacement\n", encoding="utf-8")
+    elif doubt == "no-digest":
+        current["image"]["digest"] = {}
+    elif doubt == "second-replica":
+        cids.write_text("cid-test\ncid-test-2\n", encoding="utf-8")
+    else:
+        ps = ComposeCli.ps_quiet_checked
+
+        def failing_ps(*args, **kwargs):
+            if kwargs.get("all_containers"):
+                raise CommandError(CommandResult(("docker",), None, 1))
+            return ps(*args, **kwargs)
+
+        monkeypatch.setattr(ComposeCli, "ps_quiet_checked", failing_ps)
+    _install_wud_api(
+        monkeypatch, containers=[current, _redis_container("prod", old, new)]
+    )
+
+    assert _auto_update_tick(client, SCHEDULED) is not None
+    assert [stack.name for stack in submitted[0][0].stacks] == ["test"]

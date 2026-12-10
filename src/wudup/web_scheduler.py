@@ -22,6 +22,8 @@ from . import (
     web_pending_sources,
     web_scheduler_scope,
 )
+from .command import CommandRunner
+from .compose import ComposeCli
 from .config import UpdaterConfig
 from .db import (
     active_dependency_snooze_rows,
@@ -406,6 +408,13 @@ def _auto_update_candidate(
         for row in active_release_skip_rows(conn, service_keys=pending_service_keys)
     )
     scope = web_scheduler_scope.load_auto_update_scope(conn, grouping, now_utc=now_utc)
+    snapshot = pending_source.wud_snapshot
+    current_selection_ids = web_scheduler_scope.current_selection_ids(
+        grouping,
+        policies,
+        () if snapshot is None else snapshot.inventory_containers,
+        ComposeCli(runner=CommandRunner(env=settings.command_env)),
+    )
     checked: dict[str, str] = {}
     result: tuple[
         AutoUpdateSelection,
@@ -420,6 +429,7 @@ def _auto_update_candidate(
             remaining,
             scope=scope,
             refused=checked,
+            current_selection_ids=current_selection_ids,
             dependency_snoozes=dependency_snoozes,
             release_skips=release_skips,
         )
@@ -626,6 +636,7 @@ def _auto_update_selection(
     *,
     scope: web_scheduler_scope.AutoUpdateScope,
     refused: dict[str, str] | None = None,
+    current_selection_ids: Collection[str] = (),
     dependency_snoozes: Iterable[Any] = (),
     release_skips: Mapping[str, tuple[ReleaseSkip, ...]] | None = None,
 ) -> AutoUpdateSelection | None:
@@ -635,6 +646,7 @@ def _auto_update_selection(
         settings,
         grouping,
         policies,
+        current_selection_ids=current_selection_ids,
         release_skips=release_skips or {},
     )
     selections_by_mode, services_by_mode, schedules_by_mode, scheduled_for_by_mode = (
@@ -668,7 +680,7 @@ def _auto_update_selection(
         scheduled_for=scheduled_for_by_mode[mode],
         update_mode=mode,
         allowed_service_keys=(
-            scope.recreatable_service_keys | services_by_mode[mode]
+            scope.recreatable_with(services_by_mode[mode]) | services_by_mode[mode]
         ),
         deferred_schedule_keys=tuple(sorted(deferred_schedule_keys)),
     )
@@ -679,11 +691,14 @@ def _auto_update_candidates_by_mode(
     grouping: Any,
     policies: Mapping[str, AutoUpdatePolicy],
     *,
+    current_selection_ids: Collection[str],
     release_skips: Mapping[str, tuple[ReleaseSkip, ...]],
 ) -> dict[str, list[AutoUpdateCandidate]]:
     candidates_by_mode: dict[str, list[AutoUpdateCandidate]] = {}
     for group in grouping.groups:
         for item in group.items:
+            if item.selection_id in current_selection_ids:
+                continue
             candidate = _auto_update_candidate_for_item(
                 settings,
                 group.name,

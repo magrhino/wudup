@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 from .command import CommandError
@@ -207,9 +208,13 @@ class StackLifecycleExecutor(
             return StackStatus("failure", "update-scope-unverified")
         scope = self._update_scope(stack, matches)
         self._log_stack_scope(stack, scope)
-        refused = self._refuse_disallowed_services(stack, scope, matches)
-        if refused is not None:
-            return refused
+        if self.options.allowed_service_keys is not None:
+            refused = self._refuse_disallowed_services(stack, scope, matches)
+            if refused is not None:
+                return refused
+            # Without --no-deps, Compose also starts or recreates depends_on
+            # services, which the scope does not list.
+            scope = replace(scope, up_no_deps=True)
 
         runtime_state = self._initial_service_runtime(stack, scope, matches)
         if isinstance(runtime_state, StackStatus):
@@ -291,9 +296,7 @@ class StackLifecycleExecutor(
         matches: Sequence[Match],
     ) -> StackStatus | None:
         """Stop a scheduled update whose scope grew past what it may touch."""
-        allowed = self.options.allowed_service_keys
-        if allowed is None:
-            return None
+        allowed = self.options.allowed_service_keys or frozenset()
         outside = tuple(
             service
             for service in runtime_services_for_scope(scope)

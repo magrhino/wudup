@@ -9,16 +9,25 @@ operator can read in History.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 
+from .command import CommandError
+from .compose import ComposeCli
 from .db import (
     active_dependency_snooze_rows,
     active_release_skip_rows,
     active_snooze,
 )
-from .plans import DryRunPlan, PendingGroupingResult
+from .images import normalize_digest
+from .plans import (
+    DryRunPlan,
+    PendingGroupingItem,
+    PendingGroupingResult,
+    PendingStackGroup,
+)
+from .web_wud_api import WudApiContainer
 
 
 @dataclass(frozen=True)
@@ -27,6 +36,20 @@ class AutoUpdateScope:
     ambiguous_service_keys: frozenset[str] = frozenset()
     # Services a scheduled run may recreate alongside an updated one.
     recreatable_service_keys: frozenset[str] = frozenset()
+    # Services that become recreatable once the services they wait for update.
+    waits_for: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+    def recreatable_with(self, updated_service_keys: Collection[str]) -> frozenset[str]:
+        """Return what may be recreated while these services update.
+
+        A dependency snooze ends when the service it waits for updates, so it
+        must not block that update.
+        """
+        return self.recreatable_service_keys.union(
+            key
+            for key, waits in self.waits_for.items()
+            if waits.issubset(updated_service_keys)
+        )
 
     def refusal(
         self,
@@ -51,7 +74,7 @@ class AutoUpdateScope:
         outside = (
             set(runtime_service_keys)
             - set(service_keys)
-            - self.recreatable_service_keys
+            - self.recreatable_with(service_keys)
         )
         return outside_scope_reason(outside) if outside else ""
 
@@ -66,7 +89,7 @@ class AutoUpdateScope:
         last check on the plan itself before it is submitted.
         """
         selected = set(selected_service_keys) - self.ambiguous_service_keys
-        may_recreate = selected | self.recreatable_service_keys
+        may_recreate = selected | self.recreatable_with(selected)
         outside: set[str] = set()
         for stack in plan.stacks:
             updated = {line.service for line in stack.lines}
@@ -108,15 +131,75 @@ def load_auto_update_scope(
         for key in opted_in
         if active_snooze(conn, service_key=key, now=now_text) is not None
     }
-    for held_rows in (
-        active_dependency_snooze_rows(conn, service_keys=opted_in),
-        active_release_skip_rows(conn, service_keys=opted_in),
-    ):
-        held_back.update(str(row["service_key"]) for row in held_rows)
+    held_back.update(
+        str(row["service_key"])
+        for row in active_release_skip_rows(conn, service_keys=opted_in)
+    )
+    waits: dict[str, set[str]] = {}
+    for row in active_dependency_snooze_rows(conn, service_keys=opted_in):
+        waits.setdefault(str(row["service_key"]), set()).add(
+            str(row["wait_for_service_key"])
+        )
+    available = opted_in - held_back - ambiguous
     return AutoUpdateScope(
         ambiguous_service_keys=ambiguous,
-        recreatable_service_keys=frozenset(opted_in - held_back - ambiguous),
+        recreatable_service_keys=frozenset(available - waits.keys()),
+        waits_for={key: frozenset(waits[key]) for key in available & waits.keys()},
     )
+
+
+def current_selection_ids(
+    grouping: PendingGroupingResult,
+    policy_service_keys: Collection[str],
+    wud_containers: Iterable[WudApiContainer],
+    compose: ComposeCli,
+) -> frozenset[str]:
+    """Return the pending updates whose services already run the new image.
+
+    A pending line stays while any stack still needs it, so a stack that was
+    already updated would otherwise be updated again at every slot. An update
+    counts as done only when WUD reports the new digest for every container of
+    its services; anything uncertain is left to run.
+    """
+    digests = {
+        container.id: normalize_digest(container.local_digest)
+        for container in wud_containers
+        if container.id and container.local_digest
+    }
+    if not digests:
+        return frozenset()
+    return frozenset(
+        item.selection_id
+        for group in grouping.groups
+        for item in group.items
+        if item.digest
+        and item.services
+        and all(f"{group.name}/{name}" in policy_service_keys for name in item.services)
+        and _runs_digest(group, item, digests, compose)
+    )
+
+
+def _runs_digest(
+    group: PendingStackGroup,
+    item: PendingGroupingItem,
+    digests: Mapping[str, str],
+    compose: ComposeCli,
+) -> bool:
+    wanted = normalize_digest(item.digest)
+    for service in item.services:
+        try:
+            container_ids = compose.ps_quiet_checked(
+                group.directory,
+                group.compose_file,
+                (service,),
+                project_directory=group.project_directory or None,
+                all_containers=True,
+            )
+        except CommandError:
+            return False
+        if not container_ids or any(digests.get(key) != wanted for key in container_ids):
+            return False
+    return True
 
 
 def outside_scope_reason(service_keys: Iterable[str]) -> str:
