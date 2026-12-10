@@ -4,7 +4,7 @@ import { nextTick } from "vue";
 import { createMemoryHistory } from "vue-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, webApi } from "../src/api/client";
+import { ApiError, ApiTimeoutError, webApi } from "../src/api/client";
 import { createWudRouter } from "../src/router";
 import DashboardView from "../src/views/DashboardView.vue";
 import DoctorView from "../src/views/DoctorView.vue";
@@ -16,7 +16,7 @@ import TagExclusionsView from "../src/views/TagExclusionsView.vue";
 import { useAuthStore } from "../src/stores/auth";
 import { useConnectionStore } from "../src/stores/connection";
 import { useSettingsStore } from "../src/stores/settings";
-import { useUpdatesStore, APPLY_JOB_RECOVERY_MESSAGE } from "../src/stores/updates";
+import { useUpdatesStore, APPLY_JOB_RECOVERY_MESSAGE, APPLY_UNCONFIRMED_MESSAGE } from "../src/stores/updates";
 import { useRunsStore } from "../src/stores/runs";
 import {
   applyPreflightResponse,
@@ -517,6 +517,202 @@ describe("pending view apply jobs", () => {
     expect(wrapper.text()).toContain(
       "WUD no longer reports a pending update for media/app, media/worker, so the rebuilt plan " +
         "leaves them out.",
+    );
+  });
+
+  function mountRefusedApply(refusal: Error) {
+    const { pinia, settings, updates } = setupStores(true);
+    updates.pending = pendingResponse();
+    mockPendingLifecycle(settings, updates);
+    mockApplyPlan(updates);
+    const applyPlan = vi.spyOn(updates, "applyPlan").mockImplementation(async () => {
+      updates.error = refusal.message;
+      throw refusal;
+    });
+    const wrapper = mountPendingView(pinia);
+    const unhandled = vi.fn();
+    wrapper.vm.$.appContext.config.errorHandler = unhandled;
+    return { applyPlan, dialog: () => wrapper.find('[role="dialog"]'), unhandled, updates, wrapper };
+  }
+
+  it.each([
+    [
+      new ApiError(409, "an apply job is already running"),
+      "An apply job is already running. Wait for it to finish, then rebuild the plan.",
+    ],
+    [
+      new ApiError(409, "plan is not ready to apply"),
+      "This plan can no longer be applied. Rebuild it to see why.",
+    ],
+    [
+      new ApiError(409, "apply preflight failed"),
+      "An apply readiness check failed. Rebuild the plan to see which one.",
+    ],
+    [
+      new ApiError(409, "plan is stale"),
+      "This plan is out of date. Something changed since you reviewed this plan.",
+    ],
+    [
+      new ApiError(401, "authentication required"),
+      "You are signed out. Sign in again, then review the plan.",
+    ],
+    [
+      new ApiError(403, "mutations are disabled"),
+      "Read-only: set WUD_WEB_MUTATIONS_ENABLED=true on the server, then review the plan again.",
+    ],
+    [
+      new ApiError(403, "csrf token is invalid"),
+      "WUDup could not verify this browser session. Reload the page, then review the plan again.",
+    ],
+    [
+      new ApiError(500, "could not revalidate plan: disk is full."),
+      "The update was not started: could not revalidate plan: disk is full. Rebuild the plan to try again.",
+    ],
+  ])("shows a refused apply inside the review: %s", async (refusal, reason) => {
+    const { applyPlan, dialog, unhandled, updates, wrapper } = mountRefusedApply(refusal);
+
+    await previewAndApplyFirstUpdate(wrapper);
+
+    expect(dialog().find("#apply-blocked-reason").text()).toBe(reason);
+    expect(updates.error).toBe("");
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(dialog().text()).not.toContain("Apply 1 update");
+
+    await findButton(dialog(), "Rebuild plan").trigger("click");
+    await flushPromises();
+
+    expect(applyPlan).toHaveBeenCalledTimes(1);
+    expect(dialog().find("#apply-blocked-reason").exists()).toBe(false);
+    expect(findButton(dialog(), "Apply 1 update").attributes("disabled")).toBeUndefined();
+  });
+
+  it.each([
+    ["a timeout", new ApiTimeoutError("WUDup did not respond in time.")],
+    ["a dropped connection", new TypeError("Failed to fetch")],
+    ["a proxy error page", new ApiError(504, "Request failed with status 504")],
+  ])("does not say nothing started after %s", async (_name, failure) => {
+    const { applyPlan, dialog, unhandled, updates, wrapper } = mountRefusedApply(failure);
+
+    await previewAndApplyFirstUpdate(wrapper);
+
+    expect(dialog().find("#apply-blocked-reason").text()).toBe(APPLY_UNCONFIRMED_MESSAGE);
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(applyPlan).toHaveBeenCalledTimes(1);
+
+    // The update may be running, so closing the review must not hide that.
+    await findButton(dialog(), "Close").trigger("click");
+    expect(dialog().exists()).toBe(false);
+    expect(updates.error).toBe("");
+    expect(wrapper.text()).toContain(APPLY_UNCONFIRMED_MESSAGE);
+  });
+
+  // Runs the store and the page together, with only the API mocked.
+  async function applyWithLiveStore(applyPlan: () => Promise<never>) {
+    const { pinia, settings, updates } = setupStores(true);
+    const queue = { ...pendingResponse(), source_hash: "hash-1" };
+    updates.pending = queue;
+    vi.spyOn(settings, "loadPendingSafetyCues").mockResolvedValue();
+    vi.spyOn(updates, "loadReleaseNotes").mockResolvedValue();
+    vi.spyOn(updates, "refreshReleaseNotes").mockResolvedValue();
+    vi.spyOn(updates, "loadSecurityScans").mockResolvedValue();
+    vi.spyOn(webApi, "csrf").mockResolvedValue({ csrf_token: "csrf-test" });
+    vi.spyOn(webApi, "createPlan").mockResolvedValue(planResponse());
+    const loadPending = vi.spyOn(webApi, "pending").mockResolvedValue(queue);
+    const apply = vi.spyOn(webApi, "applyPlan").mockImplementation(applyPlan);
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+    await previewAndApplyFirstUpdate(wrapper);
+    expect(apply).toHaveBeenCalledTimes(1);
+    const backgroundReload = (source_hash: string) => {
+      vi.spyOn(webApi, "pendingMetadata").mockResolvedValue({
+        source_hash,
+        source: pendingSourceInfo(),
+        wud_api: queue.wud_api,
+        items: [],
+        requires_pending_reload: true,
+      });
+      return updates.refreshPendingMetadata([1]);
+    };
+    return {
+      backgroundReload,
+      dialog: () => wrapper.find('[role="dialog"]'),
+      loadPending,
+      queue,
+      updates,
+      wrapper,
+    };
+  }
+
+  it.each([
+    ["open", false],
+    ["closed", true],
+  ])("keeps an unconfirmed apply warning through a background reload with the review %s", async (_name, close) => {
+    const { backgroundReload, dialog, wrapper } = await applyWithLiveStore(() =>
+      Promise.reject(new ApiTimeoutError("timed out")),
+    );
+    if (close) {
+      await findButton(dialog(), "Close").trigger("click");
+    }
+
+    await backgroundReload("hash-2");
+    await flushPromises();
+
+    expect(dialog().exists()).toBe(false);
+    const warning = () =>
+      wrapper.findAll('[data-alert-type="warning"]').find((alert) => alert.text() === APPLY_UNCONFIRMED_MESSAGE);
+    expect(warning()).toBeDefined();
+
+    await warning()?.trigger("close");
+    expect(warning()).toBeUndefined();
+  });
+
+  it("clears an unconfirmed apply warning once a new apply is accepted", async () => {
+    const { updates, wrapper } = await applyWithLiveStore(() =>
+      Promise.reject(new TypeError("Failed to fetch")),
+    );
+    expect(wrapper.text()).toContain(APPLY_UNCONFIRMED_MESSAGE);
+
+    vi.spyOn(webApi, "applyPlan").mockResolvedValue(applyJobResponse());
+    await updates.applyPlan("plan-test", [1], false);
+
+    expect(updates.applyUnconfirmed).toBe(false);
+  });
+
+  it("keeps Apply blocked when the refusal arrives during a background reload", async () => {
+    let refuse: (reason: Error) => void = () => undefined;
+    const { backgroundReload, dialog, loadPending, queue, updates } = await applyWithLiveStore(
+      () => new Promise<never>((_resolve, reject) => { refuse = reject; }),
+    );
+    let finishReload: (response: typeof queue) => void = () => undefined;
+    loadPending.mockImplementation(() => new Promise((resolve) => { finishReload = resolve; }));
+    const reload = backgroundReload("hash-1");
+    await flushPromises();
+    expect(updates.plan).toBeNull();
+
+    refuse(new ApiError(409, "an apply job is already running"));
+    await flushPromises();
+    finishReload(queue);
+    await reload;
+    await flushPromises();
+
+    expect(dialog().find("#apply-blocked-reason").text()).toContain("An apply job is already running.");
+    expect(dialog().text()).not.toContain("Apply 1 update");
+    expect(findButton(dialog(), "Rebuild plan").exists()).toBe(true);
+  });
+
+  it("explains a refusal on the page when the review was closed first", async () => {
+    const { applyPlan, dialog, updates, wrapper } = mountRefusedApply(new Error("unused"));
+    let refuse: (reason: Error) => void = () => undefined;
+    applyPlan.mockImplementation(() => new Promise((_resolve, reject) => { refuse = reject; }));
+
+    await previewAndApplyFirstUpdate(wrapper);
+    await findButton(dialog(), "Close").trigger("click");
+    refuse(new ApiError(409, "self-update is already running"));
+    await flushPromises();
+
+    expect(dialog().exists()).toBe(false);
+    expect(updates.error).toBe(
+      "Self-update is already running. Wait for it to finish, then rebuild the plan.",
     );
   });
 

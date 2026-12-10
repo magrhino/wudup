@@ -3,6 +3,7 @@ import { defineStore } from "pinia";
 
 import {
   ApiError,
+  ApiTimeoutError,
   type ApplyJobResponse,
   type TrackedContainersResponse,
   type TrackingRepairPlan,
@@ -176,9 +177,14 @@ export const useTrackingStore = defineStore("tracking", () => {
       }
     } catch (exc) {
       applyErrorJobId.value = current?.job_id ?? "";
-      applyError.value = current
-        ? `Could not check tracking repair job ${current.job_id}: ${errorMessage(exc)}`
-        : `Could not start tracking repair: ${errorMessage(exc)}`;
+      if (current) {
+        applyError.value = `Could not check tracking repair job ${current.job_id}: ${errorMessage(exc)}`;
+      } else if (exc instanceof ApiTimeoutError) {
+        // The repair may still start, so do not say it did not.
+        applyError.value = errorMessage(exc);
+      } else {
+        applyError.value = `Could not start tracking repair: ${errorMessage(exc)}`;
+      }
     } finally {
       applying.value = false;
     }

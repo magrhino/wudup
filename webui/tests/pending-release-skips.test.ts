@@ -2,10 +2,11 @@ import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  PendingGroupedItem,
-  PendingReleaseKey,
-  PendingReleaseSkip,
+import {
+  ApiTimeoutError,
+  type PendingGroupedItem,
+  type PendingReleaseKey,
+  type PendingReleaseSkip,
 } from "../src/api/client";
 import PendingReleaseSkipModal from "../src/components/pending/PendingReleaseSkipModal.vue";
 import PendingSnoozedEntriesPanel from "../src/components/pending/PendingSnoozedEntriesPanel.vue";
@@ -289,6 +290,12 @@ describe("release skips", () => {
       "Could not skip this release: media/qbittorrent already skips 5.3.0",
     );
     expect(skip.showReleaseSkipModal.value).toBe(true);
+
+    createReleaseSkip.mockRejectedValueOnce(new ApiTimeoutError("WUDup did not respond in time."));
+    await skip.confirmReleaseSkip("release", "");
+    expect(skip.releaseSkipError.value).toBe(
+      "WUDup could not confirm whether the release was skipped. Check Snoozes before trying again.",
+    );
   });
 
   it("labels skipped releases in the snoozed entries with their note", () => {

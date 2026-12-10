@@ -980,8 +980,8 @@ describe("usePendingPlanReviewState", () => {
       tagStreamDecisions: [],
       tagStreamLabelRewriteApprovals: [],
     });
-    state.markPlanStale("plan is stale: WUD's list of pending updates changed.");
-    expect(state.staleApplyReason.value).toBe("WUD's list of pending updates changed.");
+    state.markApplyRefused("plan-test", "This plan is out of date.");
+    expect(state.applyRefusal.value).toBe("This plan is out of date.");
 
     await state.chooseTagStream(
       {
@@ -999,7 +999,7 @@ describe("usePendingPlanReviewState", () => {
 
     // The replan returned the same content-derived plan ID; the old rejection must not stick.
     expect(updates.plan?.plan_id).toBe("plan-test");
-    expect(state.staleApplyReason.value).toBe("");
+    expect(state.applyRefusal.value).toBe("");
   });
 
   it("replans stream decisions and exact label approvals", async () => {

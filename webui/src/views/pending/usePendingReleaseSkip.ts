@@ -1,6 +1,6 @@
 import { computed, ref } from "vue";
 
-import type { ReleaseSkipScope } from "../../api/client";
+import { ApiTimeoutError, type ReleaseSkipScope } from "../../api/client";
 import { useSettingsStore } from "../../stores/settings";
 import { errorMessage } from "../../stores/storeState";
 import { useUpdatesStore } from "../../stores/updates";
@@ -52,7 +52,11 @@ export function usePendingReleaseSkip() {
         "active",
       );
     } catch (error_) {
-      releaseSkipError.value = `Could not skip this release: ${errorMessage(error_)}`;
+      // After a timeout the skip may still be saved, so do not say it was not.
+      releaseSkipError.value =
+        error_ instanceof ApiTimeoutError
+          ? "WUDup could not confirm whether the release was skipped. Check Snoozes before trying again."
+          : `Could not skip this release: ${errorMessage(error_)}`;
       return;
     } finally {
       releaseSkipSaving.value = false;

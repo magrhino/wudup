@@ -30,7 +30,7 @@ import { useAuthStore } from "../stores/auth";
 import { useConnectionStore } from "../stores/connection";
 import { useRunsStore } from "../stores/runs";
 import { useSettingsStore } from "../stores/settings";
-import { useUpdatesStore } from "../stores/updates";
+import { APPLY_UNCONFIRMED_MESSAGE, useUpdatesStore } from "../stores/updates";
 import { displayDigest } from "../utils/digestProvenance";
 import { runInBackground } from "../utils/promises";
 import { securityScanSummaryDisplay } from "../utils/securityScans";
@@ -296,8 +296,8 @@ const {
   digestPinLabelApprovalIssues,
   mutationDisabledMessage,
   applyBlockedReason,
-  markPlanStale,
-  staleApplyReason,
+  markApplyRefused,
+  applyRefusal,
   updateIntent,
   mutationStateLabel,
   mutationStateType,
@@ -442,7 +442,7 @@ const {
   confirmApply,
   loadPendingAndReleaseNotes,
   rebuildNotice,
-  rebuildStalePlan,
+  rebuildRefusedPlan,
   retryPendingLoad,
   showPreflightModal,
   startSelectedUpdate,
@@ -456,7 +456,7 @@ const {
   createApplyJobSnapshot,
   focusApplyJobPanel,
   lineNumbersHaveTagUpdates,
-  markPlanStale,
+  markApplyRefused,
   selectedSelections,
   selectedUpdateContext,
   stackGroups,
@@ -549,6 +549,14 @@ onBeforeUnmount(() => {
   <section class="content-stack">
     <n-alert v-if="(updates.error || runs.error)" type="error">
       {{ (updates.error || runs.error) }}
+    </n-alert>
+    <n-alert
+      v-if="updates.applyUnconfirmed"
+      type="warning"
+      closable
+      @close="updates.setApplyUnconfirmed(false)"
+    >
+      {{ APPLY_UNCONFIRMED_MESSAGE }}
     </n-alert>
     <n-alert v-if="rebuildNotice && !showPreflightModal" type="info">
       {{ rebuildNotice }}
@@ -926,7 +934,7 @@ onBeforeUnmount(() => {
       :loading="updates.loading"
       :mutation-disabled-message="mutationDisabledMessage"
       :apply-blocked-reason="applyBlockedReason"
-      :stale-apply-reason="staleApplyReason"
+      :apply-refusal="applyRefusal"
       :rebuild-notice="rebuildNotice"
       :plan-actions="planActions"
       :plan-alert-type="planAlertType"
@@ -954,7 +962,7 @@ onBeforeUnmount(() => {
       @approve-tag-stream-label-rewrite="approveTagStreamLabelRewrite"
       @choose-tag-stream="chooseTagStream"
       @close="closePreflightModal"
-      @rebuild="rebuildStalePlan"
+      @rebuild="rebuildRefusedPlan"
     />
 
     <PendingReleaseNotificationModal
