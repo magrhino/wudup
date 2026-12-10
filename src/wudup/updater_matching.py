@@ -12,7 +12,7 @@ from .images import (
     image_matches_resolved_target,
     image_tag,
     image_with_tag,
-    repo_key,
+    images_share_repo,
 )
 from .updater_models import (
     DigestPinUpdate,
@@ -61,7 +61,7 @@ def _digest_pin_rematch_services(
 ) -> tuple[str, ...]:
     if not is_digest_target_line(target):
         return ()
-    if image_has_tag(image) or repo_key(image) != target.repo:
+    if image_has_tag(image) or not images_share_repo(image, target.first):
         return ()
     tag = image_tag(target.first)
     return tuple(

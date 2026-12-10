@@ -9,7 +9,7 @@ from . import updater_audit, updater_logging
 from .compose import ComposeStack
 from .digest_provenance import digest_from_image
 from .docker_cli import DockerCli
-from .images import image_has_tag, image_tag, normalize_digest, repo_key
+from .images import image_has_tag, image_tag, images_share_repo, normalize_digest
 from .line_specs import parse_line_spec
 from .plan_matching import (
     filter_matches_for_selections,
@@ -273,7 +273,7 @@ class _RunnerMatchingMixin:
                 continue
             if update.target_digest != target_digest:
                 continue
-            if repo_key(update.old_image) != target.repo:
+            if not images_share_repo(update.old_image, target.first):
                 continue
             if not digest_from_image(update.old_image):
                 continue

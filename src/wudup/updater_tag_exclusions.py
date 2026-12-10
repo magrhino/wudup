@@ -19,11 +19,15 @@ from .compose import (
     compose_runtime_service_keys,
     compose_runtime_service_states,
 )
+from .db import active_tag_exclusion_rules
 from .images import (
+    docker_hub_official_repo_keys,
     image_has_tag,
     image_matches_resolved_target,
+    image_repo_ref,
     image_with_tag,
     repo_key,
+    same_docker_hub_official_image,
 )
 from .updater_lifecycle import INACTIVE_CONTAINER_STATES
 from .updater_matching import (
@@ -212,12 +216,10 @@ def plan_tag_exclusions(
             failures.append((first_match.target, "service-unmapped"))
             continue
 
-        image_repo = repo_key(first_match.compose_image)
+        image_repo = repo_key(first_match.resolved)
         repo_updates = runner._tag_exclusion_repo_updates(
             stacks,
-            image_repo=image_repo,
-            tag=first_match.target.desired_tag,
-            source_line=line_no,
+            line_matches=line_matches,
         )
         if repo_updates:
             repo_reason = tag_exclusion_rewrite_error(runner, repo_updates)
@@ -273,27 +275,50 @@ def _service_tag_exclusion_updates(
 def tag_exclusion_repo_updates(
     stacks: Sequence[ComposeStack],
     *,
-    image_repo: str,
-    tag: str,
-    source_line: int,
+    line_matches: Sequence[Match],
 ) -> list[TagExclusionUpdate]:
+    """Return updates for the services a line matches and others on its image."""
+
+    line_image = line_matches[0].resolved
+    target = line_matches[0].target
+    matched = {
+        (match.stack.index, match.service, match.compose_image)
+        for match in line_matches
+    }
     updates: list[TagExclusionUpdate] = []
     for stack in stacks:
         for service_image in stack.service_images:
-            if repo_key(service_image.image) != image_repo:
+            key = (stack.index, service_image.service, service_image.image)
+            if key not in matched and not _line_image_covers(
+                line_image, service_image.image
+            ):
                 continue
             updates.append(
                 TagExclusionUpdate(
                     stack=stack,
                     service=service_image.service,
                     image=service_image.image,
-                    image_repo=image_repo,
-                    tag=tag,
-                    source_line=source_line,
+                    image_repo=repo_key(line_image),
+                    tag=target.desired_tag,
+                    source_line=target.line_no,
                     scope="image_repo",
                 )
             )
     return updates
+
+
+def _line_image_covers(line_image: str, image: str) -> bool:
+    """Return whether a line's repo-wide exclusion reaches a Compose image.
+
+    An official Docker Hub image reaches only its own spellings, so a private
+    registry's image of the same name keeps its updates.
+    """
+
+    if docker_hub_official_repo_keys(line_image):
+        return same_docker_hub_official_image(
+            image_repo_ref(line_image), image_repo_ref(image)
+        )
+    return repo_key(line_image) == repo_key(image)
 
 
 def can_apply_tag_exclusions(
@@ -412,7 +437,23 @@ def existing_exact_tag_exclusions(
     runner: Any,
     updates: Sequence[TagExclusionUpdate],
 ) -> dict[str, set[str]]:
-    return updater_audit.existing_exact_tag_exclusions(runner, updates)
+    existing: dict[str, set[str]] = {}
+    if runner.audit_conn is None:
+        return existing
+    for update in updates:
+        tags = existing.setdefault(update.service, set())
+        # A rule may be saved under any spelling of an official Docker Hub image.
+        for image_repo in {
+            update.image_repo,
+            *docker_hub_official_repo_keys(update.image),
+        }:
+            rows = active_tag_exclusion_rules(
+                runner.audit_conn,
+                image_repo=image_repo,
+                service_key=update.service_key,
+            )
+            tags.update(str(row["tag"]) for row in rows)
+    return existing
 
 
 def record_tag_exclusion_rules(
