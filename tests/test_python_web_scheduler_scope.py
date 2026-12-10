@@ -663,8 +663,12 @@ def test_update_still_runs_when_the_running_image_is_uncertain(
     else:
         ps = ComposeCli.ps_quiet_checked
 
+        failures: list[str] = []
+
         def failing_ps(*args, **kwargs):
-            if kwargs.get("all_containers"):
+            # Only the scheduler's own lookup fails; later checks can read Docker.
+            if kwargs.get("all_containers") and not failures:
+                failures.append("ps")
                 raise CommandError(CommandResult(("docker",), None, 1))
             return ps(*args, **kwargs)
 
