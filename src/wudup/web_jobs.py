@@ -9,7 +9,6 @@ import secrets
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Condition, Event
@@ -140,7 +139,6 @@ def _submit_apply_job_state(
 ) -> ApplyJobResponse:
     apply_condition: Condition = state.web_apply_condition
     jobs: dict[str, WebApplyJob] = state.web_apply_jobs
-    executor: ThreadPoolExecutor = state.web_apply_executor
     active_run_context = run_context or ApplyJobRunContext()
     with apply_condition:
         active_error = web_job_registry._active_mutation_error_unlocked(state)
@@ -151,33 +149,28 @@ def _submit_apply_job_state(
             status="queued",
             selected_line_numbers=tuple(plan.selected_line_numbers),
         )
-        web_job_registry._register_apply_job_unlocked(jobs, job)
         response = web_job_registry._apply_job_response(job)
-        apply_condition.notify_all()
-        try:
-            executor.submit(
-                _run_apply_job,
-                settings,
-                plan.plan_id,
-                tuple(plan.selected_line_numbers),
-                allow_tag_updates,
-                tag_overrides,
-                digest_pin_label_rewrite_approvals,
-                _digest_pin_updates_from_plan(plan),
-                _digest_unpin_updates_from_plan(plan),
-                jobs,
-                apply_condition,
-                job.id,
-                effective_config_loader,
-                auto_update_schedule_run_updater,
-                active_run_context,
-                tuple(plan.selected_selections),
-                tag_stream_updates,
-            )
-        except Exception:
-            del jobs[job.id]
-            apply_condition.notify_all()
-            raise
+        web_job_registry._submit_apply_job_unlocked(
+            state,
+            job,
+            _run_apply_job,
+            settings,
+            plan.plan_id,
+            tuple(plan.selected_line_numbers),
+            allow_tag_updates,
+            tag_overrides,
+            digest_pin_label_rewrite_approvals,
+            _digest_pin_updates_from_plan(plan),
+            _digest_unpin_updates_from_plan(plan),
+            jobs,
+            apply_condition,
+            job.id,
+            effective_config_loader,
+            auto_update_schedule_run_updater,
+            active_run_context,
+            tuple(plan.selected_selections),
+            tag_stream_updates,
+        )
         return response
 
 

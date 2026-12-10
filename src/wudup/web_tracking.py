@@ -506,16 +506,9 @@ def api_apply_tracking_repair(
         if active_error:
             raise HTTPException(status_code=409, detail=active_error)
         job = WebApplyJob(id=secrets.token_urlsafe(18), status="queued", selected_line_numbers=())
-        web_job_registry._register_apply_job_unlocked(jobs, job)
-        condition.notify_all()
-        try:
-            state.web_apply_executor.submit(
-                _run_tracking_repair, settings, payload, jobs, condition, job.id
-            )
-        except Exception:
-            del jobs[job.id]
-            condition.notify_all()
-            raise
+        web_job_registry._submit_apply_job_unlocked(
+            state, job, _run_tracking_repair, settings, payload, jobs, condition, job.id
+        )
         return web_job_registry._apply_job_response(job)
 
 
