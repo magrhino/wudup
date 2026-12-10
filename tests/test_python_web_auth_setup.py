@@ -136,7 +136,7 @@ def test_setup_claim_rejects_expired_secret(tmp_path: Path) -> None:
     )
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "setup claim expired"
+    assert response.json()["detail"] == web_auth_module.SETUP_LINK_EXPIRED_DETAIL
 
 
 def test_setup_claim_validation_redacts_submitted_inputs(tmp_path: Path) -> None:
@@ -181,7 +181,7 @@ def test_invalid_setup_claim_does_not_hash_password(
     )
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "setup claim is invalid"
+    assert response.json()["detail"] == web_auth_module.SETUP_LINK_INVALID_DETAIL
 
 
 def test_safe_exception_detail_redacts_secrets_and_absolute_paths(

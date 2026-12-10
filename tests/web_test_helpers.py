@@ -33,6 +33,7 @@ from wudup.db import (
 from wudup.release_notes import ReleaseNoteInfo as ReleaseNoteData
 from wudup.release_notes import ReleaseNoteLink as ReleaseNoteLinkData
 from wudup.web import create_app
+from wudup.web_auth import LOGIN_FAILED_DETAIL
 from wudup.web_job_registry import WEB_APPLY_JOB_LIMIT
 from wudup.web_models import WebApplyJob, WebSettings
 from wudup.wud_file import parse_wud_text
@@ -603,7 +604,11 @@ def _contains_key(value: object, target: str) -> bool:
 
 def _assert_generic_auth_failed(response) -> None:
     assert response.status_code == 401
-    assert response.json() == {"detail": "authentication required"}
+    # Every failed sign-in says the same thing, whatever the reason.
+    signing_in = response.request.url.path == "/api/v1/auth/login"
+    assert response.json() == {
+        "detail": LOGIN_FAILED_DETAIL if signing_in else "authentication required"
+    }
     assert response.headers["www-authenticate"] == "Bearer"
 
 

@@ -322,6 +322,8 @@ export const useUpdatesStore = defineStore("updates", () => {
 
   async function refreshReleaseNotes(): Promise<void> {
     const auth = useAuthStore();
+    // The server refuses refreshes in read-only mode; cached notes still load.
+    if (auth.session?.mutations_enabled === false) return;
     const requestId = ++releaseNotesRequestId;
     releaseNotesLoading.value = true;
     releaseNotesError.value = "";

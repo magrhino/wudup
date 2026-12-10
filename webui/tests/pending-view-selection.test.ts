@@ -742,7 +742,7 @@ describe("pending view selection actions", () => {
 
     expect(wrapper.text()).toContain("Read-only");
     expect(wrapper.find(".pending-rescan-note").text()).toBe(
-      "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to rescan WUD, scan images, or apply updates.",
+      "Read-only mode is active. To rescan WUD, scan images, or apply updates, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d.",
     );
     expect(rescanPending).not.toHaveBeenCalled();
   });
@@ -761,7 +761,7 @@ describe("pending view selection actions", () => {
       .findAll("button")
       .find((button) => button.text().includes("Rescan WUD"));
     expect(wrapper.text()).not.toContain(
-      "Set WUD_WEB_MUTATIONS_ENABLED=true on the server to rescan WUD.",
+      "To rescan WUD, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d.",
     );
     expect(wrapper.find(".pending-rescan-note").exists()).toBe(false);
     expect(rescanButton?.attributes("disabled")).toBeUndefined();

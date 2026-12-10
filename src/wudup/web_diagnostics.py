@@ -378,7 +378,10 @@ def _mutation_apply_preflight_check(settings: WebSettings) -> ApplyPreflightChec
         status="FAIL",
         code="mutations-enabled",
         label="Mutations enabled",
-        detail="Set WUD_WEB_MUTATIONS_ENABLED=true on the server to apply updates.",
+        detail=(
+            "To apply updates, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run "
+            "docker compose up -d."
+        ),
         source_check_codes=["webui-mutation-gate"],
     )
 
