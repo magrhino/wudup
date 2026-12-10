@@ -374,66 +374,17 @@ def test_auto_update_scheduler_rolls_back_reservation_when_queue_fails(
         headers=_csrf_headers(client),
     )
 
-    def fail_submit(*_args, **_kwargs):
-        raise RuntimeError("queue failed")
-
-    monkeypatch.setattr(web_jobs, "_submit_apply_job_state", fail_submit)
+    _fail_next_apply_worker_start(client, monkeypatch)
     now = datetime(2026, 5, 30, 14, 30, tzinfo=UTC)
     client.app.state.web_auto_update_started_at = now - timedelta(minutes=30)
-    try:
+    with pytest.raises(RuntimeError, match="can't start new thread"):
         _auto_update_tick(client, now)
-    except RuntimeError as exc:
-        assert str(exc) == "queue failed"
-    else:
-        raise AssertionError("queue failure was not raised")
 
     assert policy.status_code == 200
     assert wud_file.read_text(encoding="utf-8") == original
     with open_db(tmp_path / "state" / "wud.sqlite") as conn:
         rows = conn.execute("SELECT * FROM auto_update_schedule_runs").fetchall()
     assert rows == []
-
-
-def test_auto_update_rejected_by_worker_start_failure_does_not_block_later_jobs(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake_env, fake_root = _fake_docker_env(tmp_path)
-    client = _client(
-        tmp_path,
-        {
-            "WUD_WEB_DEV_NO_AUTH": "true",
-            "WUD_WEB_MUTATIONS_ENABLED": "true",
-            "WUD_TIMEZONE": "America/Chicago",
-            **fake_env,
-        },
-    )
-    wud_file = tmp_path / "state" / "images.todo"
-    wud_file.write_text("repo/app:latest\n", encoding="utf-8")
-    _make_fake_stack(
-        tmp_path,
-        fake_root,
-        "stack",
-        [("app", "repo/app:latest", "cid-app")],
-    )
-    policy = client.post(
-        "/api/v1/state/operations",
-        json={
-            "kind": "upsert_service_policy",
-            "service_key": "stack/app",
-            "update_mode": "live",
-            "auto_update": True,
-            "auto_update_time": "09:30",
-            "auto_update_days": ["sat"],
-        },
-        headers=_csrf_headers(client),
-    )
-    assert policy.status_code == 200
-    now = datetime(2026, 5, 30, 14, 30, tzinfo=UTC)
-    client.app.state.web_auto_update_started_at = now - timedelta(minutes=30)
-    _fail_next_apply_worker_start(client, monkeypatch)
-    with pytest.raises(RuntimeError, match="can't start new thread"):
-        _auto_update_tick(client, now)
 
     # The rejected job never gets its start event, so running it would block this one.
     retry = _auto_update_tick(client, now + timedelta(minutes=1))
