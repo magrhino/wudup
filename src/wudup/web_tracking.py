@@ -41,7 +41,7 @@ from .compose_rewrite import (
 )
 from .db import init_db, insert_update_event, insert_update_run, open_db, utc_timestamp
 from .docker_cli import DockerCli
-from .images import image_tag, tag_value_valid
+from .images import image_tag, same_docker_hub_official_image, tag_value_valid
 from .tag_streams import retag_tag_include_regex
 from .updater_models import ComposeTagRewriteError, UpdaterProgressEvent
 from .web_database import ReadOnlyDatabaseMissing
@@ -260,7 +260,11 @@ def _confirmed_wud_match(
     service: str,
     image: str,
 ) -> bool:
-    if not stack.project_name or not image or container.image != image:
+    if not stack.project_name or not image:
+        return False
+    if container.image != image and not same_docker_hub_official_image(
+        container.image, image
+    ):
         return False
     if container.status.casefold() != "running":
         return False

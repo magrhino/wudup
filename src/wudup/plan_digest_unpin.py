@@ -13,7 +13,7 @@ from .compose_rewrite import (
     service_resolved_tag_marker,
 )
 from .digest_provenance import DigestTagProvenance, digest_from_image
-from .images import image_tag, repo_key, tag_value_valid
+from .images import image_tag, images_share_repo, tag_value_valid
 from .plan_models import DryRunPlanIssue, DryRunPlanSkipped
 from .updater_digest_unpin import digest_unpin_update_from_values
 from .updater_models import ComposeTagRewriteError, DigestUnpinUpdate, Match
@@ -355,7 +355,7 @@ def _digest_unpin_candidate_target(target: WudTarget) -> bool:
 def _digest_unpin_service_matches_target(image: str, target: WudTarget) -> bool:
     if not digest_from_image(image):
         return False
-    return repo_key(image) == target.repo
+    return images_share_repo(image, target.first)
 
 
 def _digest_unpin_issue(
