@@ -42,6 +42,7 @@ from .compose_rewrite import (
 from .db import init_db, insert_update_event, insert_update_run, open_db, utc_timestamp
 from .docker_cli import DockerCli
 from .images import image_tag, tag_value_valid
+from .recreate_settings import recreate_settings_block
 from .tag_streams import retag_tag_include_regex
 from .updater_models import ComposeTagRewriteError, UpdaterProgressEvent
 from .web_database import ReadOnlyDatabaseMissing
@@ -450,6 +451,13 @@ def build_tracking_repair_plan(
     )
     if item.runtime_state == "running" and not runtime_image_id:
         issues.append("Running image differs from the local Compose image or could not be verified; repair tracking only after the image is reconciled.")
+    runner = web_retag_runtime._command_runner(settings)
+    block = recreate_settings_block(
+        DockerCli(runner=runner), ComposeCli(runner=runner), record.stack,
+        (item.service,), settings.command_env,
+    )
+    if block is not None:
+        issues.append(block.message)
     # The transform decision reads resolved Compose config (extends, .env), which the
     # source hash does not cover, so bind it to the plan explicitly.
     plan_id = hashlib.sha256(

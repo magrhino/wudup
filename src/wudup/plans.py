@@ -359,7 +359,10 @@ class _PlanBuilder(_UpdateScopeMixin):
             )
             issues.extend(unpin_issues)
             issues.extend(
-                preflight_issues(self.config, self.compose, matches, self._update_scope)
+                preflight_issues(
+                    self.config, self.docker, self.compose, matches,
+                    self._update_scope, self.environ,
+                )
             )
             issues.extend(
                 self_scope_issues(

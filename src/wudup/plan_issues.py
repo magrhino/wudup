@@ -24,6 +24,11 @@ from .digest_verifier import DigestVerifier, DockerManifestResolver
 from .docker_cli import DockerCli
 from .plan_matching import GENERIC_UNMATCHED_MESSAGE
 from .plan_models import DryRunPlanIssue, DryRunPlanSkipped, UnmatchedDiagnostic
+from .recreate_settings import (
+    RECREATE_SETTINGS_CHANGED,
+    recreate_settings_block,
+    recreated_services,
+)
 from .updater_digest_pin import (
     _digest_pin_candidates,
     _digest_pin_match_tag,
@@ -439,9 +444,11 @@ def digest_unpin_plan_issues(
 
 def preflight_issues(
     config: UpdaterConfig,
+    docker: DockerCli,
     compose: ComposeCli,
     matches: Sequence[Match],
     update_scope: Callable[[ComposeStack, Sequence[Match]], UpdateScope],
+    environ: Mapping[str, str] | None,
 ) -> list[DryRunPlanIssue]:
     issues: list[DryRunPlanIssue] = []
     for stack in _stacks_to_update(matches):
@@ -469,14 +476,29 @@ def preflight_issues(
             stack.file,
             project_directory=stack.project_directory,
         )
-        issues.extend(
-            _bind_mount_preflight_issues(
-                config,
-                stack,
-                scoped_services,
-                mounts,
-            )
+        bind_mount_issues = _bind_mount_preflight_issues(
+            config,
+            stack,
+            scoped_services,
+            mounts,
         )
+        issues.extend(bind_mount_issues)
+        if bind_mount_issues:
+            # A helper-only path also counts as moved; report the cause only.
+            continue
+        block = recreate_settings_block(
+            docker, compose, stack, recreated_services(scope), environ,
+        )
+        if block is not None:
+            issues.append(
+                DryRunPlanIssue(
+                    severity="error",
+                    code=RECREATE_SETTINGS_CHANGED,
+                    message=block.message,
+                    stack=stack.name,
+                    service=", ".join(block.services),
+                )
+            )
     return issues
 
 

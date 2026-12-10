@@ -12,6 +12,11 @@ from .command import CommandError
 from .compose import ComposeBindMount, ComposeRuntimePortIssue, ComposeStack
 from .container_identity import DockerEndpoint
 from .images import image_tag
+from .recreate_settings import (
+    RECREATE_SETTINGS_CHANGED,
+    recreate_settings_block,
+    recreated_services,
+)
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_matching import (
     _preflight_status_reason,
@@ -293,6 +298,44 @@ def validate_compose_bind_mount_paths(
         reason="bind-mount-path-invalid",
         validate_stack=_validate_stack_bind_mount_paths,
     )
+
+
+def validate_recreate_settings(runner: Any, matches: Sequence[Match]) -> bool:
+    """Block stacks whose recreate would move an app's data or blank its settings."""
+
+    return _validate_compose_preflight(
+        runner,
+        matches,
+        reason=RECREATE_SETTINGS_CHANGED,
+        validate_stack=_validate_stack_recreate_settings,
+    )
+
+
+def _validate_stack_recreate_settings(
+    runner: Any,
+    stack: ComposeStack,
+    stack_matches: Sequence[Match],
+    records: _PreflightIssueRecords,
+) -> bool:
+    block = recreate_settings_block(
+        runner.docker,
+        runner.compose,
+        stack,
+        recreated_services(runner._update_scope(stack, stack_matches)),
+        runner.environ,
+    )
+    if block is None:
+        return True
+    message = f"[{stack.name}] {block.message}"
+    log_preflight_issue(runner, message)
+    if not runner.options.dry_run:
+        runner._progress(
+            "preflight", "failure", message, stack=stack.name,
+            services=block.services, matches=stack_matches,
+        )
+        records.messages_by_stack[stack.index] = [message]
+        records.services_by_stack[stack.index] = set(block.services)
+    return False
 
 
 def _validate_compose_preflight(
