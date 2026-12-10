@@ -395,6 +395,21 @@ class UpdaterManifestIntegrityTests(UpdateFromWudRunnerTestCase):
             "manifest-integrity-mismatch",
         )
 
+    def test_registry_fallback_warning_is_written_to_the_run_log(self) -> None:
+        runner = self.make_runner()
+        runner.digest_verifier.primary_resolver = StaticResolver({})
+        runner.digest_verifier.fallback_resolver = StaticResolver(
+            {("quay.io", "acme/app", "latest"): index_doc("sha256:index", ())}
+        )
+
+        with redirect_stdout(StringIO()):
+            runner.digest_verifier.resolve_tag_digest("quay.io/acme/app:latest")
+
+        self.assertIn(
+            "[WARN] Direct registry lookup failed for quay.io/acme/app:latest",
+            runner.log_file.read_text(encoding="utf-8"),
+        )
+
     def test_postpull_integrity_failure_prevents_recreation_and_cleanup(self) -> None:
         _image, expected, body = self.prepare_update()
         runner = self.make_runner(db_path=self.db_path)

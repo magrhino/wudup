@@ -72,6 +72,10 @@ has a total deadline of five seconds (20 seconds in the diagnostic probe),
 including DNS and response reads. Token responses are limited to 64 KiB and
 manifest responses to 4 MiB. A short-lived Python subprocess enforces the deadline.
 
+Registry tokens are reused until they expire. If the registry rejects a reused
+token with HTTP 401 sooner, the client requests one replacement before reporting
+an authentication failure.
+
 ## Failure Policy
 
 GHCR digest verification is treated as trusted and fail-closed. If the updater
@@ -94,6 +98,11 @@ known, and registry or Docker manifest errors.
 
 Untrusted non-GHCR results are logged as `WARN` entries with the same diagnostic
 fields. They do not mark the run failed by themselves.
+
+When a direct registry lookup fails and Docker's manifest lookup is used
+instead, WUDup warns once per image and cause, because Docker's result skips
+WUDup's manifest integrity checks. Update runs write the warning to the run log;
+other lookups write it to standard error (the container log in Docker).
 
 ## Digest-Pin Tag Updates
 

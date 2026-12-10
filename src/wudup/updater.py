@@ -74,7 +74,10 @@ class UpdateFromWudRunner(
         self.owner = OwnerConfig.from_env(self.environ)
         self.command_runner = command_runner or CommandRunner()
         self.docker = DockerCli(runner=self.command_runner)
-        self.digest_verifier = digest_verifier or DigestVerifier(self.docker)
+        self.digest_verifier = digest_verifier or DigestVerifier(
+            self.docker,
+            warn=lambda message: self.log.warning(message),
+        )
         self.compose = ComposeCli(runner=self.command_runner)
         self.log_file = updater_logging.prepare_log_file(options.log_dir, self.owner)
         self.log = updater_logging.Logger(
