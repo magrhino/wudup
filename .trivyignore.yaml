@@ -17,7 +17,7 @@ vulnerabilities:
     statement: >-
       Denial of service only, via crafted HTML input to golang.org/x/net/html.
       Fixed in x/net 0.62.0, but the latest upstream release is still
-      vulnerable: docker-compose 5.7.0, bundled by docker:29.9.3-cli, still
+      vulnerable: docker-compose 5.8.1, bundled by docker:29.10.1-cli, still
       uses x/net 0.60.0, and so does Compose main. Remove once the docker CLI
       image ships a compose build with the fix.
-    expired_at: 2026-12-08
+    expired_at: 2027-01-09
