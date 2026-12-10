@@ -37,6 +37,7 @@ from .doctor import (
     options_from_namespace as doctor_options_from_namespace,
 )
 from .web_auth import (
+    DEFAULT_ALLOWED_HOSTS,
     WebConfigError,
     _parse_public_origin,
     _secure_cookie,
@@ -352,36 +353,44 @@ def _web_doctor_checks(
     checks.append(_web_wud_api_doctor_check(settings))
     checks.extend(_web_wud_api_diagnostic_checks(settings))
     effective_origin = _effective_origin(request, settings)
+    local_only = _loopback_only_browser_access(settings, request)
+    origin_ok = bool(settings.public_origin) or local_only
+    origin_detail = f"derived from request as {effective_origin}"
+    if settings.public_origin:
+        origin_detail = settings.public_origin
+    elif local_only:
+        origin_detail = "not needed; the WebUI only accepts localhost addresses"
     checks.append(
         _web_doctor_check(
-            "PASS" if settings.public_origin else "WARN",
+            "PASS" if origin_ok else "WARN",
             "WebUI public origin",
-            settings.public_origin
-            if settings.public_origin
-            else f"derived from request as {effective_origin}",
+            origin_detail,
             code="webui-public-origin",
             suggestions=()
-            if settings.public_origin
+            if origin_ok
             else _public_origin_suggestions(settings, request, effective_origin),
         )
     )
     secure_cookie = _secure_cookie(settings, request)
     checks.append(
         _web_doctor_check(
-            "PASS" if secure_cookie else "WARN",
+            "PASS" if secure_cookie or local_only else "WARN",
             "WebUI secure cookies",
-            f"{settings.secure_cookies} mode resolves to {_format_bool(secure_cookie)}",
+            f"{settings.secure_cookies} mode resolves to {_format_bool(secure_cookie)}"
+            if secure_cookie or not local_only
+            else "not needed; the WebUI only accepts localhost addresses",
             code="webui-secure-cookies",
             suggestions=()
-            if secure_cookie
+            if secure_cookie or local_only
             else (
                 DoctorDataSuggestion(
-                    label="Use HTTPS public origin",
+                    label="Use HTTPS",
                     description=(
-                        "Set a HTTPS public origin or force secure cookies for "
-                        "reverse-proxy deployments."
+                        "Sign-in cookies travel unencrypted over plain HTTP. On "
+                        "a network you do not trust, put WUDup behind an HTTPS "
+                        "proxy and set WUD_WEB_PUBLIC_ORIGIN to the address you "
+                        "open in the browser."
                     ),
-                    snippet="WUD_WEB_PUBLIC_ORIGIN=https://wud.example.test",
                 ),
             ),
         )
@@ -422,10 +431,10 @@ def _web_database_doctor_check(settings: WebSettings) -> DoctorDataCheck:
             DoctorDataSuggestion(
                 label="Persist WebUI database",
                 description=(
-                    "Mount a writable persistent directory and set WUD_DB_PATH "
-                    "inside it."
+                    "In Compose, check that wudup mounts a writable directory "
+                    "at /logs. Outside Compose, set WUD_DB_PATH to a file in a "
+                    "writable directory."
                 ),
-                snippet="WUD_DB_PATH=/logs/wudup.sqlite",
             ),
         ),
     )
@@ -452,11 +461,10 @@ def _web_wud_api_doctor_check(settings: WebSettings) -> DoctorDataCheck:
             DoctorDataSuggestion(
                 label="Connect WUD internally",
                 description=(
-                    "Place the wud and wudup services on an internal "
-                    "Docker network, or set WUD_API_BASE_URL to the internal "
-                    "WUD HTTP endpoint."
+                    "Check that the wud service is running and shares a Docker "
+                    "network with wudup. Set WUD_API_BASE_URL only when WUD is "
+                    f"not at {web_wud_api.DEFAULT_WUD_API_BASE_URL}."
                 ),
-                snippet=f"{web_wud_api.WUD_API_BASE_URL_ENV}={web_wud_api.DEFAULT_WUD_API_BASE_URL}",
             ),
         )
     return _web_doctor_check(
@@ -483,10 +491,6 @@ def _wud_api_auth_suggestion(settings: WebSettings) -> DoctorDataSuggestion:
                 "services. A password changed in WUD's own UI is reset from the "
                 "file when WUD restarts."
             ),
-            snippet=(
-                f"{web_wud_api.WUD_API_AUTH_BASIC_PASSWORD_FILE_ENV}="
-                "/run/secrets/wud_api_password"
-            ),
         )
     if settings.wud_api_client.configured:
         return DoctorDataSuggestion(
@@ -497,10 +501,6 @@ def _wud_api_auth_suggestion(settings: WebSettings) -> DoctorDataSuggestion:
                 f"{web_wud_api.WUD_API_AUTH_BASIC_PASSWORD_FILE_ENV}, or "
                 f"{web_wud_api.WUD_API_HEADERS_FILE_ENV} to match the proxy "
                 "protecting WUD."
-            ),
-            snippet=(
-                f"{web_wud_api.WUD_API_AUTH_BEARER_TOKEN_FILE_ENV}="
-                "/run/secrets/wud_api_token"
             ),
         )
     return DoctorDataSuggestion(
@@ -513,10 +513,6 @@ def _wud_api_auth_suggestion(settings: WebSettings) -> DoctorDataSuggestion:
             f"file also needs {web_wud_api.WUD_API_AUTH_BASIC_USER_ENV}. The "
             "Compose examples set both from WUD's administrator and "
             "secrets/wud_api_password."
-        ),
-        snippet=(
-            f"{web_wud_api.WUD_API_AUTH_BASIC_PASSWORD_FILE_ENV}="
-            "/run/secrets/wud_api_password"
         ),
     )
 
@@ -599,6 +595,7 @@ def _wud_api_store_detail(path: str, file: str) -> str:
 def _wud_api_watchers_detail(watchers: Sequence[WudApiWatcherDiagnostics]) -> str:
     return _wud_api_named_items_detail(
         "watcher",
+        "watchers",
         [_wud_api_watcher_label(watcher) for watcher in watchers],
     )
 
@@ -608,13 +605,18 @@ def _wud_api_registries_detail(
 ) -> str:
     return _wud_api_named_items_detail(
         "registry",
+        "registries",
         [_wud_api_typed_name(registry.id, registry.type, registry.name) for registry in registries],
     )
 
 
-def _wud_api_named_items_detail(kind: str, labels: Sequence[str]) -> str:
+def _wud_api_named_items_detail(
+    kind: str,
+    plural: str,
+    labels: Sequence[str],
+) -> str:
     count = len(labels)
-    noun = kind if count == 1 else f"{kind}s"
+    noun = kind if count == 1 else plural
     if not labels:
         return f"0 {noun} configured"
     preview = ", ".join(labels[:5])
@@ -653,8 +655,8 @@ def _public_origin_suggestions(
             DoctorDataSuggestion(
                 label="Set observed public origin",
                 description=(
-                    "Persist the browser-visible origin that reached this "
-                    "request in the Compose env file."
+                    "Save the address you are using now in .env, then run "
+                    "docker compose up -d. Sign-in then works only there."
                 ),
                 snippet=f"WUD_WEB_PUBLIC_ORIGIN={observed_origin}",
             ),
@@ -663,10 +665,10 @@ def _public_origin_suggestions(
         DoctorDataSuggestion(
             label="Set reverse proxy origin",
             description=(
-                "Set WUD_WEB_PUBLIC_ORIGIN when the WebUI is served behind a "
-                "LAN address or reverse proxy."
+                "When you open the WebUI through a LAN address or reverse "
+                "proxy, set WUD_WEB_PUBLIC_ORIGIN to that exact address. "
+                "Sign-in then works only there."
             ),
-            snippet="WUD_WEB_PUBLIC_ORIGIN=https://wud.example.test",
         ),
     )
 
@@ -688,6 +690,20 @@ def _observed_lan_origin(
     if not forwarded_origin and host not in settings.allowed_hosts:
         return ""
     return origin
+
+
+def _loopback_only_browser_access(settings: WebSettings, request: Request) -> bool:
+    """Whether browsers can only sign in through a loopback address."""
+    return (
+        bool(settings.allowed_hosts)
+        and settings.allowed_hosts.issubset(DEFAULT_ALLOWED_HOSTS)
+        and all(
+            _host_is_loopback(_host_from_origin(origin))
+            for origin in settings.allowed_origins
+        )
+        and not _request_has_forwarding_headers(request)
+        and _host_is_loopback(_host_from_origin(_effective_origin(request, settings)))
+    )
 
 
 def _host_is_loopback(host: str) -> bool:

@@ -93,7 +93,7 @@ def test_web_startup_prints_first_run_summary(
     assert f"Docker base: {tmp_path / 'docker'}" in stderr
     assert f"WUD output: {tmp_path / 'state' / 'images.todo'}" in stderr
     assert "Script sync" not in stderr
-    assert "Doctor: docker compose exec wudup doctor" in stderr
+    assert "Doctor: docker compose run --rm wudup doctor" in stderr
     assert secret not in stderr
 
 
