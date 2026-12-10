@@ -136,7 +136,7 @@ def load_auto_update_scope(
         for row in active_release_skip_rows(conn, service_keys=opted_in)
     )
     waits: dict[str, set[str]] = {}
-    for row in active_dependency_snooze_rows(conn, service_keys=opted_in):
+    for row in map(dict, active_dependency_snooze_rows(conn, service_keys=opted_in)):
         waits.setdefault(str(row["service_key"]), set()).add(
             str(row["wait_for_service_key"])
         )
