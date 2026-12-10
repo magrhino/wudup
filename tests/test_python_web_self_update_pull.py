@@ -4,11 +4,13 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
 from tests.web_test_helpers import (
     _client,
     _csrf_headers,
     _fake_docker_calls,
     _fake_docker_env,
+    _fake_image_state_file,
     _self_update_payload,
     _write_fake_image_after_pull,
 )
@@ -17,6 +19,7 @@ from wudup import web_self_update as self_update_module
 from wudup.db import (
     open_db,
 )
+from wudup.web_models import SelfUpdateResponse
 
 
 def test_self_update_endpoint_rejects_stale_confirmation(
@@ -292,3 +295,165 @@ def test_self_update_endpoint_rejects_active_self_update(
     assert response.status_code == 409
     assert response.json()["detail"] == "self-update is already running"
     assert _fake_docker_calls(fake_root) == ""
+
+
+@pytest.mark.parametrize(
+    ("pulled_image_id", "pulled_version", "expected_status"),
+    [
+        # The pull fetched the image that is already running.
+        ("sha256:running-old", "v0.24.2", 409),
+        ("sha256:running-old", "", 409),
+        # A newer image, but not the release being installed (for example ":0.24").
+        ("sha256:pulled", "v0.24.9", 409),
+        ("sha256:running-old", "v0.25.0", 200),
+        ("sha256:pulled", "v0.25.0", 200),
+        ("sha256:pulled", "v0.26.0", 200),
+        ("sha256:pulled", "", 200),
+    ],
+)
+def test_self_update_only_succeeds_when_the_pulled_image_is_the_release(
+    tmp_path: Path,
+    monkeypatch,
+    pulled_image_id: str,
+    pulled_version: str,
+    expected_status: int,
+) -> None:
+    image = "ghcr.io/magrhino/wudup:latest"
+    fake_env, fake_root = _fake_docker_env(tmp_path)
+    monkeypatch.setattr(self_update_module, "current_tag", lambda: "v0.24.2")
+    monkeypatch.setattr(self_update_module, "fetch_latest_release_tag", lambda: "v0.25.0")
+    monkeypatch.setattr(self_update_module, "current_container_image", lambda _env: image)
+    monkeypatch.setattr(
+        self_update_module,
+        "_fetch_self_update_release_notes",
+        lambda *_args, **_kwargs: ([], False, []),
+    )
+    client = _client(
+        tmp_path,
+        {
+            "WUD_WEB_DEV_NO_AUTH": "true",
+            "WUD_WEB_MUTATIONS_ENABLED": "true",
+            "WUD_WEB_RESTART_CONTAINER": "wudup",
+            **fake_env,
+        },
+    )
+    (fake_root / "containers" / "wudup.summary").write_text(
+        "/wudup|running|healthy|0|0\n",
+        encoding="utf-8",
+    )
+    (fake_root / "containers" / "wudup.image-id").write_text(
+        "sha256:running-old\n",
+        encoding="utf-8",
+    )
+    _write_fake_image_after_pull(
+        fake_root, image, f"{pulled_image_id}\n", "sha256:new-digest"
+    )
+    if pulled_version:
+        _fake_image_state_file(fake_root, image, "labels").write_text(
+            f"org.opencontainers.image.version={pulled_version}\n",
+            encoding="utf-8",
+        )
+
+    response = client.post(
+        "/api/v1/self-update",
+        json=_self_update_payload(),
+        headers=_csrf_headers(client),
+    )
+
+    with open_db(tmp_path / "state" / "wud.sqlite") as conn:
+        row = conn.execute(
+            "SELECT status, metadata_json FROM update_runs WHERE mode = 'web-self-update'",
+        ).fetchone()
+    metadata = json.loads(row["metadata_json"])
+    assert response.status_code == expected_status
+    assert metadata["prepared_image_id"] == pulled_image_id
+    assert metadata["prepared_version"] == pulled_version
+    assert client.app.state.web_self_update_running is False
+    if expected_status == 200:
+        already_running = pulled_image_id == "sha256:running-old"
+        assert response.json()["status"] == (
+            "running_image_verified" if already_running else "prepared_only"
+        )
+        assert response.json()["external_recreate_required"] is not already_running
+        assert response.json()["prepared_version_confirmed"] is bool(pulled_version)
+        return
+    detail = response.json()["detail"]
+    assert detail.startswith("WUDup was not updated")
+    assert (pulled_version or "does not say which version it is") in detail
+    assert "v0.25.0" in detail
+    assert "try again" in detail
+    assert row["status"] == "failure"
+    assert metadata["error"] == detail
+
+
+def test_self_update_reports_digest_pinned_floating_tag_as_unable_to_update(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    image = f"ghcr.io/magrhino/wudup:latest@sha256:{'a' * 64}"
+    fake_env, fake_root = _fake_docker_env(tmp_path)
+    monkeypatch.setattr(self_update_module, "current_tag", lambda: "v0.24.2")
+    monkeypatch.setattr(self_update_module, "fetch_latest_release_tag", lambda: "v0.25.0")
+    monkeypatch.setattr(self_update_module, "current_container_image", lambda _env: image)
+    monkeypatch.setattr(
+        self_update_module,
+        "_fetch_self_update_release_notes",
+        lambda *_args, **_kwargs: ([], False, []),
+    )
+    client = _client(
+        tmp_path,
+        {
+            "WUD_WEB_DEV_NO_AUTH": "true",
+            "WUD_WEB_MUTATIONS_ENABLED": "true",
+            "WUD_WEB_RESTART_CONTAINER": "wudup",
+            **fake_env,
+        },
+    )
+
+    status = client.get("/api/v1/self-update").json()
+    response = client.post(
+        "/api/v1/self-update",
+        json=_self_update_payload(target_image=image),
+        headers=_csrf_headers(client),
+    )
+
+    assert status["status"] == "available"
+    assert status["can_update"] is False
+    assert "pinned to a digest" in status["disabled_reason"]
+    assert "Compose file" in status["disabled_reason"]
+    assert response.status_code == 409
+    assert response.json()["detail"] == status["disabled_reason"]
+    assert "pull " not in _fake_docker_calls(fake_root)
+
+    # A digest-pinned release tag still updates through the Compose tag rewrite.
+    monkeypatch.setattr(
+        self_update_module,
+        "current_container_image",
+        lambda _env: f"ghcr.io/magrhino/wudup:v0.24.2@sha256:{'a' * 64}",
+    )
+    tagged = client.get("/api/v1/self-update").json()
+    assert tagged["strategy"] == "prepare_tag_update"
+    assert tagged["can_update"] is True
+
+
+@pytest.mark.parametrize(
+    ("tag", "advice"),
+    [
+        ("latest", "wait a few minutes and try again"),
+        ("latest-trivy", "wait a few minutes and try again"),
+        ("v0.25.0-trivy", "wait a few minutes and try again"),
+        ("0.24", "to latest or v0.25.0, then recreate"),
+        ("0.24-trivy", "to latest-trivy or v0.25.0-trivy, then recreate"),
+    ],
+)
+def test_self_update_advice_matches_the_compose_tag(tag: str, advice: str) -> None:
+    status = SelfUpdateResponse(
+        status="available",
+        current_tag="v0.24.2",
+        latest_tag="v0.25.0",
+        current_image="",
+        target_image=f"ghcr.io/magrhino/wudup:{tag}",
+        restart_container="wudup",
+    )
+
+    assert advice in self_update_module._self_update_not_released_advice(status)

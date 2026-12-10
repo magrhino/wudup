@@ -1655,6 +1655,7 @@ export interface SelfUpdateApplyResponse {
   running_image_id: string;
   prepared_image_id: string;
   external_recreate_required: boolean;
+  prepared_version_confirmed: boolean;
 }
 
 export interface SelfUpdatePlanResponse {

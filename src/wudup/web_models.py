@@ -2107,6 +2107,7 @@ class SelfUpdateApplyResponse(BaseModel):
     running_image_id: str
     prepared_image_id: str
     external_recreate_required: bool
+    prepared_version_confirmed: bool = True
 
 class SelfUpdatePrepareResponse(BaseModel):
     status: Literal["tag_prepared"]
