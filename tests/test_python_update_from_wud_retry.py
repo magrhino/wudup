@@ -317,7 +317,7 @@ class UpdateFromWudRetryTests(UpdateFromWudRunnerTestCase):
 
         self.assertEqual(status, 1, output)
         self.assertEqual(self.wud_file.read_text(encoding="utf-8"), "repo/app:latest\n")
-        self.assertIn("Could not confirm which image service(s) app are using", output)
+        self.assertIn("could not check whether recreating app would move its data", output)
         self.assertNotIn("compose -f docker-compose.yml up", self.calls())
 
     def test_retry_check_ignores_services_outside_the_wud_line(self) -> None:

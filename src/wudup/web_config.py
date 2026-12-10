@@ -22,6 +22,7 @@ from .config import (
     load_config,
     parse_bool_env,
 )
+from .container_identity import running_in_container
 
 
 def load_web_settings(
@@ -90,23 +91,10 @@ def _resolve_restart_container(env: Mapping[str, str]) -> str:
     configured = env.get("WUD_WEB_RESTART_CONTAINER")
     if configured is not None:
         return web_self_update._validate_restart_container_target(configured.strip())
-    if not _running_in_container():
+    if not running_in_container():
         return ""
     return web_self_update._validate_restart_container_target(
         env.get("HOSTNAME", "").strip()
-    )
-
-
-def _running_in_container() -> bool:
-    if Path("/.dockerenv").exists():
-        return True
-    try:
-        cgroup = Path("/proc/1/cgroup").read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return any(
-        marker in cgroup
-        for marker in ("/docker/", "/kubepods/", "/containerd/")
     )
 
 

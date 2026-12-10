@@ -213,6 +213,10 @@ in that state. Known limitation: if the updater is killed or the host crashes
 after it stops the services and before they run again, nothing starts them
 again. Check the stack and run the same start command.
 
+An update is blocked before anything changes when recreating an app would move
+its data to another folder or volume, or blank one of its environment values.
+See [Paths and variables in your stacks](../CONFIGURATION.md#paths-and-variables-in-your-stacks).
+
 The updater runs Compose with the single discovered Compose file for each
 project. If any container in the project was started with other Compose files,
 such as an automatically loaded `docker-compose.override.yml`, extra `-f`

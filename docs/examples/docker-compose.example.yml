@@ -26,6 +26,8 @@ services:
     environment:
       DOCKER_BASE: ${HOST_DOCKER_BASE:-/srv/docker}
       HOST_DOCKER_BASE: ${HOST_DOCKER_BASE:-/srv/docker}
+      # Your home folder on the host, for stacks that use ~ or ${HOME}.
+      HOST_HOME: ${HOST_HOME:-${HOME:-}}
       WUD_OUT_FILE: /out/images.todo
       WUD_LOG_DIR: /logs
       OUT_UID: "1000"

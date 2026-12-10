@@ -896,7 +896,7 @@ test_stack_level_digest_cleanup_fails_closed_without_service_map(){
 
   assert_status 1
   assert_file_equals "$WUD_FILE" 'repo/app@sha256:good'
-  grep -q 'Could not determine which Compose services are selected' "$TEST_TMP/output.log" || fail "missing service discovery error"
+  grep -q 'could not check whether recreating app would move its data' "$TEST_TMP/output.log" || fail "missing Compose render error"
   assert_calls_not_contain 'compose -f docker-compose.yml pull'
   assert_calls_not_contain 'compose -f docker-compose.yml down'
   assert_calls_not_contain 'compose -f docker-compose.yml stop'

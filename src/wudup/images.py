@@ -5,6 +5,9 @@ from __future__ import annotations
 import re
 
 _SHELL_SPACE = " \t\n\r\v\f"
+_DOCKER_HUB_REGISTRIES = frozenset(
+    {"docker.io", "index.docker.io", "registry-1.docker.io"}
+)
 _TAG_VALUE_RE = re.compile(r"^\w[\w.-]{0,127}$", re.ASCII)
 
 
@@ -77,6 +80,48 @@ def repo_key(image: str) -> str:
     return key
 
 
+def docker_hub_official_name(image: str) -> str:
+    """Return the short name of an official Docker Hub image, or ``""``.
+
+    ``nginx:1``, ``library/nginx:1`` and ``docker.io/library/nginx:1`` all name
+    ``nginx:1``. Any tag or digest is kept. Other namespaces and registries
+    return ``""``, so ``ghcr.io/library/nginx`` is never taken for ``nginx``.
+    """
+
+    left, sep, rest = image.partition("/")
+    if sep and left.lower() in _DOCKER_HUB_REGISTRIES:
+        image = rest
+    name = image.removeprefix("library/")
+    return "" if "/" in name else name
+
+
+def same_docker_hub_official_image(left: str, right: str) -> bool:
+    """Return whether both references spell the same official Docker Hub image."""
+
+    name = docker_hub_official_name(left)
+    return name != "" and name == docker_hub_official_name(right)
+
+
+def docker_hub_official_repo_keys(image: str) -> tuple[str, ...]:
+    """Return every ``repo_key`` an official Docker Hub image can be saved under."""
+
+    name = docker_hub_official_name(image_repo_ref(image))
+    return (name, f"library/{name}") if name else ()
+
+
+def images_share_repo(left: str, right: str) -> bool:
+    """Return whether two references name the same repository, ignoring registry.
+
+    Official Docker Hub images also match across their spellings. Compare
+    references here rather than ``repo_key`` values: a key has lost its registry,
+    so it cannot tell Docker Hub's ``library/`` from another registry's.
+    """
+
+    return repo_key(left) == repo_key(right) or same_docker_hub_official_image(
+        image_repo_ref(left), image_repo_ref(right)
+    )
+
+
 def image_repo_ref(image: str) -> str:
     """Return the image reference without tag or digest, preserving registry."""
 
@@ -114,11 +159,9 @@ def image_matches_resolved_target(
 ) -> bool:
     """Return whether a compose image matches a resolved WUD target."""
 
-    resolved_key = image_key(resolved)
-    resolved_repo = repo_key(resolved)
-    image_match_key = image_key(image)
-    image_repo_match_key = repo_key(image)
-
-    if image_has_tag(resolved) and image_match_key == resolved_key:
+    if image_has_tag(resolved) and (
+        image_key(image) == image_key(resolved)
+        or same_docker_hub_official_image(strip_digest(image), strip_digest(resolved))
+    ):
         return True
-    return allow_repo and image_repo_match_key == resolved_repo
+    return allow_repo and images_share_repo(image, resolved)
