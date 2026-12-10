@@ -207,6 +207,9 @@ class StackLifecycleExecutor(
             return StackStatus("failure", "update-scope-unverified")
         scope = self._update_scope(stack, matches)
         self._log_stack_scope(stack, scope)
+        refused = self._refuse_disallowed_services(stack, scope, matches)
+        if refused is not None:
+            return refused
 
         runtime_state = self._initial_service_runtime(stack, scope, matches)
         if isinstance(runtime_state, StackStatus):
@@ -280,6 +283,39 @@ class StackLifecycleExecutor(
             stopped_services=stopped_services,
             start_failed_services=start_failed_services,
         )
+
+    def _refuse_disallowed_services(
+        self,
+        stack: ComposeStack,
+        scope: UpdateScope,
+        matches: Sequence[Match],
+    ) -> StackStatus | None:
+        """Stop a scheduled update whose scope grew past what it may touch."""
+        allowed = self.options.allowed_service_keys
+        if allowed is None:
+            return None
+        outside = tuple(
+            service
+            for service in runtime_services_for_scope(scope)
+            if f"{stack.name}/{service}" not in allowed
+        )
+        if not outside:
+            return None
+        message = (
+            "The update was not applied because it would also recreate services "
+            "that scheduled auto-updates may not touch: " + ", ".join(outside)
+        )
+        self.log.error(f"[{stack.name}] {message}")
+        self._record_failure(
+            stack,
+            matches,
+            phase="preflight",
+            reason="service-outside-auto-update",
+            services=scope.pull_services,
+            note=message,
+        )
+        self._progress("preflight", "failure", message, stack=stack.name, matches=matches)
+        return StackStatus("failure", "service-outside-auto-update")
 
     def _initial_service_runtime(
         self,

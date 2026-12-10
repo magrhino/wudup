@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -1002,7 +1003,24 @@ def resolve_pending_groups(
             for item in skipped
             if item.line_no in targets_by_line
         ),
+        ambiguous_service_keys=_ambiguous_service_keys(stacks),
     )
+
+
+def _ambiguous_service_keys(stacks: Sequence[ComposeStack]) -> frozenset[str]:
+    """Return the ``stack/service`` keys that more than one stack provides.
+
+    Stack names are folder names, so ``a/immich`` and ``b/immich`` share keys.
+    """
+    counts = Counter(
+        f"{stack.name}/{service}"
+        for stack in stacks
+        for service in {
+            *stack.service_names,
+            *(item.service for item in stack.service_images),
+        }
+    )
+    return frozenset(key for key, count in counts.items() if count > 1)
 
 
 def _parsed_for_selected_lines(

@@ -13,6 +13,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .config import UpdaterConfig
+from .updater_models import UpdateSelection
 
 __all__ = (
     "APPLY_JOB_PROGRESS_STATUSES",
@@ -437,10 +438,14 @@ class AutoUpdatePolicy:
 @dataclass(frozen=True)
 class AutoUpdateSelection:
     line_numbers: tuple[int, ...]
+    # Stack-scoped: one pending line can match several stacks.
+    update_selections: tuple[UpdateSelection, ...]
     service_keys: tuple[str, ...]
     schedule_keys: tuple[str, ...]
     scheduled_for: datetime
     update_mode: str
+    # The selected services plus those the run may recreate alongside them.
+    allowed_service_keys: frozenset[str]
     # Eligible slots in other update modes that must wait for this job.
     deferred_schedule_keys: tuple[str, ...] = ()
 
