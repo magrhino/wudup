@@ -49,6 +49,7 @@ so keep only WUDup and WUD settings in this file. WUDup removes
 `WUD_AUTH_ADMIN_USER`/`WUD_AUTH_ADMIN_PASSWORD` before it runs Compose for your
 stacks, because in its own environment they describe the WUDup deployment. In a
 container it also removes `HOSTNAME`, which Docker sets to WUDup's container ID.
+`${PWD}` is the stack's own folder.
 
 WUD receives only the variables listed under its own service and never loads
 `.env` with `env_file`. WUD reads its own `WUD_*` settings, so do not pass
@@ -63,8 +64,9 @@ put other variables a stack needs in the `.env` file next to its Compose file.
 
 Before an update, retag, or tracking repair recreates an app, WUDup compares its
 existing container with what Compose would create. It blocks the change when a
-path in the app would get a different host folder or volume, or when an
-environment value would become blank. It also blocks when it cannot compare them.
+path in the app would get a different host folder or volume, when a mounted host
+folder would be replaced by another one, or when an environment value would
+become blank. It also blocks when it cannot compare them.
 The plan shows what would change and how to fix it. If you changed a mount on
 purpose, run `docker compose up -d` for that app once yourself, then retry.
 

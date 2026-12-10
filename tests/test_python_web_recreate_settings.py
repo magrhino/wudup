@@ -132,8 +132,8 @@ def test_plan_compares_dependencies_compose_also_recreates(
         }}),
         encoding="utf-8",
     )
-    (fake_root / "stacks" / "stack" / "cids.txt").write_text(
-        "cid-app\ncid-db\n", encoding="utf-8"
+    (fake_root / "stacks" / "stack" / "cids-db.txt").write_text(
+        "cid-db\n", encoding="utf-8"
     )
     (fake_root / "containers" / "cid-db.settings.json").write_text(
         json.dumps({

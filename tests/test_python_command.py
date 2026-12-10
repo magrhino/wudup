@@ -608,6 +608,26 @@ class CommandRunnerTests(unittest.TestCase):
                 self.assertEqual(env, {"HOME": "/tmp"})
 
     @mock.patch("wudup.command.subprocess.run")
+    def test_compose_gets_the_stacks_folder_as_pwd(self, run_mock: mock.Mock) -> None:
+        environ = {"PWD": "/app", "OLDPWD": "/", "OS_VAR": "1"}
+
+        # Compose fills in the folder it runs in.
+        for in_container in (True, False):
+            with self.subTest(in_container=in_container):
+                env = self._compose_env(run_mock, environ, in_container=in_container)
+                self.assertEqual(env, {"OS_VAR": "1"})
+
+        # With HOST_DOCKER_BASE that folder is WUDup's path, not the host's.
+        with mock.patch.dict(os.environ, environ, clear=True):
+            CommandRunner().capture([
+                "docker", "compose", "--project-directory", "/srv/docker/app",
+                "-f", "compose.yml", "config",
+            ])
+        self.assertEqual(
+            run_mock.call_args.kwargs["env"], {"OS_VAR": "1", "PWD": "/srv/docker/app"}
+        )
+
+    @mock.patch("wudup.command.subprocess.run")
     def test_compose_drops_only_the_container_hostname(
         self, run_mock: mock.Mock
     ) -> None:
@@ -641,6 +661,31 @@ class CommandRunnerTests(unittest.TestCase):
                 sources(HOST_HOME="/home/me"),
                 ["/home/me/one", "/home/me/two", "/srv/three"],
             )
+
+    @unittest.skipUnless(_docker_compose_available(), "docker compose unavailable")
+    def test_real_compose_resolves_pwd_to_the_stacks_folder(self) -> None:
+        docker_config = os.environ.get("DOCKER_CONFIG") or str(Path.home() / ".docker")
+        with tempfile.TemporaryDirectory(prefix="wudup-pwd.") as tmp:
+            stack, host_stack = Path(tmp).resolve() / "stack", Path(tmp).resolve() / "host"
+            for directory in (stack, host_stack):
+                directory.mkdir()
+                (directory / "compose.yml").write_text(
+                    "services:\n  app:\n    image: alpine\n    volumes:\n"
+                    "      - ${PWD}/data:/data\n",
+                    encoding="utf-8",
+                )
+                # The shell's PWD beats a stack's .env, so Compose's must too.
+                (directory / ".env").write_text("PWD=/elsewhere\n", encoding="utf-8")
+            runner = CommandRunner(env={"PWD": "/app", "DOCKER_CONFIG": docker_config})
+
+            def sources(project_directory: Path | None = None) -> list[str]:
+                mounts = ComposeCli(runner=runner).service_bind_mounts(
+                    stack, "compose.yml", project_directory=project_directory
+                )
+                return [mount.source for mount in mounts]
+
+            self.assertEqual(sources(), [f"{stack}/data"])
+            self.assertEqual(sources(host_stack), [f"{host_stack}/data"])
 
 
 if __name__ == "__main__":

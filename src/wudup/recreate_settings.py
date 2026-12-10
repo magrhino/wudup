@@ -20,7 +20,6 @@ from typing import Any
 from .command import CommandError, compose_home
 from .compose import ComposeStack
 from .compose_rewrite import compose_unescape_dollars
-from .updater_models import UpdateScope
 
 LOGGER = logging.getLogger(__name__)
 RECREATE_SETTINGS_CHANGED = "recreate-settings-changed"
@@ -39,6 +38,16 @@ class _MountMove:
     target: str
     old: str
     new: str
+    # Set when the mount's path in the container changes too.
+    old_target: str = ""
+
+    def describe(self) -> str:
+        if self.old_target:
+            return (
+                f"{self.old}:{self.old_target} would be replaced by "
+                f"{self.new}:{self.target}"
+            )
+        return f"{self.target} would move from {self.old} to {self.new}"
 
 
 @dataclass(frozen=True)
@@ -48,22 +57,10 @@ class _ServiceChange:
     blanked: tuple[str, ...]
 
     def describe(self) -> str:
-        changes = [
-            f"{move.target} would move from {move.old} to {move.new}"
-            for move in self.moves
-        ]
+        changes = [move.describe() for move in self.moves]
         if self.blanked:
             changes.append(f"{_joined(self.blanked)} would become blank")
         return f"{self.service}: {'; '.join(changes)}"
-
-
-def recreated_services(scope: UpdateScope) -> tuple[str, ...] | None:
-    """Return the services an update can recreate, or None for the whole stack.
-
-    Without ``--no-deps`` Compose also recreates dependencies that changed.
-    """
-
-    return scope.services if scope.up_no_deps else None
 
 
 def recreate_settings_block(
@@ -72,22 +69,24 @@ def recreate_settings_block(
     stack: ComposeStack,
     services: Sequence[str] | None,
     environ: Mapping[str, str] | None,
+    *,
+    with_dependencies: bool = False,
 ) -> RecreateSettingsBlock | None:
     """Compare ``services`` (the whole stack when None) with their containers.
 
-    Fails closed: a stack whose Compose file or containers cannot be read is
+    Pass ``with_dependencies`` when ``up`` runs without ``--no-deps``, because
+    Compose then also recreates dependencies that changed. Fails closed: a stack whose Compose file or containers cannot be read is
     blocked. Services without a container have nothing to compare.
     """
 
     try:
-        changes = _service_changes(docker, compose, stack, services)
+        changes = _service_changes(docker, compose, stack, services, with_dependencies)
     except (AttributeError, CommandError, TypeError, ValueError) as exc:
-        detail = ""
-        if isinstance(exc, CommandError):
-            detail = next((line for line in exc.result.stderr_lines if line.strip()), "")
+        # Compose's own error can quote secrets from a .env or Compose file, so
+        # log only the command that failed.
         LOGGER.warning(
             "[%s] Could not compare the app's containers with its Compose file: %s",
-            stack.name, detail or exc,
+            stack.name, exc,
         )
         names = tuple(services or ())
         return RecreateSettingsBlock(
@@ -114,6 +113,7 @@ def _service_changes(
     compose: Any,
     stack: ComposeStack,
     services: Sequence[str] | None,
+    with_dependencies: bool,
 ) -> list[_ServiceChange]:
     config = _mapping(json.loads(
         compose.config_json(
@@ -123,6 +123,8 @@ def _service_changes(
     configured = _mapping(config.get("services"))
     if not configured:
         raise ValueError("Compose config has no services")
+    if services and with_dependencies:
+        services = _with_dependencies(services, configured)
     container_ids = compose.ps_quiet_checked(
         stack.directory, stack.file, services,
         project_directory=stack.project_directory, all_containers=True,
@@ -141,7 +143,7 @@ def _service_changes(
             continue
         wanted = _mapping(configured[service])
         moves.setdefault(service, set()).update(
-            _mount_moves(_container_mounts(details), _compose_mounts(config, wanted))
+            _mount_moves(details, _compose_mounts(config, wanted))
         )
         blanked.setdefault(service, set()).update(_blanked_names(details, wanted))
     return [
@@ -155,14 +157,53 @@ def _service_changes(
     ]
 
 
+def _with_dependencies(
+    services: Sequence[str],
+    configured: Mapping[str, Any],
+) -> tuple[str, ...]:
+    """Return ``services`` and what Compose brings up with them.
+
+    ``docker compose config`` also lists links, ``volumes_from``, and shared
+    namespaces under ``depends_on``.
+    """
+
+    found = list(services)
+    for service in found:
+        dependencies = _mapping(_mapping(configured.get(service)).get("depends_on"))
+        found.extend(
+            name for name in dependencies if name in configured and name not in found
+        )
+    return tuple(found)
+
+
 def _mount_moves(
-    current: Mapping[str, Sequence[str]],
+    details: Mapping[str, Any],
     wanted: Mapping[str, str],
 ) -> Iterator[_MountMove]:
+    current = _container_mounts(details)
     for target, source in wanted.items():
         sources = current.get(target)
         if sources and source not in sources:
             yield _MountMove(target, sources[0], source)
+
+    # A variable on both sides of a mount changes its path in the container too,
+    # so one host folder disappears and another appears.
+    known = {source for sources in current.values() for source in sources}
+    added = {
+        target: source for target, source in wanted.items()
+        if posixpath.isabs(source) and target not in current and source not in known
+    }
+    if not added:
+        return
+    kept = set(wanted.values())
+    for old_target, old in _requested_mounts(details):
+        if posixpath.isabs(old) and old_target not in wanted and old not in kept:
+            target = max(added, key=lambda path: _common_suffix(added[path], old))
+            yield _MountMove(target, old, added[target], old_target)
+
+
+def _common_suffix(left: str, right: str) -> int:
+    return len(os.path.commonprefix([left[::-1], right[::-1]]))
 
 
 def _compose_mounts(config: Mapping[str, Any], service: Mapping[str, Any]) -> dict[str, str]:
@@ -206,24 +247,33 @@ def _container_mounts(details: Mapping[str, Any]) -> dict[str, list[str]]:
     """
 
     mounts: dict[str, list[str]] = {}
+    for target, source in _requested_mounts(details):
+        mounts.setdefault(target, []).append(source)
+    for mount in _mappings(details.get("Mounts")):
+        kind = mount.get("Type")
+        if kind in {"bind", "volume"}:
+            origin = mount.get("Source" if kind == "bind" else "Name")
+            for target, source in _mount(mount.get("Destination"), origin):
+                mounts.setdefault(target, []).append(source)
+    return mounts
 
-    def add(target: object, source: object) -> None:
-        if isinstance(target, str) and target and isinstance(source, str) and source:
-            mounts.setdefault(_path(target), []).append(_path(source))
+
+def _requested_mounts(details: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """Yield the container path and source of each mount the container asked for."""
 
     for bind in details.get("Binds") or ():
         source, _sep, target = bind.rpartition(":")
         if not target.startswith("/"):
             # "source:target:options"
             source, _sep, target = source.rpartition(":")
-        add(target, source)
+        yield from _mount(target, source)
     for mount in _mappings(details.get("RequestedMounts")):
-        add(mount.get("Target"), mount.get("Source"))
-    for mount in _mappings(details.get("Mounts")):
-        kind = mount.get("Type")
-        if kind in {"bind", "volume"}:
-            add(mount.get("Destination"), mount.get("Source" if kind == "bind" else "Name"))
-    return mounts
+        yield from _mount(mount.get("Target"), mount.get("Source"))
+
+
+def _mount(target: object, source: object) -> Iterator[tuple[str, str]]:
+    if isinstance(target, str) and target and isinstance(source, str) and source:
+        yield _path(target), _path(source)
 
 
 def _blanked_names(details: Mapping[str, Any], service: Mapping[str, Any]) -> Iterator[str]:

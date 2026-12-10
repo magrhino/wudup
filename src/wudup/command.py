@@ -391,15 +391,20 @@ class CommandRunner:
         if not _is_compose_command(argv):
             return merged
         source = os.environ if merged is None else merged
-        excluded = _COMPOSE_EXCLUDED_ENV | {HOST_HOME_ENV}
+        excluded = _COMPOSE_EXCLUDED_ENV | _WUDUP_PATH_ENV
         if running_in_container():
             excluded |= _CONTAINER_ENV
         host_home = _host_home(source)
-        if not host_home and excluded.isdisjoint(source):
+        project_directory = _compose_project_directory(argv)
+        if not host_home and not project_directory and excluded.isdisjoint(source):
             return merged
         compose_env = {
             name: value for name, value in source.items() if name not in excluded
         }
+        if project_directory:
+            # Compose fills in PWD from the folder it runs in, which is WUDup's
+            # path for the stack; the host's is the project directory.
+            compose_env["PWD"] = project_directory
         if host_home:
             # The Docker CLI finds registry logins and plugins under HOME, so
             # keep it on WUDup's own Docker config when either home has one.
@@ -450,6 +455,8 @@ _COMPOSE_EXCLUDED_ENV = _COMPOSE_PROJECT_ENV | _WUD_BOOTSTRAP_ENV
 # own .env. On a host it is the operator's own variable.
 _CONTAINER_ENV = frozenset({"HOSTNAME"})
 HOST_HOME_ENV = "HOST_HOME"
+# Where WUDup runs, and what it gives Compose as HOME instead.
+_WUDUP_PATH_ENV = frozenset({"OLDPWD", "PWD", HOST_HOME_ENV})
 _REUSABLE_DOCKER_READS = frozenset({"inspect", "ps", "version"})
 _REUSABLE_COMPOSE_READS = frozenset({"config", "ps", "version"})
 
@@ -459,6 +466,13 @@ def _host_home(environ: Mapping[str, str]) -> str:
     # The Compose examples fill this from the operator's shell; ignore a value
     # that is not a path on the Docker host rather than failing at startup.
     return value if os.path.isabs(value) else ""
+
+
+def _compose_project_directory(argv: Sequence[str]) -> str:
+    """Return the ``--project-directory`` WUDup passes to Compose, if any."""
+
+    options = argv[2:4]
+    return options[1] if len(options) == 2 and options[0] == "--project-directory" else ""
 
 
 def compose_home(environ: Mapping[str, str]) -> str:

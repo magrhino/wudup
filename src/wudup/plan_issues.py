@@ -24,11 +24,7 @@ from .digest_verifier import DigestVerifier, DockerManifestResolver
 from .docker_cli import DockerCli
 from .plan_matching import GENERIC_UNMATCHED_MESSAGE
 from .plan_models import DryRunPlanIssue, DryRunPlanSkipped, UnmatchedDiagnostic
-from .recreate_settings import (
-    RECREATE_SETTINGS_CHANGED,
-    recreate_settings_block,
-    recreated_services,
-)
+from .recreate_settings import RECREATE_SETTINGS_CHANGED, recreate_settings_block
 from .updater_digest_pin import (
     _digest_pin_candidates,
     _digest_pin_match_tag,
@@ -487,7 +483,8 @@ def preflight_issues(
             # A helper-only path also counts as moved; report the cause only.
             continue
         block = recreate_settings_block(
-            docker, compose, stack, recreated_services(scope), environ,
+            docker, compose, stack, scope.services, environ,
+            with_dependencies=not scope.up_no_deps,
         )
         if block is not None:
             issues.append(

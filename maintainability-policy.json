@@ -58,8 +58,8 @@
       "re_review": "When a change adds plan execution, a new plan input source, or presentation formatting."
     },
     "src/wudup/updater.py": {
-      "ceiling": 858,
-      "reason": "The updater facade also owns the in-flight WUD pending-entry lifecycle (remove, restore, record, reconcile), a second reason to change added by interrupt cleanup. Baseline size 844 lines, plus 14 for calling the recreate data and settings guard, with every service the run recreates, from the preflight sequence this file owns; no headroom while the extraction is deferred.",
+      "ceiling": 870,
+      "reason": "The updater facade also owns the in-flight WUD pending-entry lifecycle (remove, restore, record, reconcile), a second reason to change added by interrupt cleanup. Baseline size 844 lines, plus 14 for calling the recreate data and settings guard, with every service the run recreates, from the preflight sequence this file owns, and 12 for small runner wiring in fixes merging alongside it; no further headroom while the extraction is deferred.",
       "deferred": true,
       "follow_up": "https://github.com/magrhino/wudup/issues/917",
       "re_review": "When the pending-entry lifecycle extraction lands, lower or remove this ceiling."

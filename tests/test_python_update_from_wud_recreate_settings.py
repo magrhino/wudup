@@ -156,6 +156,25 @@ class UpdateFromWudRecreateSettingsTests(UpdateFromWudRunnerTestCase):
         self.assert_nothing_changed()
 
     def test_dependency_that_compose_also_recreates_is_compared(self) -> None:
+        self.make_shared_network_stack()
+
+        result = self.run_python("--yes")
+
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn("db: /data would move from /home/me/db to /tmp/db", result.stderr)
+        self.assertNotRegex(self.calls(), r"compose -f \S+ (?:pull|stop|pause|up -d)")
+
+    def test_service_that_compose_leaves_alone_is_not_compared(self) -> None:
+        self.make_shared_network_stack(app_needs_db=False)
+
+        result = self.run_python("--dry-run")
+
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertNotIn("would change the app's data folders", result.stderr)
+        self.assertIn("inspect cid-vpn", self.calls())
+        self.assertNotIn("inspect cid-db", self.calls())
+
+    def make_shared_network_stack(self, *, app_needs_db: bool = True) -> None:
         # Compose recreates changed dependencies of services that share a network.
         self.wud_file.write_text("repo/vpn:latest\n", encoding="utf-8")
         services = {
@@ -163,7 +182,9 @@ class UpdateFromWudRecreateSettingsTests(UpdateFromWudRunnerTestCase):
             "app": {
                 "image": "repo/app:latest",
                 "network_mode": "service:vpn",
-                "depends_on": {"db": {"condition": "service_started"}},
+                "depends_on": (
+                    {"db": {"condition": "service_started"}} if app_needs_db else {}
+                ),
             },
             "db": {
                 "image": "repo/db:latest",
@@ -189,12 +210,6 @@ class UpdateFromWudRecreateSettingsTests(UpdateFromWudRunnerTestCase):
         )
         self.set_image_state("repo/vpn:latest", "old", "sha256:old")
         self.set_image_after_pull("repo/vpn:latest", "new", "sha256:new")
-
-        result = self.run_python("--yes")
-
-        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
-        self.assertIn("db: /data would move from /home/me/db to /tmp/db", result.stderr)
-        self.assertNotRegex(self.calls(), r"compose -f \S+ (?:pull|stop|pause|up -d)")
 
     def test_tag_exclusion_is_blocked_only_when_it_recreates_the_app(self) -> None:
         self.wud_file.write_text("repo/app:latest tag=2.0\n", encoding="utf-8")

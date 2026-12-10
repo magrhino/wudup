@@ -96,6 +96,15 @@ def _message(*args: object, **kwargs: object) -> str:
         # A mount the container does not have yet takes nothing away from it.
         ({"volumes": [_bind("/srv/new", "/new")]}, _container()),
         ({"environment": {"A": "", "B": None}}, _container(env=["A=", "B", "C=1"])),
+        # Compose no longer mounts this one, and mounts nothing else instead.
+        ({"volumes": []}, _container(Binds=["/srv/old:/old"])),
+        # The same folder at another path in the app.
+        ({"volumes": [_bind("/srv/app", "/new")]}, _container(Binds=["/srv/app:/old"])),
+        # Inherited through volumes_from, so it is not in the service's own volumes.
+        (
+            {"volumes": [_bind("/srv/new", "/new")]},
+            _container(("bind", "/srv/shared", "/shared")),
+        ),
     ],
 )
 def test_unchanged_container_is_not_blocked(
@@ -133,6 +142,40 @@ def test_every_container_of_a_scaled_service_is_compared() -> None:
     )
 
     assert "web: /data would move from /mnt/pool/app to /srv/app" in message
+
+
+@pytest.mark.parametrize(
+    "requested",
+    [
+        {"Binds": ["/home/me/media:/home/me/media:rw", "/srv/app:/data"]},
+        {"RequestedMounts": [
+            {"Type": "bind", "Source": "/srv/app", "Target": "/data"},
+            {"Type": "bind", "Source": "/home/me/media", "Target": "/home/me/media"},
+        ]},
+    ],
+)
+def test_variable_on_both_sides_of_a_mount_is_compared(requested: dict[str, object]) -> None:
+    # ${HOME}/media:${HOME}/media also changes the path inside the app.
+    service = {"volumes": [_bind("/srv/app"), _bind("/tmp/media", "/tmp/media")]}
+
+    message = _message(service, _container(**requested))
+
+    assert (
+        "web: /home/me/media:/home/me/media would be replaced by /tmp/media:/tmp/media."
+        in message
+    )
+    assert "/data" not in message
+    assert "set HOST_HOME=/home/me in WUDup's .env file" in message
+
+
+def test_each_replaced_mount_is_paired_with_the_closest_new_one() -> None:
+    message = _message(
+        {"volumes": [_bind("/tmp/tv", "/tmp/tv"), _bind("/tmp/movies", "/tmp/movies")]},
+        _container(Binds=["/home/me/movies:/home/me/movies", "/home/me/tv:/home/me/tv"]),
+    )
+
+    assert "/home/me/movies:/home/me/movies would be replaced by /tmp/movies:/tmp/movies" in message
+    assert "/home/me/tv:/home/me/tv would be replaced by /tmp/tv:/tmp/tv" in message
 
 
 def test_bind_mount_replaced_by_a_named_volume_is_blocked() -> None:
@@ -249,7 +292,7 @@ def test_blanked_settings_are_named_without_their_values() -> None:
 
 
 def _command_error(*_args: object, **_kwargs: object) -> None:
-    raise CommandError(CommandResult(("docker",), 1))
+    raise CommandError(CommandResult(("docker",), None, 1))
 
 
 def _answer(value: object):
@@ -284,3 +327,55 @@ def test_failed_lookups_block(config_json, ps, settings) -> None:
     assert block is not None
     assert block.services == ("web",)
     assert "could not check whether recreating web" in block.message
+
+
+@pytest.mark.parametrize(
+    ("with_dependencies", "expected"),
+    [(False, ("vpn",)), (True, ("vpn", "db", "volume"))],
+)
+def test_only_services_compose_recreates_are_compared(
+    with_dependencies: bool, expected: tuple[str, ...]
+) -> None:
+    # Compose lists links, volumes_from, and shared networks under depends_on too.
+    needs = {"condition": "service_started"}
+    rendered = json.dumps({"services": {
+        "vpn": {"depends_on": {"db": needs, "optional": needs}},
+        "db": {"depends_on": {"volume": needs}},
+        "volume": {"depends_on": {"vpn": needs}},
+        "unrelated": {"depends_on": {"vpn": needs}},
+    }})
+    looked_up: list[object] = []
+
+    block = recreate_settings_block(
+        SimpleNamespace(),
+        SimpleNamespace(
+            config_json=_answer(SimpleNamespace(stdout=rendered)),
+            ps_quiet_checked=lambda _dir, _file, services, **_kwargs: (
+                looked_up.append(tuple(services)) or []
+            ),
+        ),
+        _STACK,
+        ("vpn",),
+        _WUDUP_ENV,
+        with_dependencies=with_dependencies,
+    )
+
+    assert block is None
+    assert looked_up == [expected]
+
+
+def test_compose_output_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    # Compose quotes what it cannot parse in a .env or Compose file.
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise CommandError(CommandResult(
+            ("docker", "compose", "config"), None, 15,
+            stderr="failed to read .env: line 1\nexample-secret\n",
+        ))
+
+    block = recreate_settings_block(
+        SimpleNamespace(), SimpleNamespace(config_json=fail), _STACK, ("web",), _WUDUP_ENV
+    )
+
+    assert block is not None
+    assert "example-secret" not in block.message + caplog.text
+    assert "exit code 15: docker compose config" in caplog.text

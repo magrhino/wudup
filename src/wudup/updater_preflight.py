@@ -12,11 +12,7 @@ from .command import CommandError
 from .compose import ComposeBindMount, ComposeRuntimePortIssue, ComposeStack
 from .container_identity import DockerEndpoint
 from .images import image_tag
-from .recreate_settings import (
-    RECREATE_SETTINGS_CHANGED,
-    recreate_settings_block,
-    recreated_services,
-)
+from .recreate_settings import RECREATE_SETTINGS_CHANGED, recreate_settings_block
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_matching import (
     _preflight_status_reason,
@@ -317,12 +313,14 @@ def _validate_stack_recreate_settings(
     stack_matches: Sequence[Match],
     records: _PreflightIssueRecords,
 ) -> bool:
+    scope = runner._update_scope(stack, stack_matches)
     block = recreate_settings_block(
         runner.docker,
         runner.compose,
         stack,
-        recreated_services(runner._update_scope(stack, stack_matches)),
+        scope.services,
         runner.environ,
+        with_dependencies=not scope.up_no_deps,
     )
     if block is None:
         return True
