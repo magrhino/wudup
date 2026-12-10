@@ -46,8 +46,9 @@ one-time setup link. Open the `/#/setup?claim=...` URL, create the first admin
 username, and choose a password with at least 12 characters. After setup, sign
 in at `http://127.0.0.1:7417`.
 
-The WebUI opens Settings with a first-run checklist after admin setup. Keep the
-checklist visible until Docker access, WUD output sharing, Compose discovery,
+The WebUI opens Settings with a first-run checklist after admin setup, where you
+can also start a short tour of applying an update. The checklist stays until you
+dismiss it. Keep it visible until Docker access, WUD output sharing, Compose discovery,
 persistence, browser exposure, and mutation mode match the
 deployment you intended, or dismiss it once those checks are understood.
 

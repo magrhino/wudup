@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from tests.web_test_helpers import (
     _client,
     _csrf_headers,
@@ -224,9 +225,11 @@ def test_onboarding_checklist_skips_doctor_after_dismissal(
     assert after.json()["visible"] is False
     assert after.json()["items"] == []
 
-def test_onboarding_checklist_hides_when_required_items_pass(
+@pytest.mark.parametrize("new_install", [True, False])
+def test_onboarding_checklist_stays_on_new_installs_when_required_items_pass(
     tmp_path: Path,
     monkeypatch,
+    new_install: bool,
 ) -> None:
     _install_wud_api(monkeypatch, containers=[])
     client = _doctor_client(
@@ -238,6 +241,10 @@ def test_onboarding_checklist_hides_when_required_items_pass(
         },
     )
     _setup_admin(client)
+    if not new_install:
+        # Installs set up before the first-run marker existed do not have it.
+        with open_db(tmp_path / "state" / "wud.sqlite") as conn, conn:
+            conn.execute("DELETE FROM web_settings WHERE key = 'onboarding_first_run_at'")
 
     response = client.post(
         "/api/v1/onboarding/checklist",
@@ -253,7 +260,7 @@ def test_onboarding_checklist_hides_when_required_items_pass(
     assert response.status_code == 200
     assert body["dismissed"] is False
     assert body["all_passed"] is True
-    assert body["visible"] is False
+    assert body["visible"] is new_install
     assert set(required.values()) == {"PASS"}
 
 

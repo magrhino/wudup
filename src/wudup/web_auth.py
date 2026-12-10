@@ -126,6 +126,7 @@ CSRF_COOKIE = "wud_csrf_token"
 SESSION_COOKIE = "wud_session"
 SETUP_CLAIM_HASH_KEY = "setup_claim_hash"
 SETUP_CLAIM_EXPIRES_KEY = "setup_claim_expires_at"
+ONBOARDING_FIRST_RUN_AT_KEY = "onboarding_first_run_at"
 RESET_ADMIN_CLAIM_HASH_KEY = "reset_admin_claim_hash"
 RESET_ADMIN_CLAIM_EXPIRES_KEY = "reset_admin_claim_expires_at"
 RESET_ADMIN_CLAIM_USER_ID_KEY = "reset_admin_claim_user_id"
@@ -481,6 +482,7 @@ def _claim_initial_admin(
                 )
                 _delete_web_setting(conn, SETUP_CLAIM_HASH_KEY)
                 _delete_web_setting(conn, SETUP_CLAIM_EXPIRES_KEY)
+                _set_web_setting(conn, ONBOARDING_FIRST_RUN_AT_KEY, now)
                 return inserted_row_id(cursor), password_hash
     except HTTPException:
         raise
