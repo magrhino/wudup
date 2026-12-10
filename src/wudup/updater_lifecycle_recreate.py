@@ -387,7 +387,7 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
             self._progress(
                 "health",
                 "success",
-                f"[{stack.name}] Compose reported healthy containers.",
+                f"[{stack.name}] Containers are running and passed any health checks.",
                 stack=stack.name,
                 services=state.running_services,
                 matches=state.matches,
