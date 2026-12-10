@@ -40,7 +40,8 @@ const {
       </div>
 
       <n-alert v-if="!claim" type="warning" :show-icon="false" class="block-alert">
-        Open the setup link printed by the WebUI server.
+        Open the newest setup link in the WUDup logs:
+        <code>docker compose logs wudup</code>
       </n-alert>
       <n-alert v-if="auth.error" type="error" :show-icon="false" class="block-alert">
         {{ auth.error }}

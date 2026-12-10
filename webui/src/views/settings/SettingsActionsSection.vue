@@ -46,8 +46,8 @@ const {
               <p class="eyebrow">Maintenance</p>
               <h2>Container</h2>
               <p class="section-copy">
-                Restart the running WebUI container after a helper image update or
-                runtime configuration change.
+                A restart does not pick up .env changes or a new image. For
+                those, run <code>docker compose up -d</code> on the server.
               </p>
             </div>
             <RefreshCw :size="20" class="section-heading-icon" />

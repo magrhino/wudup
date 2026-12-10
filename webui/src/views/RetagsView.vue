@@ -615,6 +615,7 @@ onMounted(() => {
       :title="applyJobTitle"
       :update-label="applyJobUpdateLabel"
       :verification="applyJobVerification"
+      @dismiss="updates.clearApplyJob"
     />
 
     <RetagConfirmModal

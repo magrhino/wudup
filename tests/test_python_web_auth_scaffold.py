@@ -254,7 +254,10 @@ def test_host_allowlist_rejects_unknown_hosts(tmp_path: Path) -> None:
     response = client.get("/api/v1/setup/status", headers={"Host": "evil.test"})
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "host is not allowed"
+    detail = response.json()["detail"]
+    assert detail.startswith("host is not allowed")
+    assert "WUD_WEB_PUBLIC_ORIGIN" in detail
+    assert "WUD_WEB_ALLOWED_HOSTS" in detail
 
 
 def test_parse_trusted_proxies_resolves_hostnames(monkeypatch) -> None:
@@ -451,7 +454,7 @@ def test_forwarded_headers_require_trusted_proxy(tmp_path: Path) -> None:
     )
 
     assert untrusted_response.status_code == 403
-    assert untrusted_response.json()["detail"] == "origin is not allowed"
+    assert untrusted_response.json()["detail"].startswith("origin is not allowed")
     assert trusted_response.status_code == 200
 
 

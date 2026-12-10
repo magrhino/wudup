@@ -33,6 +33,7 @@ import { useSettingsStore } from "../stores/settings";
 import { useUpdatesStore } from "../stores/updates";
 import { displayDigest } from "../utils/digestProvenance";
 import { runInBackground } from "../utils/promises";
+import { readOnlyMessage } from "../utils/readOnly";
 import { securityScanSummaryDisplay } from "../utils/securityScans";
 import {
   displayValue,
@@ -147,8 +148,7 @@ let loadPendingAndReleaseNotesHandler: (
   },
 ) => Promise<void> = async () => undefined;
 const securityScanRefreshReadOnlyMessage =
-  "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server " +
-  "to scan candidate images.";
+  readOnlyMessage("scan candidate images");
 const securityScanRefreshMutationMessage =
   "Wait for the active WebUI mutation to finish before scanning candidate " +
   "images.";
@@ -245,7 +245,7 @@ const {
 const skipReleaseDisabledReason = computed(() =>
   auth.session?.mutations_enabled
     ? ""
-    : "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to skip releases.",
+    : readOnlyMessage("skip releases"),
 );
 const securityScanRefreshVisible = computed(
   () => updates.securityScans?.scanning_enabled ?? false,
@@ -426,7 +426,7 @@ const snoozeTarget = ref<SnoozedPendingItem | null>(null);
 const snoozeDisabledMessage = computed(() =>
   auth.session?.mutations_enabled === true
     ? ""
-    : "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to snooze updates.",
+    : readOnlyMessage("snooze updates"),
 );
 
 function showSnoozeResult(target: SnoozedPendingItem, message: string): void {
@@ -626,6 +626,7 @@ onBeforeUnmount(() => {
       :update-label="applyJobUpdateLabel"
       :verification="applyJobVerification"
       @preview-release-notes="previewApplyJobReleaseNotifications"
+      @dismiss="updates.clearApplyJob"
     />
 
     <div class="section-heading pending-heading">

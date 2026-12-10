@@ -456,9 +456,9 @@ def test_core_update_tour_endpoint_enforces_auth_csrf_and_post(
     assert origin_without_csrf.status_code == 403
     assert origin_without_csrf.json()["detail"] == "csrf token is required"
     assert bad_origin.status_code == 403
-    assert bad_origin.json()["detail"] == "origin is not allowed"
+    assert bad_origin.json()["detail"].startswith("origin is not allowed")
     assert bad_host.status_code == 400
-    assert bad_host.json()["detail"] == "host is not allowed"
+    assert bad_host.json()["detail"].startswith("host is not allowed")
     assert get_response.status_code == 200
     assert get_response.json() == {
         "status": "not_started",

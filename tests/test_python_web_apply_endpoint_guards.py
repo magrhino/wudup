@@ -124,7 +124,7 @@ def test_apply_endpoint_requires_csrf_origin_headers(tmp_path: Path) -> None:
     assert missing.status_code == 403
     assert missing.json()["detail"] == "origin header is required"
     assert bad_origin.status_code == 403
-    assert bad_origin.json()["detail"] == "origin is not allowed"
+    assert bad_origin.json()["detail"].startswith("origin is not allowed")
 
 
 def test_apply_endpoint_wraps_config_error(

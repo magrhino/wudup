@@ -27,6 +27,7 @@ import {
 import {
   applyJobLogResponse,
   applyJobResponse,
+  authSession,
   pendingItem,
   pendingResponse,
   pendingRescanResponse,
@@ -1183,6 +1184,18 @@ describe("updates store", () => {
 
     expect(updates.updateTargets?.items[0]?.service_key).toBe("media/app");
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/update-targets");
+  });
+
+  it("does not ask for a release-note refresh in read-only mode", async () => {
+    const fetchMock = mockFetch(releaseNotesResponse());
+    useAuthStore().session = authSession({ mutations_enabled: false });
+    const updates = useUpdatesStore();
+
+    await updates.refreshReleaseNotes();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(updates.releaseNotesError).toBe("");
+    expect(updates.releaseNotesLoading).toBe(false);
   });
 
   it("passes csrf from auth store to release-note refresh", async () => {

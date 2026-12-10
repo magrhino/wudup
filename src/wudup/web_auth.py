@@ -130,6 +130,30 @@ RESET_ADMIN_CLAIM_HASH_KEY = "reset_admin_claim_hash"
 RESET_ADMIN_CLAIM_EXPIRES_KEY = "reset_admin_claim_expires_at"
 RESET_ADMIN_CLAIM_USER_ID_KEY = "reset_admin_claim_user_id"
 DEFAULT_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# Shown for a wrong username, a wrong password, and a rate-limited attempt
+# alike, so it never reveals which one it was.
+LOGIN_FAILED_DETAIL = (
+    "Sign-in failed. Check your username and password, then try again. After "
+    "several failed attempts, wait a minute first."
+)
+SETUP_LINK_INVALID_DETAIL = (
+    "This setup link is not valid. Use the newest one in the WUDup logs: "
+    "docker compose logs wudup"
+)
+SETUP_LINK_EXPIRED_DETAIL = (
+    "This setup link has expired. Run docker compose restart wudup, then use the "
+    "new link in the WUDup logs: docker compose logs wudup"
+)
+HOST_NOT_ALLOWED_DETAIL = (
+    "host is not allowed. In .env, set WUD_WEB_PUBLIC_ORIGIN to the address you "
+    "open in the browser, or add its hostname or IP to WUD_WEB_ALLOWED_HOSTS, "
+    "then run docker compose up -d."
+)
+ORIGIN_NOT_ALLOWED_DETAIL = (
+    "origin is not allowed. Open the WebUI at the address set in "
+    "WUD_WEB_PUBLIC_ORIGIN, or set it in .env to the address you are using and "
+    "run docker compose up -d."
+)
 DATABASE_BUSY_DETAIL = (
     "WUDup could not use its database because another task, such as an "
     "update run, is using it. Try again in a few seconds."
@@ -289,12 +313,12 @@ def api_auth_login(
     # Reserve the attempt before the slow password check so concurrent
     # requests cannot all pass the throttle before any failure is recorded.
     if not _reserve_login_attempt(request, settings, username):
-        raise _auth_failed()
+        raise _login_failed()
     try:
         user = _verify_web_user(settings, payload.username, payload.password)
         if user is None:
             _record_login_failure(request, settings, username)
-            raise _auth_failed()
+            raise _login_failed()
         session_id = _create_web_session(
             settings,
             user_id=int(user["id"]),
@@ -303,7 +327,7 @@ def api_auth_login(
         )
         if session_id is None:
             _record_login_failure(request, settings, username)
-            raise _auth_failed()
+            raise _login_failed()
         _clear_login_throttle(request, settings, username)
     finally:
         _release_login_attempt(request, settings, username)
@@ -460,11 +484,11 @@ def _claim_initial_admin(
                 expected_hash = _web_setting(conn, SETUP_CLAIM_HASH_KEY)
                 expires_at = _web_setting(conn, SETUP_CLAIM_EXPIRES_KEY)
                 if not expected_hash or not expires_at:
-                    raise HTTPException(status_code=403, detail="setup claim is invalid")
+                    raise HTTPException(status_code=403, detail=SETUP_LINK_INVALID_DETAIL)
                 if expires_at < now:
-                    raise HTTPException(status_code=403, detail="setup claim expired")
+                    raise HTTPException(status_code=403, detail=SETUP_LINK_EXPIRED_DETAIL)
                 if not secrets.compare_digest(expected_hash, _secret_hash(claim)):
-                    raise HTTPException(status_code=403, detail="setup claim is invalid")
+                    raise HTTPException(status_code=403, detail=SETUP_LINK_INVALID_DETAIL)
                 password_hash = _password_hasher().hash(password)
                 cursor = conn.execute(
                     """
@@ -748,6 +772,14 @@ def _auth_failed() -> HTTPException:
     return HTTPException(
         status_code=401,
         detail="authentication required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _login_failed() -> HTTPException:
+    return HTTPException(
+        status_code=401,
+        detail=LOGIN_FAILED_DETAIL,
         headers={"WWW-Authenticate": "Bearer"},
     )
 
@@ -1361,7 +1393,7 @@ def _csrf_origin_error(
     if not origin:
         return _forbidden("origin header is required")
     if not _origin_allowed(request, settings, origin):
-        return _forbidden("origin is not allowed")
+        return _forbidden(ORIGIN_NOT_ALLOWED_DETAIL)
     csrf_header = request.headers.get(CSRF_HEADER, "")
     csrf_cookie = request.cookies.get(CSRF_COOKIE, "")
     if not csrf_header or not csrf_cookie:
@@ -1379,7 +1411,7 @@ def _host_header_error(
     normalized = _normalize_host(host)
     if normalized and normalized in settings.allowed_hosts:
         return None
-    return JSONResponse({"detail": "host is not allowed"}, status_code=400)
+    return JSONResponse({"detail": HOST_NOT_ALLOWED_DETAIL}, status_code=400)
 
 
 def _origin_allowed(
