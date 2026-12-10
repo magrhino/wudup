@@ -3,9 +3,12 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from tests.test_python_compose_examples import _docker_compose_available
 
 from wudup.command import (
     CommandError,
@@ -14,6 +17,7 @@ from wudup.command import (
     _signal_process,
     _terminate_interrupted_process,
 )
+from wudup.compose import ComposeCli
 
 
 class CommandRunnerTests(unittest.TestCase):
@@ -540,6 +544,148 @@ class CommandRunnerTests(unittest.TestCase):
             CommandRunner().capture(["docker", "compose", "ps"])
 
         self.assertIsNone(run_mock.call_args.kwargs["env"])
+
+    def _compose_env(
+        self, run_mock: mock.Mock, environ: dict[str, str], *, in_container: bool = True
+    ) -> dict[str, str]:
+        run_mock.return_value = mock.Mock(returncode=0)
+        with (
+            mock.patch.dict(os.environ, environ, clear=True),
+            mock.patch("wudup.command.running_in_container", return_value=in_container),
+        ):
+            CommandRunner().capture(["docker", "compose", "config"])
+            env = run_mock.call_args.kwargs["env"]
+            CommandRunner().capture(["docker", "ps"])
+        # Only Compose gets a changed environment.
+        self.assertIsNone(run_mock.call_args.kwargs["env"])
+        return environ if env is None else env
+
+    @mock.patch("wudup.command.subprocess.run")
+    def test_compose_uses_the_host_home(self, run_mock: mock.Mock) -> None:
+        with tempfile.TemporaryDirectory(prefix="wudup-home.") as home:
+            environ = {"HOME": home, "HOST_HOME": "/home/me", "OS_VAR": "1"}
+
+            # Compose's environment overrides a stack's own .env, so it gets
+            # nothing that only WUDup needs.
+            self.assertEqual(
+                self._compose_env(run_mock, environ), {"HOME": "/home/me", "OS_VAR": "1"}
+            )
+
+            (Path(home) / ".docker").mkdir()
+            env = self._compose_env(run_mock, environ)
+
+        self.assertEqual(env["HOME"], "/home/me")
+        self.assertEqual(env["DOCKER_CONFIG"], f"{home}/.docker")
+
+    @mock.patch("wudup.command.subprocess.run")
+    def test_compose_never_reads_the_operators_docker_config(
+        self, run_mock: mock.Mock
+    ) -> None:
+        with tempfile.TemporaryDirectory(prefix="wudup-home.") as host_home:
+            (Path(host_home) / ".docker").mkdir()
+            env = self._compose_env(run_mock, {"HOME": "/tmp", "HOST_HOME": host_home})
+
+        self.assertEqual(env["HOME"], host_home)
+        self.assertEqual(env["DOCKER_CONFIG"], "/tmp/.docker")
+
+    @mock.patch("wudup.command.subprocess.run")
+    def test_host_home_keeps_a_configured_docker_config(
+        self, run_mock: mock.Mock
+    ) -> None:
+        env = self._compose_env(
+            run_mock,
+            {"HOME": "/tmp", "HOST_HOME": "/home/me", "DOCKER_CONFIG": "/config"},
+        )
+
+        self.assertEqual(env["DOCKER_CONFIG"], "/config")
+
+    @mock.patch("wudup.command.subprocess.run")
+    def test_unusable_host_home_is_ignored(self, run_mock: mock.Mock) -> None:
+        for value in ("", " ", "home/me", "C:\\Users\\me"):
+            with self.subTest(value=value):
+                env = self._compose_env(run_mock, {"HOME": "/tmp", "HOST_HOME": value})
+
+                self.assertEqual(env, {"HOME": "/tmp"})
+
+    @mock.patch("wudup.command.subprocess.run")
+    def test_compose_gets_the_stacks_folder_as_pwd(self, run_mock: mock.Mock) -> None:
+        environ = {"PWD": "/app", "OLDPWD": "/", "OS_VAR": "1"}
+
+        # Compose fills in the folder it runs in.
+        for in_container in (True, False):
+            with self.subTest(in_container=in_container):
+                env = self._compose_env(run_mock, environ, in_container=in_container)
+                self.assertEqual(env, {"OS_VAR": "1"})
+
+        # With HOST_DOCKER_BASE that folder is WUDup's path, not the host's.
+        with mock.patch.dict(os.environ, environ, clear=True):
+            CommandRunner().capture([
+                "docker", "compose", "--project-directory", "/srv/docker/app",
+                "-f", "compose.yml", "config",
+            ])
+        self.assertEqual(
+            run_mock.call_args.kwargs["env"], {"OS_VAR": "1", "PWD": "/srv/docker/app"}
+        )
+
+    @mock.patch("wudup.command.subprocess.run")
+    def test_compose_drops_only_the_container_hostname(
+        self, run_mock: mock.Mock
+    ) -> None:
+        environ = {"HOSTNAME": "b7517fc98add", "OS_VAR": "1"}
+
+        env = self._compose_env(run_mock, environ)
+        self.assertEqual(env, {"OS_VAR": "1"})
+        env = self._compose_env(run_mock, environ, in_container=False)
+        self.assertEqual(env["HOSTNAME"], "b7517fc98add")
+
+    @unittest.skipUnless(_docker_compose_available(), "docker compose unavailable")
+    def test_real_compose_resolves_home_paths_from_host_home(self) -> None:
+        docker_config = os.environ.get("DOCKER_CONFIG") or str(Path.home() / ".docker")
+        with tempfile.TemporaryDirectory(prefix="wudup-home.") as tmp:
+            (Path(tmp) / "compose.yml").write_text(
+                "services:\n  app:\n    image: alpine\n    volumes:\n"
+                "      - ~/one:/one\n      - ${HOME}/two:/two\n"
+                "      - ${WUDUP_TEST_MISSING:-/srv/three}:/three\n",
+                encoding="utf-8",
+            )
+
+            def sources(**env: str) -> list[str]:
+                runner = CommandRunner(
+                    env={"HOME": "/tmp", "DOCKER_CONFIG": docker_config, **env}
+                )
+                mounts = ComposeCli(runner=runner).service_bind_mounts(tmp, "compose.yml")
+                return [mount.source for mount in mounts]
+
+            self.assertEqual(sources(HOST_HOME=""), ["/srv/three", "/tmp/one", "/tmp/two"])
+            self.assertEqual(
+                sources(HOST_HOME="/home/me"),
+                ["/home/me/one", "/home/me/two", "/srv/three"],
+            )
+
+    @unittest.skipUnless(_docker_compose_available(), "docker compose unavailable")
+    def test_real_compose_resolves_pwd_to_the_stacks_folder(self) -> None:
+        docker_config = os.environ.get("DOCKER_CONFIG") or str(Path.home() / ".docker")
+        with tempfile.TemporaryDirectory(prefix="wudup-pwd.") as tmp:
+            stack, host_stack = Path(tmp).resolve() / "stack", Path(tmp).resolve() / "host"
+            for directory in (stack, host_stack):
+                directory.mkdir()
+                (directory / "compose.yml").write_text(
+                    "services:\n  app:\n    image: alpine\n    volumes:\n"
+                    "      - ${PWD}/data:/data\n",
+                    encoding="utf-8",
+                )
+                # The shell's PWD beats a stack's .env, so Compose's must too.
+                (directory / ".env").write_text("PWD=/elsewhere\n", encoding="utf-8")
+            runner = CommandRunner(env={"PWD": "/app", "DOCKER_CONFIG": docker_config})
+
+            def sources(project_directory: Path | None = None) -> list[str]:
+                mounts = ComposeCli(runner=runner).service_bind_mounts(
+                    stack, "compose.yml", project_directory=project_directory
+                )
+                return [mount.source for mount in mounts]
+
+            self.assertEqual(sources(), [f"{stack}/data"])
+            self.assertEqual(sources(host_stack), [f"{host_stack}/data"])
 
 
 if __name__ == "__main__":

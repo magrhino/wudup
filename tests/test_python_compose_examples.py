@@ -24,6 +24,7 @@ WEBUI_ENVIRONMENT = {
     "docker-compose.webui.yml": {
         "DOCKER_BASE",
         "HOST_DOCKER_BASE",
+        "HOST_HOME",
         "WUD_OUT_FILE",
         "WUD_LOG_DIR",
         "WUD_DB_PATH",
@@ -38,6 +39,7 @@ WEBUI_ENVIRONMENT = {
         "DOCKER_HOST",
         "DOCKER_BASE",
         "HOST_DOCKER_BASE",
+        "HOST_HOME",
         "WUD_OUT_FILE",
         "WUD_LOG_DIR",
         "WUD_DB_PATH",
