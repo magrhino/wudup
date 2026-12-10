@@ -114,6 +114,8 @@ class UpdateFromWudRunner(
             int,
             tuple[tuple[str, ...], tuple[str, ...]],
         ] = {}
+        # Updated services whose containers define no health check, per stack.
+        self.services_without_healthcheck: dict[int, tuple[str, ...]] = {}
         # Stacks whose Compose project name is shared with another file set;
         # --remove-orphans would delete that file set's containers.
         self.stacks_keeping_orphans: set[int] = set()

@@ -1,23 +1,18 @@
-"""Compose rewrite, rollback, and incident helpers for updater lifecycle execution."""
+"""Compose rewrite helpers for updater lifecycle execution."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from . import compose_rewrite, updater_logging
-from .command import CommandError
+from . import compose_rewrite
 from .compose import ComposeStack, ServiceImage
 from .updater_lifecycle_state import _RunnerDelegatingMixin, _StackUpdateState
-from .updater_matching import _update_services
 from .updater_models import (
-    STALE_PENDING_DIGEST_REASON,
     AppliedDigestPinUpdate,
     AppliedDigestUnpinUpdate,
     AppliedTagUpdate,
     ComposeTagRewriteError,
-    Match,
     StackStatus,
-    UpResult,
 )
 
 
@@ -450,27 +445,6 @@ class _LifecycleRewriteMixin(_RunnerDelegatingMixin):
         assert state.compose_backup is not None
         return compose_rewrite._compose_source_hash(state.compose_backup)
 
-    def _handle_compose_rewrite_failure(
-        self,
-        state: _StackUpdateState,
-        reason: str,
-        *,
-        phase: str,
-        command_error: CommandError | None = None,
-        failure_health: str | None = None,
-        failure_matches: Sequence[Match] | None = None,
-    ) -> StackStatus:
-        if state.compose_backup is None:
-            return StackStatus("failure", reason)
-        return self._handle_tag_update_failure(
-            state,
-            reason,
-            phase=phase,
-            command_error=command_error,
-            failure_health=failure_health,
-            failure_matches=failure_matches,
-        )
-
     @staticmethod
     def _set_current_stack(
         state: _StackUpdateState,
@@ -478,204 +452,6 @@ class _LifecycleRewriteMixin(_RunnerDelegatingMixin):
     ) -> None:
         state.current_stack = stack
         state.images = tuple(stack.images)
-
-    def _handle_tag_update_failure(
-        self,
-        state: _StackUpdateState,
-        reason: str,
-        *,
-        phase: str,
-        command_error: CommandError | None = None,
-        failure_health: str | None = None,
-        failure_matches: Sequence[Match] | None = None,
-    ) -> StackStatus:
-        stack = state.stack
-        matches = state.matches
-        services = state.services
-        compose_backup = state.compose_backup
-        if compose_backup is None:
-            return StackStatus("failure", reason)
-        report_matches = matches if failure_matches is None else failure_matches
-        report_services = (
-            services
-            if failure_matches is None
-            else _update_services(failure_matches)
-        )
-        self._progress(
-            _tag_update_failure_progress_phase(phase),
-            "failure",
-            _tag_update_failure_progress_message(stack.name, phase, reason),
-            stack=stack.name,
-            services=report_services,
-            matches=report_matches,
-        )
-        if failure_health is None:
-            failure_health = self._capture_health_details(stack, report_services)
-        if state.compose_written_hashes:
-            self.log.warning(f"[{stack.name}] Restoring compose file after failed tag update.")
-        rollback_result = "rollback-failed-manual-review-required"
-        rollback_error: CommandError | None = None
-        try:
-            if state.compose_written_hashes:
-                # An unsynced restore keeps the backup until it is on disk.
-                state.compose_restored = compose_rewrite.restore_compose_backup(
-                    compose_backup, stack.directory / stack.file,
-                    expected_source_hash=state.compose_written_hashes[-1],
-                )
-            self.runner.stack_runtime_states_after.pop(stack.index, None)
-            active_services = tuple(state.running_services)
-            rollback_ok, rollback_error = self._restore_tag_update_services(
-                stack,
-                active_services,
-                state.stopped_services,
-                force_recreate=state.scope.force_recreate,
-                no_deps=state.scope.up_no_deps,
-            )
-            if rollback_ok:
-                self.runner.stack_runtime_states_after[stack.index] = (
-                    tuple(active_services),
-                    tuple(state.stopped_services),
-                )
-                rollback_result = (
-                    "restored-and-healthy"
-                    if active_services
-                    else "restored-and-stopped"
-                )
-                if reason == STALE_PENDING_DIGEST_REASON:
-                    self.log.warning(
-                        f"[{stack.name}] Rolled back to previous tag after a stale "
-                        "WUD digest was detected; refresh WUD before retrying."
-                    )
-                else:
-                    self.log.warning(
-                        f"[{stack.name}] Rolled back to previous tag; leaving "
-                        "WUD entry pending for manual review."
-                    )
-            else:
-                self.log.error(f"[{stack.name}] Rollback failed; manual review required.")
-        except (OSError, ComposeTagRewriteError) as exc:
-            self.log.error(f"[{stack.name}] Could not safely restore Compose: {exc}")
-            self.log.error(f"[{stack.name}] Rollback failed; manual review required.")
-
-        report_error = rollback_error or command_error
-        note = f"tag rollback={rollback_result}"
-        if reason == STALE_PENDING_DIGEST_REASON:
-            note += "; stale pending digest detected"
-        self._record_failure(
-            stack,
-            report_matches,
-            phase=phase,
-            reason=reason,
-            services=report_services,
-            command_error=report_error,
-            health_details=failure_health,
-            note=note,
-        )
-        self._write_tag_incident_log(
-            stack,
-            services,
-            state.applied_tags,
-            reason,
-            rollback_result,
-            failure_health,
-        )
-        return StackStatus("failure", reason)
-
-    def _restore_tag_update_services(
-        self,
-        stack: ComposeStack,
-        active_services: Sequence[str],
-        stopped_services: Sequence[str],
-        *,
-        force_recreate: bool,
-        no_deps: bool,
-    ) -> tuple[bool, CommandError | None]:
-        stopped_result = UpResult(True, False)
-        if stopped_services:
-            stopped_result = self._run_compose_up_no_start(
-                stack,
-                stopped_services,
-                force_recreate=force_recreate,
-            )
-        rollback_up = UpResult(True, False)
-        if active_services:
-            rollback_up = self._run_compose_up(
-                stack,
-                active_services,
-                force_recreate=force_recreate,
-                no_deps=no_deps or bool(stopped_services),
-            )
-        if stopped_result.ok and rollback_up.ok and stopped_services:
-            stopped_result = self._verify_services_stopped(
-                stack,
-                stopped_services,
-            )
-        rollback_ok = stopped_result.ok and rollback_up.ok
-        if rollback_ok and active_services:
-            rollback_ok = rollback_up.wait_handled or self._wait_for_health(
-                stack,
-                active_services,
-            )
-        return rollback_ok, stopped_result.command_error or rollback_up.command_error
-
-    def _write_tag_incident_log(
-        self,
-        stack: ComposeStack,
-        services: Sequence[str] | None,
-        applied_tags: Sequence[AppliedTagUpdate],
-        reason: str,
-        rollback_result: str,
-        failure_health: str,
-    ) -> None:
-        first_tag = applied_tags[0].desired_tag if applied_tags else "tag"
-        incident = (
-            stack.directory
-            / f"error-{updater_logging.safe_component(first_tag)}-{updater_logging.file_timestamp()}.logs"
-        )
-        services_label = " ".join(services or ()) or "stack-level"
-        content = [
-            "WUDup tag update incident\n",
-            f"timestamp={updater_logging.timestamp()}\n",
-            f"stack={stack.name}\n",
-            f"compose_file={stack.file}\n",
-            f"services={services_label}\n",
-            f"reason={reason}\n",
-            f"rollback={rollback_result}\n",
-            f"central_log={self.log_file}\n",
-            "\ntag_updates:\n",
-        ]
-        for applied in applied_tags:
-            content.append(
-                f"  {applied.old_image} -> {applied.new_image} "
-                f"(tag={applied.desired_tag} replacements={applied.replacements})\n"
-            )
-        content.append("\nfailure_health:\n")
-        content.append(
-            failure_health
-            if failure_health
-            else "health: no failure health details captured\n"
-        )
-        content.append(
-            "\nmanual_review_required="
-            + (
-                "no\n"
-                if rollback_result in {"restored-and-healthy", "restored-and-stopped"}
-                else "yes\n"
-            )
-        )
-        try:
-            incident = updater_logging._create_unique_text_file_exclusive(
-                incident,
-                "".join(content),
-                owner=self.owner,
-            )
-        except OSError as exc:
-            self.log.warning(
-                f"[{stack.name}] Could not create tag update incident log "
-                f"{incident} with owner={self.owner}: {exc}"
-            )
-            return
-        self.log.warning(f"[{stack.name}] Wrote tag update incident log: {incident}")
 
     def _validate_applied_tag_updates(
         self,
@@ -766,31 +542,3 @@ class _LifecycleRewriteMixin(_RunnerDelegatingMixin):
                     f"to unpinned image {applied.tag_image}."
                 )
         return ok
-
-
-def _tag_update_failure_progress_phase(phase: str) -> str:
-    if phase in {"pull", "digest", "compose-digest-pin", "compose-digest-unpin"}:
-        return "pull"
-    if phase in {"up", "stop", "down", "unpause"}:
-        return "recreate"
-    if phase == "health":
-        return "health"
-    return "preflight"
-
-
-def _tag_update_failure_progress_message(stack_name: str, phase: str, reason: str) -> str:
-    if phase == "pull":
-        return f"[{stack_name}] Pull failed after tag rewrite."
-    if phase == "digest":
-        return (
-            f"[{stack_name}] Pulled image did not reach the expected digest after tag rewrite."
-        )
-    if phase == "compose-digest-pin":
-        return f"[{stack_name}] Compose digest-pin rewrite failed after pull."
-    if phase == "compose-digest-unpin":
-        return f"[{stack_name}] Compose digest-unpin rewrite failed before pull."
-    if phase in {"up", "stop", "down", "unpause"}:
-        return f"[{stack_name}] Compose {phase} failed after tag rewrite."
-    if phase == "health":
-        return f"[{stack_name}] Health wait failed after tag rewrite."
-    return f"[{stack_name}] Tag update failed before pull: {reason}."

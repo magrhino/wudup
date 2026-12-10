@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 
+from .updater_lifecycle_rollback import (
+    ROLLBACK_FAILED,
+    ROLLBACK_HEALTHY,
+    ROLLBACK_NOT_NEEDED,
+    ROLLBACK_STOPPED,
+)
 from .updater_models import STALE_PENDING_DIGEST_REASON
 from .web_models import (
     PendingUpdateRecord,
@@ -13,11 +19,54 @@ from .web_models import (
     RunVerificationHealthStatus,
     RunVerificationImageStatus,
     RunVerificationItem,
+    RunVerificationRollbackStatus,
     RunVerificationSummary,
     RunVerificationWudStatus,
 )
 
 _UNKNOWN_STATUSES = {"unknown", "failed", "timed_out", "service_disappeared"}
+
+_FailedStep = Literal["prepare", "image", "recreate", "health", "unknown"]
+# Updater failure phases; the ones not listed fail while preparing the Compose file.
+_PHASE_STEPS: dict[str, _FailedStep] = {
+    "pull": "image",
+    "digest": "image",
+    "compose-digest-pin": "image",
+    "stop": "recreate",
+    "up": "recreate",
+    "unpause": "recreate",
+    "health": "health",
+}
+# For events with no recorded phase: older runs, and services that only failed
+# because another service in their stack did.
+_REASON_STEPS: dict[str, _FailedStep] = {
+    "expected-digest-sibling-failed": "prepare",
+    "preflight-skipped": "prepare",
+    "pull-failed": "image",
+    "up-or-health-failed": "recreate",
+    "health-failed": "health",
+}
+_UNCHANGED_STEPS = {"prepare", "image"}
+_FAILED_STEP_IMAGE: dict[_FailedStep, RunVerificationImageStatus] = {
+    "prepare": "not_updated",
+    "image": "failed",
+    "recreate": "pulled",
+    "health": "pulled",
+    "unknown": "failed",
+}
+_FAILED_STEP_CONTAINER: dict[_FailedStep, RunVerificationContainerStatus] = {
+    "prepare": "not_attempted",
+    "image": "not_attempted",
+    "recreate": "failed",
+    "health": "recreated",
+    "unknown": "unknown",
+}
+_ROLLBACK_STATUSES: dict[str, RunVerificationRollbackStatus] = {
+    ROLLBACK_HEALTHY: "rolled_back",
+    ROLLBACK_STOPPED: "rolled_back",
+    ROLLBACK_NOT_NEEDED: "unchanged",
+    ROLLBACK_FAILED: "failed",
+}
 
 
 def verification_from_run_records(
@@ -60,6 +109,7 @@ def _verification_item(
     container_status = _container_status(event)
     health_status = _health_status(event)
     wud_status = _wud_status(update)
+    rollback_status = _rollback_status(event)
     follow_up_needed = _follow_up_needed(
         image_status,
         container_status,
@@ -79,12 +129,14 @@ def _verification_item(
         container_status=container_status,
         health_status=health_status,
         wud_status=wud_status,
+        rollback_status=rollback_status,
         follow_up_needed=follow_up_needed,
         summary=_summary(
             image_status,
             container_status,
             health_status,
             wud_status,
+            rollback_status,
             follow_up_needed,
         ),
     )
@@ -119,7 +171,9 @@ def _image_status(
     update: PendingUpdateRecord,
     event: RunEventRecord | None,
 ) -> RunVerificationImageStatus:
-    if update.status == "failed" or (event is not None and event.status != "success"):
+    if event is not None and event.status != "success":
+        return _FAILED_STEP_IMAGE[_failed_step(event)]
+    if update.status == "failed":
         return "failed"
     if event is None:
         return "unknown"
@@ -137,7 +191,7 @@ def _container_status(event: RunEventRecord | None) -> RunVerificationContainerS
     if event is None:
         return "unknown"
     if event.status != "success":
-        return "failed"
+        return _FAILED_STEP_CONTAINER[_failed_step(event)]
     reason = _event_reason(event)
     if reason == "already-current":
         return "skipped"
@@ -150,19 +204,44 @@ def _health_status(event: RunEventRecord | None) -> RunVerificationHealthStatus:
     if event is None:
         return "unknown"
     reason = _event_reason(event)
+    evidence = _event_metadata_string(event, "health_evidence")
     if event.status == "success":
         if reason == "already-current":
             return "skipped"
         if reason == "updated":
             if _event_metadata_string(event, "runtime_state_after") == "not-running":
                 return "skipped"
-            return "passed"
+            return "no_healthcheck" if evidence == "no_healthcheck" else "passed"
         return "unknown"
-    if reason == "health-failed":
-        if _event_metadata_string(event, "health_evidence") == "service_disappeared":
-            return "service_disappeared"
-        return "timed_out"
-    return "failed"
+    step = _failed_step(event)
+    if step == "unknown":
+        return "unknown"
+    if step != "health":
+        return "not_attempted"
+    if evidence == "service_disappeared":
+        return "service_disappeared"
+    return "timed_out" if reason == "health-failed" else "failed"
+
+
+def _rollback_status(event: RunEventRecord | None) -> RunVerificationRollbackStatus:
+    if event is None or event.status == "success":
+        return "none"
+    rollback = _event_metadata_string(event, "rollback")
+    if rollback:
+        # An unrecognized result must not read as a rollback that worked.
+        return _ROLLBACK_STATUSES.get(rollback, "failed")
+    return "unchanged" if _failed_step(event) in _UNCHANGED_STEPS else "none"
+
+
+def _failed_step(event: RunEventRecord) -> _FailedStep:
+    """Return how far a failed update got, or unknown when it was not recorded."""
+    phase = _event_metadata_string(event, "failure_phase")
+    if phase == "recreate":
+        # The check of which image is in use, before anything is recreated.
+        return "unknown"
+    if phase:
+        return _PHASE_STEPS.get(phase, "prepare")
+    return _REASON_STEPS.get(_event_reason(event), "unknown")
 
 
 def _wud_status(update: PendingUpdateRecord) -> RunVerificationWudStatus:
@@ -184,7 +263,7 @@ def _follow_up_needed(
     wud_status: RunVerificationWudStatus,
 ) -> bool:
     return (
-        image_status in _UNKNOWN_STATUSES
+        image_status in _UNKNOWN_STATUSES | {"pulled", "not_updated"}
         or container_status in _UNKNOWN_STATUSES
         or health_status in _UNKNOWN_STATUSES
         or wud_status in {"restored", "stale_removed", "unknown"}
@@ -215,10 +294,11 @@ def _summary(
     container_status: RunVerificationContainerStatus,
     health_status: RunVerificationHealthStatus,
     wud_status: RunVerificationWudStatus,
+    rollback_status: RunVerificationRollbackStatus,
     follow_up_needed: bool,
 ) -> str:
     if follow_up_needed:
-        return "Manual review needed."
+        return _FOLLOW_UP_SUMMARIES[rollback_status]
     parts = [
         _IMAGE_LABELS[image_status],
         _CONTAINER_LABELS[container_status],
@@ -228,6 +308,12 @@ def _summary(
     return ", ".join(parts) + "."
 
 
+_FOLLOW_UP_SUMMARIES: dict[RunVerificationRollbackStatus, str] = {
+    "none": "Manual review needed.",
+    "unchanged": "The update failed before the app was changed.",
+    "rolled_back": "The update failed and was rolled back to the previous version.",
+    "failed": "The update failed and could not be rolled back. Manual review needed.",
+}
 _IMAGE_LABELS = {
     "new_image_running": "new image running",
     "already_current": "image already current",
@@ -242,6 +328,7 @@ _CONTAINER_LABELS = {
 }
 _HEALTH_LABELS = {
     "passed": "health passed",
+    "no_healthcheck": "running with no health check",
     "skipped": "health skipped",
     "timed_out": "health timed out",
     "service_disappeared": "service disappeared",

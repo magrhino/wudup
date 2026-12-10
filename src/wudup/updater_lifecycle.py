@@ -42,13 +42,14 @@ from .updater_lifecycle_health import (
     _updated_images as _updated_images,
 )
 from .updater_lifecycle_recreate import _LifecycleRecreateMixin
-from .updater_lifecycle_rewrite import (
-    _LifecycleRewriteMixin,
+from .updater_lifecycle_rewrite import _LifecycleRewriteMixin
+from .updater_lifecycle_rollback import (
+    _LifecycleRollbackMixin,
 )
-from .updater_lifecycle_rewrite import (
+from .updater_lifecycle_rollback import (
     _tag_update_failure_progress_message as _tag_update_failure_progress_message,
 )
-from .updater_lifecycle_rewrite import (
+from .updater_lifecycle_rollback import (
     _tag_update_failure_progress_phase as _tag_update_failure_progress_phase,
 )
 from .updater_lifecycle_scope import (
@@ -84,6 +85,7 @@ def _service_state_is_unverifiable(service_states: Sequence[str]) -> bool:
 
 class StackLifecycleExecutor(
     _LifecycleRewriteMixin,
+    _LifecycleRollbackMixin,
     _LifecycleRecreateMixin,
     _LifecycleHealthMixin,
     _UpdateScopeMixin,

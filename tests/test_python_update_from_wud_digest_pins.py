@@ -818,6 +818,7 @@ class UpdateFromWudDigestPinTests(UpdateFromWudRunnerTestCase):
             json.loads(events[0]["metadata_json"]),
             {
                 "failure_phase": "health",
+                "rollback": "restored-and-healthy",
                 "health_evidence": "timed_out",
                 "reason": "health-failed",
             },

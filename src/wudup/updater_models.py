@@ -335,6 +335,8 @@ class FailureRecord:
     health_details: str = ""
     note: str = ""
     wud_restored: bool | None = None
+    rollback: str = ""
+    """What the rollback did, or empty when this failure had none."""
 
 
 @dataclass(frozen=True)

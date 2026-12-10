@@ -109,7 +109,7 @@ class UpdateFromWudComposeBackupTests(UpdateFromWudRunnerTestCase):
         self.assertNotRegex(self.calls(), r"compose -f .* pull")
         self.assertEqual(self._backups(stack_dir), [])
 
-    def test_directory_sync_failure_during_restore_keeps_backup_and_rolls_back_services(
+    def test_directory_sync_failure_during_restore_keeps_backup(
         self,
     ) -> None:
         stack_dir = self._tag_update_stack()
@@ -140,7 +140,7 @@ class UpdateFromWudComposeBackupTests(UpdateFromWudRunnerTestCase):
         self.assertEqual(calls, 3)
         self.assertIn("could not be synced to disk", logs.output[0])
         self.assertEqual(compose_file.read_text(encoding="utf-8"), original)
-        self.assertIn("Rolled back to previous tag", output)
+        self.assertIn("Stopped before changing any container", output)
         self.assertNotIn("Could not safely restore Compose", output)
         # The restore is not known to be on disk, so the backup stays.
         backups = self._backups(stack_dir)

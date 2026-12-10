@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .command import CommandError
+from .updater_lifecycle_health import _split_summary
 from .updater_lifecycle_state import (
     _RunnerDelegatingMixin,
     _StackUpdateState,
@@ -14,6 +15,7 @@ from .updater_models import StackStatus, UpResult
 class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
     def _recreate_and_verify_stack(self, state: _StackUpdateState) -> StackStatus:
         stack = state.stack
+        state.recreate_started = True
         self.runner.stack_runtime_states_after.pop(stack.index, None)
         self._progress(
             "recreate",
@@ -155,8 +157,19 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
             return unpaused
         up_result = unpaused
 
+        up_phase = "up"
+        if self._up_failed_on_health(state, up_result):
+            up_phase = "health"
+            self._progress(
+                "recreate",
+                "success",
+                f"[{stack.name}] Containers were recreated.",
+                stack=stack.name,
+                services=state.services,
+                matches=state.matches,
+            )
         if state.compose_rewrite_applied and state.compose_backup is not None:
-            failure_phase = "up"
+            failure_phase = up_phase
             failure_reason = "up-or-health-failed"
             failure_error = up_result.command_error
             if stop_result.failed and stop_result.error is not None:
@@ -191,7 +204,7 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
         self._record_failure(
             stack,
             state.matches,
-            phase="up",
+            phase=up_phase,
             reason="up-or-health-failed",
             services=state.services,
             command_error=up_result.command_error,
@@ -199,14 +212,55 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
             note=restart_note,
         )
         self._progress(
-            "recreate",
+            "health" if up_phase == "health" else "recreate",
             "failure",
-            f"[{stack.name}] Compose up failed.",
+            f"[{stack.name}] Health wait failed."
+            if up_phase == "health"
+            else f"[{stack.name}] Compose up failed.",
             stack=stack.name,
             services=state.services,
             matches=state.matches,
         )
         return StackStatus("failure", "up-or-health-failed")
+
+    def _up_failed_on_health(
+        self,
+        state: _StackUpdateState,
+        up_result: UpResult,
+    ) -> bool:
+        """Return whether a failed ``up --wait`` did recreate every container.
+
+        Compose reports a failed recreate and a failed health wait the same
+        way. Only when each service has a started container on the image just
+        pulled did the update get as far as the health wait.
+        """
+        if not up_result.wait_handled:
+            return False
+        images = {
+            item.service: item.image for item in state.current_stack.service_images
+        }
+        for service in state.running_services:
+            pulled = state.after.get(images.get(service, ""))
+            if pulled is None or not pulled.image_id:
+                return False
+            try:
+                cids = self.compose.ps_quiet_checked(
+                    state.stack.directory,
+                    state.stack.file,
+                    (service,),
+                    project_directory=state.stack.project_directory,
+                    all_containers=True,
+                )
+                recreated = bool(cids) and all(
+                    self.docker.container_image_id(cid) == pulled.image_id
+                    and _split_summary(self._cid_summary(cid))[1] != "created"
+                    for cid in cids
+                )
+            except CommandError:
+                return False
+            if not recreated:
+                return False
+        return True
 
     def _restart_services_stopped_for_update(self, state: _StackUpdateState) -> str:
         """Start services that stop mode stopped before a failed recreate.
@@ -333,7 +387,17 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
             state.running_services,
             state.matches,
         ):
-            self.log.info(f"[{stack.name}] Healthy")
+            unchecked = self._services_without_healthcheck(
+                stack, state.running_services
+            )
+            self.runner.services_without_healthcheck[stack.index] = unchecked
+            if unchecked:
+                self.log.info(
+                    f"[{stack.name}] Running. No health check is defined for: "
+                    f"{' '.join(unchecked)}"
+                )
+            else:
+                self.log.info(f"[{stack.name}] Healthy")
             if stop_result.failed:
                 if state.compose_rewrite_applied and state.compose_backup is not None:
                     return self._handle_compose_rewrite_failure(

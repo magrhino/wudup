@@ -39,6 +39,7 @@ from .file_ops import (
 )
 from .images import image_repo_ref
 from .naming import DB_FILENAME
+from .updater_audit_evidence import event_metadata_for_match
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_matching import (
     _failed_line_numbers,
@@ -50,7 +51,6 @@ from .updater_matching import (
 )
 from .updater_models import (
     STALE_PENDING_DIGEST_REASON,
-    FailureRecord,
     ImageState,
     Match,
     StackStatus,
@@ -435,7 +435,7 @@ def record_update_events(
         digest_provenance = _digest_provenance_for_event(runner, match)
         target_image = runner._target_image_for_match(match)
         old_state, new_state = _image_states_for_match(runner, match, target_image)
-        metadata = _event_metadata_for_match(runner, match, status)
+        metadata = event_metadata_for_match(runner, match, status)
         insert_event(
             runner.audit_conn,
             run_id=runner.audit_run_id,
@@ -585,57 +585,6 @@ def _applied_digest_provenance_for_match(
     )
 
 
-def _event_metadata_for_match(
-    runner: Any,
-    match: Match,
-    status: StackStatus,
-) -> dict[str, Any]:
-    metadata = {"reason": status.reason}
-    metadata.update(_runtime_metadata_for_match(runner, match, status))
-    failure = _failure_for_match(runner, match, status)
-    if failure is None:
-        return metadata
-    metadata["failure_phase"] = failure.phase
-    health_evidence = _health_evidence(failure)
-    if health_evidence:
-        metadata["health_evidence"] = health_evidence
-    return metadata
-
-
-def _runtime_metadata_for_match(
-    runner: Any,
-    match: Match,
-    status: StackStatus,
-) -> dict[str, Any]:
-    runtime_state = runner.stack_runtime_states.get(match.stack.index)
-    if runtime_state is None:
-        return {}
-
-    metadata: dict[str, Any] = {}
-    stopped_services = runtime_state[1]
-    verified_after = runner.stack_runtime_states_after.get(match.stack.index)
-    after_running, after_stopped = verified_after or ((), ())
-    if stopped_services:
-        metadata["stopped_services_before"] = list(stopped_services)
-        if verified_after is not None:
-            metadata["stopped_services_after"] = list(after_stopped)
-        elif status.status == "success":
-            metadata["stopped_services_after"] = list(stopped_services)
-    if match.service not in stopped_services:
-        return metadata
-
-    metadata["runtime_state_before"] = "not-running"
-    if match.service in after_stopped:
-        metadata["runtime_state_after"] = "not-running"
-    elif match.service in after_running:
-        metadata["runtime_state_after"] = "running"
-    elif status.status == "success" and verified_after is None:
-        metadata["runtime_state_after"] = "not-running"
-    else:
-        metadata["runtime_state_after"] = "unknown"
-    return metadata
-
-
 def _old_event_digest(
     match: Match,
     digest_provenance: DigestTagProvenance | None,
@@ -656,29 +605,6 @@ def _new_event_digest(
     if digest_provenance is not None:
         return digest_provenance.target_digest
     return new_state.digest if new_state is not None else ""
-
-
-def _failure_for_match(
-    runner: Any,
-    match: Match,
-    status: StackStatus,
-) -> FailureRecord | None:
-    for failure in reversed(runner.failures):
-        if failure.reason != status.reason:
-            continue
-        if match in failure.matches:
-            return failure
-    return None
-
-
-def _health_evidence(failure: FailureRecord) -> str:
-    if not failure.health_details:
-        return ""
-    if "docker compose ps -q returned no containers" in failure.health_details:
-        return "service_disappeared"
-    if failure.reason == "health-failed":
-        return "timed_out"
-    return ""
 
 
 def _image_states_for_match(

@@ -755,7 +755,7 @@ class UpdateFromWudRecreateTests(UpdateFromWudRunnerTestCase):
         self.assertEqual(metadata["stopped_services_before"], ["worker"])
         self.assertEqual(metadata["stopped_services_after"], ["worker"])
 
-    def test_failed_pre_recreate_rollback_keeps_after_state_unknown(self) -> None:
+    def test_failure_before_recreate_leaves_stopped_service_alone(self) -> None:
         self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
         self.make_stack("app", [("app", "repo/app:1.0", None)])
         self.set_image_state("repo/app:1.0", "old", "sha256:old")
@@ -774,9 +774,10 @@ class UpdateFromWudRecreateTests(UpdateFromWudRunnerTestCase):
         )[0]
         metadata = json.loads(str(event["metadata_json"]))
         self.assertEqual(metadata["runtime_state_before"], "not-running")
-        self.assertEqual(metadata["runtime_state_after"], "unknown")
+        self.assertEqual(metadata["runtime_state_after"], "not-running")
         self.assertEqual(metadata["stopped_services_before"], ["app"])
-        self.assertNotIn("stopped_services_after", metadata)
+        self.assertEqual(metadata["stopped_services_after"], ["app"])
+        self.assertNotIn(" up ", self.calls())
 
     def test_pull_failure_writes_error_report(self) -> None:
         self.wud_file.write_text("repo/app:latest\n", encoding="utf-8")

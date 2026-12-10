@@ -116,12 +116,16 @@ function imageSignal(total: number, known: number, failed: number): ResultSignal
   return { text: `Image evidence incomplete · ${known}/${total} verified`, tone: "warning" };
 }
 
-function healthSignal(total: number, passed: number, failed: number, skipped: number, skippedEvidence: number): ResultSignal {
+function healthSignal(total: number, passed: number, failed: number, skipped: number, skippedEvidence: number, unchecked: number): ResultSignal {
   const skippedSuffix = skippedEvidence ? ` · ${skippedEvidence} skipped` : "";
   if (failed) return { text: attentionText("Health", total, failed, total - passed - failed - skipped) + skippedSuffix, tone: "warning" };
   if (passed === total) return { text: "Health checks passed", tone: "success" };
   if (skipped === total) return { text: "Health checks skipped", tone: "default" };
-  if (passed + skipped === total) return { text: `Health checks · ${passed} passed · ${skipped} skipped`, tone: "default" };
+  if (unchecked === total) return { text: "Running, no health check", tone: "default" };
+  if (passed + skipped + unchecked === total) {
+    const counts = [[passed, "passed"], [unchecked, "without a health check"], [skipped, "skipped"]] as const;
+    return { text: ["Health checks", ...counts.filter(([count]) => count).map(([count, label]) => `${count} ${label}`)].join(" · "), tone: "default" };
+  }
   return { text: `Health evidence incomplete · ${passed}/${total} passed${skippedSuffix}`, tone: "warning" };
 }
 
@@ -135,16 +139,26 @@ export function resultSignals(run: RunSummary): ResultSignal[] {
   const groups = verificationGroups(run);
   const total = groups.length;
   const imageKnown = groups.filter(group => group.every(item => item && ["new_image_running", "already_current"].includes(item.image_status))).length;
-  const imageFailed = groups.filter(group => group.some(item => item?.image_status === "failed")).length;
+  const imageFailed = groups.filter(group => group.some(item => item && ["failed", "pulled", "not_updated"].includes(item.image_status))).length;
   const healthPassed = groups.filter(group => group.every(item => item?.health_status === "passed")).length;
   const healthFailed = groups.filter(group => group.some(item => item && ["failed", "timed_out", "service_disappeared"].includes(item.health_status))).length;
   const healthSkipped = groups.filter(group => group.some(item => item?.health_status === "skipped")
     && group.every(item => item && ["passed", "skipped"].includes(item.health_status))).length;
   const skippedEvidence = groups.filter(group => group.some(item => item?.health_status === "skipped")).length;
-  const signals: ResultSignal[] = [
-    imageSignal(total, imageKnown, imageFailed),
-    healthSignal(total, healthPassed, healthFailed, healthSkipped, skippedEvidence),
-  ];
+  // "Running" is all that could be checked without a health check, so it never counts as passed.
+  const healthUnchecked = groups.filter(group => group.some(item => item?.health_status === "no_healthcheck")
+    && group.every(item => item && ["passed", "no_healthcheck"].includes(item.health_status))).length;
+  const signals: ResultSignal[] = [imageSignal(total, imageKnown, imageFailed)];
+  if (groups.every(group => group.every(item => item?.health_status === "not_attempted"))) {
+    signals.push({ text: "Health not checked", tone: "default" });
+  } else {
+    signals.push(healthSignal(total, healthPassed, healthFailed, healthSkipped, skippedEvidence, healthUnchecked));
+  }
+  const rollbacks = groups.map(group => group.map(item => item?.rollback_status));
+  const rolledBack = rollbacks.filter(group => group.includes("rolled_back")).length;
+  const rollbackFailed = rollbacks.filter(group => group.includes("failed")).length;
+  if (rollbackFailed) signals.push({ text: total === 1 ? "Rollback failed" : `Rollback failed · ${rollbackFailed}/${total}`, tone: "warning" });
+  if (rolledBack) signals.push({ text: total === 1 ? "Rolled back to previous version" : `Rolled back · ${rolledBack}/${total}`, tone: "warning" });
   if (items.some(item => item.follow_up_needed)) signals.push({ text: "Follow-up needed", tone: "warning" });
   return signals;
 }
