@@ -43,7 +43,7 @@ function statusTagType(status: string): TagType {
   ) {
     return "error";
   }
-  if (status === "unknown") {
+  if (status === "unknown" || status === "not_rolled_back") {
     return "warning";
   }
   if (
@@ -100,6 +100,7 @@ function rollbackLabel(status: RunVerificationRollbackStatus): string {
     none: "",
     unchanged: "App not changed",
     rolled_back: "Rolled back to previous version",
+    not_rolled_back: "Still on new version",
     failed: "Rollback failed",
   }[status] ?? fallbackStatusLabel(status);
 }

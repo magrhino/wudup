@@ -158,6 +158,8 @@ export function resultSignals(run: RunSummary): ResultSignal[] {
   const rolledBack = rollbacks.filter(group => group.includes("rolled_back")).length;
   const rollbackFailed = rollbacks.filter(group => group.includes("failed")).length;
   if (rollbackFailed) signals.push({ text: total === 1 ? "Rollback failed" : `Rollback failed · ${rollbackFailed}/${total}`, tone: "warning" });
+  const notRolledBack = rollbacks.filter(group => group.includes("not_rolled_back")).length;
+  if (notRolledBack) signals.push({ text: total === 1 ? "Still on new version" : `Still on new version · ${notRolledBack}/${total}`, tone: "warning" });
   if (rolledBack) signals.push({ text: total === 1 ? "Rolled back to previous version" : `Rolled back · ${rolledBack}/${total}`, tone: "warning" });
   if (items.some(item => item.follow_up_needed)) signals.push({ text: "Follow-up needed", tone: "warning" });
   return signals;

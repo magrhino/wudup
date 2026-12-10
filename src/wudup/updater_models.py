@@ -337,6 +337,8 @@ class FailureRecord:
     wud_restored: bool | None = None
     rollback: str = ""
     """What the rollback did, or empty when this failure had none."""
+    image_restored: dict[str, bool] = field(default_factory=dict)
+    """Whether each service is back on its old image, where that is known."""
 
 
 @dataclass(frozen=True)

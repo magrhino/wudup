@@ -20,8 +20,11 @@ from .updater_models import (
 
 ROLLBACK_HEALTHY = "restored-and-healthy"
 ROLLBACK_STOPPED = "restored-and-stopped"
+ROLLBACK_NEW_IMAGE = "new-image-still-in-use"
+"""For one service: the rollback worked, but did not bring its old image back."""
 ROLLBACK_NOT_NEEDED = "no-container-changed"
 ROLLBACK_FAILED = "rollback-failed-manual-review-required"
+
 
 class _LifecycleRollbackMixin(_RunnerDelegatingMixin):
     def _handle_compose_rewrite_failure(
@@ -81,6 +84,7 @@ class _LifecycleRollbackMixin(_RunnerDelegatingMixin):
             self.log.warning(f"[{stack.name}] Restoring compose file after failed tag update.")
         rollback_result = ROLLBACK_FAILED
         rollback_error: CommandError | None = None
+        image_restored: dict[str, bool] = {}
         try:
             if state.compose_written_hashes:
                 # An unsynced restore keeps the backup until it is on disk.
@@ -90,6 +94,7 @@ class _LifecycleRollbackMixin(_RunnerDelegatingMixin):
                 )
             if state.recreate_started:
                 rollback_result, rollback_error = self._roll_back_services(state)
+                image_restored = self._check_restored_images(state)
             else:
                 # No container changed yet. Running compose up here could
                 # recreate services that this update never touched.
@@ -122,6 +127,7 @@ class _LifecycleRollbackMixin(_RunnerDelegatingMixin):
             health_details=failure_health,
             note=note,
             rollback=rollback_result,
+            image_restored=image_restored,
         )
         self._write_tag_incident_log(
             stack,
@@ -162,6 +168,28 @@ class _LifecycleRollbackMixin(_RunnerDelegatingMixin):
         return (
             ROLLBACK_HEALTHY if active_services else ROLLBACK_STOPPED
         ), rollback_error
+
+    def _check_restored_images(self, state: _StackUpdateState) -> dict[str, bool]:
+        """Return whether each service is back on the image it ran before.
+
+        Restoring the Compose file does not bring back an image whose tag did
+        not change there, such as a moving ``latest``.
+        """
+        stack = state.stack
+        current = self._container_image_ids(stack, state.previous_container_images)
+        restored = {
+            service: current[service] == previous
+            for service, previous in state.previous_container_images.items()
+            if service in current
+        }
+        kept = [service for service, is_restored in restored.items() if not is_restored]
+        if kept:
+            self.log.warning(
+                f"[{stack.name}] Restoring {stack.file} did not bring back the old "
+                f"image for: {' '.join(kept)}. The Compose file names the same image "
+                "as before, so a newer download of it is still in use."
+            )
+        return restored
 
     def _restore_tag_update_services(
         self,

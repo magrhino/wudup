@@ -15,7 +15,14 @@ from .updater_models import StackStatus, UpResult
 class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
     def _recreate_and_verify_stack(self, state: _StackUpdateState) -> StackStatus:
         stack = state.stack
+        if state.compose_backup is not None:
+            # A rollback compares with these: restoring the Compose file only
+            # brings the old image back where the file named a different one.
+            state.previous_container_images = self._container_image_ids(
+                stack, (*state.running_services, *state.stopped_services)
+            )
         state.recreate_started = True
+        self.runner.recreated_stacks.add(stack.index)
         self.runner.stack_runtime_states_after.pop(stack.index, None)
         self._progress(
             "recreate",
@@ -231,8 +238,10 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
         """Return whether a failed ``up --wait`` did recreate every container.
 
         Compose reports a failed recreate and a failed health wait the same
-        way. Only when each service has a started container on the image just
-        pulled did the update get as far as the health wait.
+        way. Only when each service has a started container made from the
+        updated image reference and the image just pulled did the update get
+        as far as the health wait. The reference matters when pinning a digest
+        that is already pulled, which leaves the image ID unchanged.
         """
         if not up_result.wait_handled:
             return False
@@ -240,7 +249,8 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
             item.service: item.image for item in state.current_stack.service_images
         }
         for service in state.running_services:
-            pulled = state.after.get(images.get(service, ""))
+            image = images.get(service, "")
+            pulled = state.after.get(image)
             if pulled is None or not pulled.image_id:
                 return False
             try:
@@ -253,6 +263,7 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
                 )
                 recreated = bool(cids) and all(
                     self.docker.container_image_id(cid) == pulled.image_id
+                    and self.docker.container_image_ref(cid) == image
                     and _split_summary(self._cid_summary(cid))[1] != "created"
                     for cid in cids
                 )
@@ -387,17 +398,6 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
             state.running_services,
             state.matches,
         ):
-            unchecked = self._services_without_healthcheck(
-                stack, state.running_services
-            )
-            self.runner.services_without_healthcheck[stack.index] = unchecked
-            if unchecked:
-                self.log.info(
-                    f"[{stack.name}] Running. No health check is defined for: "
-                    f"{' '.join(unchecked)}"
-                )
-            else:
-                self.log.info(f"[{stack.name}] Healthy")
             if stop_result.failed:
                 if state.compose_rewrite_applied and state.compose_backup is not None:
                     return self._handle_compose_rewrite_failure(
@@ -434,6 +434,19 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
                 state.stopped_services,
             )
             self._remember_applied_digest_changes(state)
+            # Only after health_verified: an interrupt during these lookups must
+            # not put the old Compose file back under a working update.
+            unchecked = self._services_without_healthcheck(
+                stack, state.running_services
+            )
+            self.runner.services_without_healthcheck[stack.index] = unchecked
+            if unchecked:
+                self.log.info(
+                    f"[{stack.name}] Running. No health check is defined for: "
+                    f"{' '.join(unchecked)}"
+                )
+            else:
+                self.log.info(f"[{stack.name}] Healthy")
             return StackStatus("success", "updated")
 
         health_details = self._capture_health_details(

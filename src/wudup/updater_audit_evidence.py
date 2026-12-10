@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from .updater_lifecycle_rollback import (
+    ROLLBACK_HEALTHY,
+    ROLLBACK_NEW_IMAGE,
+    ROLLBACK_STOPPED,
+)
 from .updater_models import FailureRecord, Match, StackStatus
 
 
@@ -17,20 +22,39 @@ def event_metadata_for_match(
     match: Match,
     status: StackStatus,
 ) -> dict[str, Any]:
-    metadata = {"reason": status.reason}
+    metadata: dict[str, Any] = {"reason": status.reason}
     metadata.update(_runtime_metadata_for_match(runner, match, status))
     if status.status == "success" and _lacks_healthcheck(runner, match):
         metadata["health_evidence"] = "no_healthcheck"
+    if status.status != "success":
+        # Stored either way: older runs have no marker, and whether they touched
+        # containers is not known.
+        metadata["recreate_started"] = match.stack.index in runner.recreated_stacks
     failure = _failure_for_match(runner, match, status)
     if failure is None:
         return metadata
     metadata["failure_phase"] = failure.phase
-    if failure.rollback:
-        metadata["rollback"] = failure.rollback
+    rollback = _service_rollback(failure, match)
+    if rollback:
+        metadata["rollback"] = rollback
     health_evidence = _health_evidence(failure)
     if health_evidence:
         metadata["health_evidence"] = health_evidence
     return metadata
+
+
+def _service_rollback(failure: FailureRecord, match: Match) -> str:
+    """Return what the stack's rollback did for this service.
+
+    A rollback that worked still counts as one only for services seen back on
+    their old image.
+    """
+    if failure.rollback not in (ROLLBACK_HEALTHY, ROLLBACK_STOPPED):
+        return failure.rollback
+    restored = [failure.image_restored.get(name) for name in _match_services(match)]
+    if False in restored:
+        return ROLLBACK_NEW_IMAGE
+    return failure.rollback if restored and all(restored) else ""
 
 
 def _runtime_metadata_for_match(
@@ -93,10 +117,15 @@ def _health_evidence(failure: FailureRecord) -> str:
 def _lacks_healthcheck(runner: Any, match: Match) -> bool:
     """Return whether nothing but "the container is running" was checked."""
     unchecked = runner.services_without_healthcheck.get(match.stack.index, ())
+    return any(service in unchecked for service in _match_services(match))
+
+
+def _match_services(match: Match) -> tuple[str, ...]:
+    """Return the services a match updates; without one, all using its image."""
     if match.service:
-        return match.service in unchecked
-    return any(
-        item.service in unchecked
+        return (match.service,)
+    return tuple(
+        item.service
         for item in match.stack.service_images
         if item.image == match.compose_image
     )

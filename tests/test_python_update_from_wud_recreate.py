@@ -818,6 +818,7 @@ class UpdateFromWudRecreateTests(UpdateFromWudRunnerTestCase):
                 "failure_phase": "pull",
                 "health_evidence": "service_disappeared",
                 "reason": "pull-failed",
+                "recreate_started": False,
                 "runtime_state_after": "not-running",
                 "runtime_state_before": "not-running",
                 "stopped_services_after": ["app"],

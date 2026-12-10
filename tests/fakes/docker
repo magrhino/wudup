@@ -593,6 +593,12 @@ inspect_cmd(){
     return 0
   fi
 
+  if [[ "$format" == *'.Config.Image}}'* ]]; then
+    local image_ref_file="$ROOT/containers/$target.image-ref"
+    [[ -f "$image_ref_file" ]] && cat "$image_ref_file"
+    return 0
+  fi
+
   if [[ "$format" == *'.Image'* ]]; then
     local image_file="$ROOT/containers/$target.image-id"
     [[ -f "$image_file" ]] && cat "$image_file"

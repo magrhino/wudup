@@ -116,6 +116,8 @@ class UpdateFromWudRunner(
         ] = {}
         # Updated services whose containers define no health check, per stack.
         self.services_without_healthcheck: dict[int, tuple[str, ...]] = {}
+        # Stacks whose containers this run started to recreate.
+        self.recreated_stacks: set[int] = set()
         # Stacks whose Compose project name is shared with another file set;
         # --remove-orphans would delete that file set's containers.
         self.stacks_keeping_orphans: set[int] = set()

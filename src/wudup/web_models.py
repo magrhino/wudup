@@ -1398,7 +1398,13 @@ RunVerificationHealthStatus = Literal[
 ]
 # What happened to the app after a failed update; "none" when it did not fail or
 # was left on whatever the failed update started.
-RunVerificationRollbackStatus = Literal["none", "unchanged", "rolled_back", "failed"]
+RunVerificationRollbackStatus = Literal[
+    "none",
+    "unchanged",
+    "rolled_back",
+    "not_rolled_back",
+    "failed",
+]
 RunVerificationWudStatus = Literal[
     "removed",
     "restored",

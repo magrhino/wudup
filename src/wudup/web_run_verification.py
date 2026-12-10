@@ -8,6 +8,7 @@ from typing import Any, Literal
 from .updater_lifecycle_rollback import (
     ROLLBACK_FAILED,
     ROLLBACK_HEALTHY,
+    ROLLBACK_NEW_IMAGE,
     ROLLBACK_NOT_NEEDED,
     ROLLBACK_STOPPED,
 )
@@ -37,16 +38,6 @@ _PHASE_STEPS: dict[str, _FailedStep] = {
     "unpause": "recreate",
     "health": "health",
 }
-# For events with no recorded phase: older runs, and services that only failed
-# because another service in their stack did.
-_REASON_STEPS: dict[str, _FailedStep] = {
-    "expected-digest-sibling-failed": "prepare",
-    "preflight-skipped": "prepare",
-    "pull-failed": "image",
-    "up-or-health-failed": "recreate",
-    "health-failed": "health",
-}
-_UNCHANGED_STEPS = {"prepare", "image"}
 _FAILED_STEP_IMAGE: dict[_FailedStep, RunVerificationImageStatus] = {
     "prepare": "not_updated",
     "image": "failed",
@@ -64,7 +55,7 @@ _FAILED_STEP_CONTAINER: dict[_FailedStep, RunVerificationContainerStatus] = {
 _ROLLBACK_STATUSES: dict[str, RunVerificationRollbackStatus] = {
     ROLLBACK_HEALTHY: "rolled_back",
     ROLLBACK_STOPPED: "rolled_back",
-    ROLLBACK_NOT_NEEDED: "unchanged",
+    ROLLBACK_NEW_IMAGE: "not_rolled_back",
     ROLLBACK_FAILED: "failed",
 }
 
@@ -227,21 +218,32 @@ def _rollback_status(event: RunEventRecord | None) -> RunVerificationRollbackSta
     if event is None or event.status == "success":
         return "none"
     rollback = _event_metadata_string(event, "rollback")
-    if rollback:
+    if rollback and rollback != ROLLBACK_NOT_NEEDED:
         # An unrecognized result must not read as a rollback that worked.
         return _ROLLBACK_STATUSES.get(rollback, "failed")
-    return "unchanged" if _failed_step(event) in _UNCHANGED_STEPS else "none"
+    return "unchanged" if _left_containers_alone(event) else "none"
 
 
 def _failed_step(event: RunEventRecord) -> _FailedStep:
-    """Return how far a failed update got, or unknown when it was not recorded."""
+    """Return how far a failed update got, or unknown when it was not recorded.
+
+    Runs from before ``recreate_started`` was stored could start containers
+    after an early failure and recorded a failed health wait as a failed
+    recreate, so only their health failures are certain.
+    """
     phase = _event_metadata_string(event, "failure_phase")
-    if phase == "recreate":
-        # The check of which image is in use, before anything is recreated.
-        return "unknown"
-    if phase:
-        return _PHASE_STEPS.get(phase, "prepare")
-    return _REASON_STEPS.get(_event_reason(event), "unknown")
+    step = _PHASE_STEPS.get(phase, "prepare")
+    if _left_containers_alone(event):
+        return step if step == "image" else "prepare"
+    if step == "health" or (not phase and _event_reason(event) == "health-failed"):
+        return "health"
+    if step == "recreate" and event.metadata.get("recreate_started") is True:
+        return "recreate"
+    return "unknown"
+
+
+def _left_containers_alone(event: RunEventRecord) -> bool:
+    return event.metadata.get("recreate_started") is False
 
 
 def _wud_status(update: PendingUpdateRecord) -> RunVerificationWudStatus:
@@ -311,6 +313,10 @@ def _summary(
 _FOLLOW_UP_SUMMARIES: dict[RunVerificationRollbackStatus, str] = {
     "none": "Manual review needed.",
     "unchanged": "The update failed before the app was changed.",
+    "not_rolled_back": (
+        "The update failed and the app is still on the new version. "
+        "Manual review needed."
+    ),
     "rolled_back": "The update failed and was rolled back to the previous version.",
     "failed": "The update failed and could not be rolled back. Manual review needed.",
 }

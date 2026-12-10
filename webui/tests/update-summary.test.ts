@@ -74,6 +74,9 @@ describe("update summaries", () => {
     expect(texts(value)).toBe("Image needs attention · Health needs attention · Rolled back to previous version · Follow-up needed");
     value.verification!.items[0].rollback_status = "failed";
     expect(texts(value)).toContain("Rollback failed");
+    value.verification!.items[0].rollback_status = "not_rolled_back";
+    expect(texts(value)).toContain("Still on new version");
+    value.verification!.items[0].rollback_status = "failed";
     expect(texts(value)).not.toContain("Rolled back");
     value.verification!.items.push({ ...value.verification!.items[0], stack_name: "other", rollback_status: "rolled_back" });
     expect(texts(value)).toContain("Rollback failed · 1/2 · Rolled back · 1/2");

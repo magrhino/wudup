@@ -220,7 +220,9 @@ again. Check the stack and run the same start command.
 If an update that edits the Compose file fails before any container changes, for
 example because the download failed, the updater restores the Compose file and
 leaves the containers alone. If it fails later, the updater also recreates the
-services from the restored file.
+services from the restored file. That brings the old version back only where the
+file named a different image: a tag such as `latest` still points to the new
+download, and the result then says **Still on new version**.
 
 The updater runs Compose with the single discovered Compose file for each
 project. If any container in the project was started with other Compose files,

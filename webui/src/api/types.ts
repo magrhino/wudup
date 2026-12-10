@@ -1338,6 +1338,7 @@ export type RunVerificationRollbackStatus =
   | "none"
   | "unchanged"
   | "rolled_back"
+  | "not_rolled_back"
   | "failed";
 export type RunVerificationWudStatus =
   | "removed"

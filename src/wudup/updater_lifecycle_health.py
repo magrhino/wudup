@@ -357,6 +357,31 @@ class _LifecycleHealthMixin(_RunnerDelegatingMixin):
             )
         )
 
+    def _container_image_ids(
+        self,
+        stack: ComposeStack,
+        services: Iterable[str],
+    ) -> dict[str, frozenset[str]]:
+        """Return the image IDs of each service's containers, leaving out unknowns."""
+        found: dict[str, frozenset[str]] = {}
+        for service in services:
+            try:
+                image_ids = frozenset(
+                    self.docker.container_image_id(cid)
+                    for cid in self.compose.ps_quiet_checked(
+                        stack.directory,
+                        stack.file,
+                        (service,),
+                        project_directory=stack.project_directory,
+                        all_containers=True,
+                    )
+                )
+            except CommandError:
+                continue
+            if image_ids and all(image_ids):
+                found[service] = image_ids
+        return found
+
     def _cid_summary(self, cid: str) -> str:
         lines = self.docker.try_inspect(cid, CONTAINER_SUMMARY_FORMAT)
         return lines[0] if lines else ""

@@ -6,9 +6,11 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from tests.update_from_wud_helpers import UpdateFromWudRunnerTestCase, safe_name
 
+from wudup.updater_lifecycle import StackLifecycleExecutor
 from wudup.web_models import RunVerificationItem
 from wudup.web_run_verification import verification_from_run_records
 from wudup.web_runs import _event_from_row, _pending_update_from_row
@@ -29,6 +31,7 @@ for service in "$@"; do
     /^    image:/ && svc == wanted {print $2}' "$file")"
   safe="$(printf '%s' "$image" | sed 's/[^A-Za-z0-9._-]/_/g')"
   cp "$root/images/$safe.id" "$root/containers/$cid.image-id"
+  printf '%s\n' "$image" > "$root/containers/$cid.image-ref"
   state="running|healthy|0|0"
   [[ -f "$root/images/$safe.state" ]] && state="$(cat "$root/images/$safe.state")"
   printf '/%s|%s\n' "$cid" "$state" > "$root/containers/$cid.summary"
@@ -104,17 +107,16 @@ class FailedUpdateTests(UpdateFromWudRunnerTestCase):
     def up_calls(self) -> list[str]:
         return [line for line in self.calls().splitlines() if " up -d " in line]
 
-    def report(self) -> RunVerificationItem:
-        """Return what the apply panel and History show for the app."""
+    def reports(self) -> dict[str, RunVerificationItem]:
+        """Return what the apply panel and History show for each service."""
         summary = verification_from_run_records(
             [_pending_update_from_row(row) for row in self.db_rows("SELECT * FROM pending_updates")],
             [_event_from_row(row) for row in self.db_rows("SELECT * FROM update_events")],
         )
-        self.assertEqual(len(summary.items), 1)
-        return summary.items[0]
+        return {item.service_name: item for item in summary.items}
 
-    def assert_report(self, **expected: str) -> None:
-        report = self.report().model_dump()
+    def assert_report(self, service: str = "app", **expected: str) -> None:
+        report = self.reports()[service].model_dump()
         self.assertEqual({key: report[key] for key in expected}, expected)
 
     # -- failures before any container changed -------------------------------
@@ -178,6 +180,96 @@ class FailedUpdateTests(UpdateFromWudRunnerTestCase):
                     rollback_status="rolled_back",
                     summary="The update failed and was rolled back to the previous version.",
                 )
+
+    def test_only_services_back_on_their_old_image_are_rolled_back(self) -> None:
+        # Both services update; restoring the Compose file brings app's old tag
+        # back, but worker's `latest` is now the image just downloaded.
+        self.tag_update()
+        self.wud_file.write_text(
+            "repo/app:1.0 tag=2.0\nrepo/worker:latest\n", encoding="utf-8"
+        )
+        for path in (self.fake_root / "stacks" / "app").iterdir():
+            path.unlink()
+        (self.fake_root / "compose-runtime.tsv").unlink()
+        self.make_stack(
+            "app",
+            [
+                ("app", "repo/app:1.0", "cid-app"),
+                ("worker", "repo/worker:latest", "cid-worker"),
+            ],
+        )
+        self.set_image_state("repo/worker:latest", "old-worker")
+        self.set_image_after_pull("repo/worker:latest", "new-worker")
+        self.set_container_image("cid-worker", "old-worker")
+        self.image_runs_as("repo/app:2.0", "running|unhealthy|0|0")
+
+        status, output = self.update(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, output)
+        worker_image = self.fake_root / "containers" / "cid-worker.image-id"
+        self.assertEqual(self.app_image(), "old")
+        self.assertEqual(worker_image.read_text(encoding="utf-8").strip(), "new-worker")
+        self.assertIn("did not bring back the old image for: worker.", output)
+        self.assert_report("app", rollback_status="rolled_back")
+        self.assert_report(
+            "worker",
+            rollback_status="not_rolled_back",
+            summary=(
+                "The update failed and the app is still on the new version. "
+                "Manual review needed."
+            ),
+        )
+
+    def test_rollback_is_not_claimed_when_the_old_image_is_unknown(self) -> None:
+        self.tag_update()
+        (self.fake_root / "containers" / "cid-app.image-id").unlink()
+        self.image_runs_as("repo/app:2.0", "running|unhealthy|0|0")
+
+        status, output = self.update(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, output)
+        self.assertIn("Rolled back to previous tag", output)
+        self.assert_report(
+            rollback_status="none",
+            summary="Manual review needed.",
+        )
+
+    def test_failed_recreate_of_an_already_pulled_digest_is_not_a_health_failure(
+        self,
+    ) -> None:
+        # Pinning a digest that is already pulled changes the image reference
+        # but not the image ID, so the ID alone cannot show a recreate.
+        self.use_native_wait()
+        self.prepare_digest_pin_latest_update()
+        for image in ("repo/app:latest", "repo/app@sha256:child"):
+            self.set_image_state(image, "sha256:config", "sha256:index")
+        self.set_container_image("cid-app", "sha256:config")
+        (self.fake_root / "containers" / "cid-app.image-ref").write_text(
+            "repo/app:latest\n", encoding="utf-8"
+        )
+        self.stack_flag("up_fail")
+
+        status, stdout, stderr = self.run_direct(digest_pin_updates=True)
+
+        self.assertEqual(status, 1, stdout + stderr)
+        self.assertIn("up -d", self.calls())
+        self.assert_report(container_status="failed", health_status="not_attempted")
+
+    def test_interrupt_while_looking_for_health_checks_keeps_the_update(self) -> None:
+        self.tag_update()
+
+        with (
+            mock.patch.object(
+                StackLifecycleExecutor,
+                "_services_without_healthcheck",
+                side_effect=KeyboardInterrupt,
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.update(allow_tag_updates=True)
+
+        self.assertEqual(self.app_image(), "new")
+        self.assertEqual(self.compose_image(), "repo/app:2.0")
 
     def test_failed_rollback_says_so(self) -> None:
         self.tag_update()
@@ -262,7 +354,7 @@ class FailedUpdateTests(UpdateFromWudRunnerTestCase):
             container_status="recreated",
             health_status="no_healthcheck",
         )
-        self.assertFalse(self.report().follow_up_needed)
+        self.assertFalse(self.reports()["app"].follow_up_needed)
 
     def test_app_with_a_health_check_is_reported_healthy(self) -> None:
         self.same_tag_update()

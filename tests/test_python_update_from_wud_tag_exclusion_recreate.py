@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest import mock
 
@@ -57,6 +58,35 @@ class UpdateFromWudTagExclusionRecreateTests(UpdateFromWudRunnerTestCase):
             calls,
         )
         self.assertNotRegex(calls, r"up -d [^\n]*(?<!--no-start) worker\n")
+
+    def test_exclusion_recreate_means_the_stack_was_not_left_alone(self) -> None:
+        self.wud_file.write_text(
+            "repo/worker:1.0 tag=2.0\nrepo/app:latest\n", encoding="utf-8"
+        )
+        self.make_stack(
+            "app",
+            [
+                ("app", "repo/app:latest", "cid-app"),
+                ("worker", "repo/worker:1.0", "cid-worker"),
+            ],
+        )
+        self.set_image_state("repo/app:latest", "old", "sha256:old")
+        (self.fake_root / "stacks" / "app" / "pull_fail").write_text("", encoding="utf-8")
+
+        status, stdout, stderr = self.run_direct(
+            allow_tag_updates=True,
+            exclude_tag_lines="1",
+            recreate_excluded_services=True,
+        )
+
+        self.assertEqual(status, 1, stdout + stderr)
+        self.assertIn("--no-deps worker", self.calls())
+        event = self.db_rows(
+            "SELECT metadata_json FROM update_events WHERE service_name = 'app'"
+        )[0]
+        metadata = json.loads(str(event["metadata_json"]))
+        self.assertEqual(metadata["failure_phase"], "pull")
+        self.assertIs(metadata["recreate_started"], True)
 
     def _write_exclusion_runtime_rows(self, stack_dir: Path, *states: str) -> None:
         runtime_prefix = (

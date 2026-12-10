@@ -780,11 +780,16 @@ class UpdateFromWudDigestPinTests(UpdateFromWudRunnerTestCase):
             "digest-pinned image failed health check\n",
             encoding="utf-8",
         )
+        (self.fake_root / "containers" / "cid-app.image-id").write_text(
+            "sha256:old-config\n", encoding="utf-8"
+        )
         hook = self.fake_root / "post-up-hook"
         hook.write_text(
             "#!/usr/bin/env bash\n"
             "set -Eeuo pipefail\n"
             "compose_file=\"${2:?compose file is required}\"\n"
+            # The pinned digest and the downloaded latest are the same image.
+            "printf 'sha256:new-config\\n' > \"${FAKE_DOCKER_ROOT:?}/containers/cid-app.image-id\"\n"
             "if grep -q 'repo/app@sha256:child' \"$compose_file\"; then\n"
             "  printf '/cid-app|running|unhealthy|1|0\\n' > \"${FAKE_DOCKER_ROOT:?}/containers/cid-app.summary\"\n"
             "else\n"
@@ -818,7 +823,9 @@ class UpdateFromWudDigestPinTests(UpdateFromWudRunnerTestCase):
             json.loads(events[0]["metadata_json"]),
             {
                 "failure_phase": "health",
-                "rollback": "restored-and-healthy",
+                "recreate_started": True,
+                # Restoring `latest` leaves the app on the image just pulled.
+                "rollback": "new-image-still-in-use",
                 "health_evidence": "timed_out",
                 "reason": "health-failed",
             },
