@@ -60,6 +60,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (event: "update:liveLogExpanded", value: boolean): void;
   (event: "preview-release-notes"): void;
+  (event: "dismiss"): void;
 }>();
 
 const applyJobPanelRef = ref<HTMLElement | null>(null);
@@ -135,7 +136,15 @@ function snapshotLineScope(
           {{ statusMessage }}
         </output>
       </div>
-      <n-tag :type="alertType">{{ panelStatusLabel }}</n-tag>
+      <n-flex align="center" :size="8">
+        <n-tag :type="alertType">{{ panelStatusLabel }}</n-tag>
+        <n-button v-if="!active" size="small" secondary @click="emit('dismiss')">
+          <template #icon>
+            <X :size="16" />
+          </template>
+          Dismiss
+        </n-button>
+      </n-flex>
     </div>
 
     <div v-if="active" class="apply-job-progress" aria-hidden="true">

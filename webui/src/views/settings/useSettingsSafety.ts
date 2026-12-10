@@ -3,6 +3,7 @@ import { AlertTriangle, ShieldCheck } from "@lucide/vue";
 
 import { useAuthStore } from "../../stores/auth";
 import { useSettingsStore } from "../../stores/settings";
+import { enableChangesHint, readOnlyMessage } from "../../utils/readOnly";
 
 export function useSettingsSafety() {
   const auth = useAuthStore();
@@ -28,14 +29,14 @@ export function useSettingsSafety() {
   const mutationStatusDetail = computed(() =>
     mutationsEnabled.value
       ? "Browser actions can save managed preferences and request a WebUI container restart."
-      : "Browser mutation actions are disabled server-side. Settings remain visible for inspection.",
+      : enableChangesHint("apply updates or change settings"),
   );
   const mutationStatusTagType = computed(() =>
     mutationsEnabled.value ? "warning" : "success",
   );
   const restartDisabledReason = computed(() => {
     if (!mutationsEnabled.value) {
-      return "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to restart the WebUI container.";
+      return readOnlyMessage("restart the WebUI container");
     }
     if (!restartContainerTarget.value) {
       return "Container restart is unavailable because no current container target was detected or configured.";
@@ -61,7 +62,7 @@ export function useSettingsSafety() {
           return `Read-only mode is active. ${detail}`;
         }
       }
-      return "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to save managed WebUI preferences.";
+      return readOnlyMessage("save preferences");
     }
     return "";
   });

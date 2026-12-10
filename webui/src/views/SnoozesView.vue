@@ -23,6 +23,7 @@ import { useAuthStore } from "../stores/auth";
 import { useSettingsStore } from "../stores/settings";
 import { useUpdatesStore } from "../stores/updates";
 import { runInBackground } from "../utils/promises";
+import { readOnlyMessage } from "../utils/readOnly";
 
 const settings = useSettingsStore();
 const route = useRoute();
@@ -191,7 +192,7 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
       {{ viewError }}
     </n-alert>
     <n-alert v-if="!mutationsEnabled" type="info" :show-icon="false">
-      Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to manage snoozes.
+      {{ readOnlyMessage("manage snoozes") }}
     </n-alert>
 
     <section class="section-panel">

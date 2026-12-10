@@ -30,6 +30,7 @@ import { useSettingsStore } from "../stores/settings";
 import { useConnectionStore } from "../stores/connection";
 import { useUpdatesStore } from "../stores/updates";
 import { runInBackground } from "../utils/promises";
+import { readOnlyMessage } from "../utils/readOnly";
 
 const settings = useSettingsStore();
 const route = useRoute();
@@ -228,7 +229,7 @@ useRouteRefresh(() => settings.loadServicePolicies());
       {{ viewError }}
     </n-alert>
     <n-alert v-if="!mutationsEnabled" type="info" :show-icon="false">
-      Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to edit policies.
+      {{ readOnlyMessage("edit policies") }}
     </n-alert>
 
     <section class="section-panel">
