@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from tests.web_test_helpers import (
     WUD_API_AUTH_CONFIG_KEY,
     _client,
@@ -258,10 +259,48 @@ def test_doctor_endpoint_suggests_wud_api_auth_configuration(
     assert "WUD_API_HEADERS_FILE" in suggestions[0]["description"]
     assert "WUD_API_AUTH_BASIC_USER" in suggestions[0]["description"]
     assert "secrets/wud_api_password" in suggestions[0]["description"]
-    assert suggestions[0]["snippet"] == (
-        "WUD_API_AUTH_BASIC_PASSWORD_FILE=/run/secrets/wud_api_password"
-    )
+    assert suggestions[0]["snippet"] == ""
     assert "authentication support is added" not in suggestions[0]["description"]
+
+
+@pytest.mark.parametrize(
+    ("env", "host", "extra_headers", "expected"),
+    [
+        ({}, "127.0.0.1:7417", {}, "PASS"),
+        ({}, "localhost:7417", {}, "PASS"),
+        ({"WUD_WEB_PUBLIC_ORIGIN": "http://127.0.0.1:7417"}, "127.0.0.1:7417", {}, "PASS"),
+        # A proxy can rewrite Host to localhost, so the browser may be elsewhere.
+        ({}, "127.0.0.1:7417", {"X-Forwarded-Host": "wud.lan"}, "WARN"),
+        ({"WUD_WEB_ALLOWED_ORIGINS": "http://wud.lan"}, "127.0.0.1:7417", {}, "WARN"),
+        ({"WUD_WEB_ALLOWED_ORIGINS": "http://localhost:5173"}, "127.0.0.1:7417", {}, "PASS"),
+        ({"WUD_WEB_ALLOWED_HOSTS": "192.0.2.44"}, "192.0.2.44:7417", {}, "WARN"),
+        ({"WUD_WEB_ALLOWED_HOSTS": "192.0.2.44"}, "127.0.0.1:7417", {}, "WARN"),
+    ],
+)
+def test_doctor_browser_access_checks_pass_only_on_localhost_installs(
+    tmp_path: Path,
+    env: dict[str, str],
+    host: str,
+    extra_headers: dict[str, str],
+    expected: str,
+) -> None:
+    client = _doctor_client(
+        tmp_path,
+        {"WUD_WEB_PUBLIC_ORIGIN": "", "WUD_WEB_ALLOWED_HOSTS": "", **env},
+    )
+    headers = {"Host": host, **extra_headers}
+    csrf = client.get("/api/v1/auth/csrf", headers=headers).json()["csrf_token"]
+
+    response = client.post(
+        "/api/v1/doctor",
+        headers={**headers, "Origin": f"http://{host}", "x-wud-csrf-token": csrf},
+    )
+    checks = {check["code"]: check for check in response.json()["checks"]}
+
+    assert response.status_code == 200
+    assert checks["webui-secure-cookies"]["status"] == expected
+    assert checks["webui-public-origin"]["status"] == expected
+    assert "example.test" not in response.text
 
 
 def test_doctor_endpoint_reports_env_setup_without_secret_values(
@@ -271,7 +310,6 @@ def test_doctor_endpoint_reports_env_setup_without_secret_values(
     client = _doctor_client(
         tmp_path,
         {
-            "WUDUP_BUILD_VERSION": "",
             "WUD_API_AUTH_BEARER_TOKEN": secret,
             "WUD_API_BASE_URL": "https://wud.doctor-env-setup.test:3000",
         },
@@ -282,8 +320,6 @@ def test_doctor_endpoint_reports_env_setup_without_secret_values(
     checks = {check["code"]: check for check in body["checks"]}
 
     assert response.status_code == 200
-    assert checks["env-file"]["status"] == "WARN"
-    assert checks["env-file"]["category"] == "configuration"
     assert checks["secret-file-inputs"]["status"] == "WARN"
     assert "WUD_API_AUTH_BEARER_TOKEN is set directly" in (
         checks["secret-file-inputs"]["detail"]
@@ -352,9 +388,7 @@ def test_doctor_points_rejected_basic_auth_at_the_shared_password_secret(
     assert suggestion["label"] == "Verify WUD API credentials"
     assert "secrets/wud_api_password" in suggestion["description"]
     assert "WUD_API_AUTH_BASIC_USER" in suggestion["description"]
-    assert suggestion["snippet"] == (
-        "WUD_API_AUTH_BASIC_PASSWORD_FILE=/run/secrets/wud_api_password"
-    )
+    assert suggestion["snippet"] == ""
     assert "rejected-wud-password" not in json.dumps(body)
 
 

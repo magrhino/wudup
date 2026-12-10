@@ -105,7 +105,9 @@ can resolve to helper-only paths that the host Docker daemon cannot create. Set
 `WUD_OUT_FILE` to the todo file shared with WUD and `WUD_LOG_DIR` to the mounted
 log directory used by the updater.
 
-Compose discovery searches every directory by default. To exclude archived
+Compose discovery searches `DOCKER_BASE` and up to two folders below it, and
+skips symbolic links; see
+[Stack Folder Limits](CONFIGURATION.md#stack-folder-limits). To exclude archived
 stacks without moving `DOCKER_BASE`, set `WUD_COMPOSE_IGNORE_PATHS` to a
 comma-separated list of relative directory names or paths, such as
 `old,archive/disabled`. Set it to an empty value to disable archive ignores.

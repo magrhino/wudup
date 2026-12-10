@@ -65,9 +65,10 @@ chmod 644 secrets/wud_api_password
 ```
 
 Review `.env` before starting: set `HOST_DOCKER_BASE` to your Compose stack
-root, then keep loopback-only browser access or set `WUD_WEB_PUBLIC_ORIGIN` for
-LAN or reverse-proxy exposure. Start the service, then read the one-time setup
-link from the logs:
+root. Browser access is limited to the machine running Docker; to use a separate
+server, see
+[Open the WebUI from another computer](docs/wiki/webui-container.md#open-the-webui-from-another-computer).
+Start the service, then read the one-time setup link from the logs:
 
 ```bash
 docker compose up -d
@@ -76,8 +77,8 @@ docker compose logs -f wudup
 
 Open the printed `/#/setup?claim=...` link, create the first admin username and
 a password with at least 12 characters, then sign in at
-`http://127.0.0.1:7417`. The example binds browser access to loopback by
-default.
+`http://127.0.0.1:7417`. When you are ready to apply updates,
+[turn them on](docs/wiki/webui-container.md#read-only-and-mutations).
 
 See [Start The WebUI](docs/DEPLOYMENT.md#start-the-webui) for what each file
 does and other ways to start, and the

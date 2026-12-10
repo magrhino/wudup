@@ -22,8 +22,9 @@ Set the token one of two ways. Container config wins when both exist.
 - **Container config:** set `WUD_WEB_READONLY_TOKEN_FILE` to a mounted file that
   holds only the token, or `WUD_WEB_READONLY_TOKEN` for local development. Use
   at least 32 random characters (for example `openssl rand -hex 32`) and a
-  different value from `WUD_WEB_TOKEN`. Rotate by changing the value and
-  restarting WUDup.
+  different value from `WUD_WEB_TOKEN`. To rotate it, change the token, then run
+  `docker compose up -d --force-recreate wudup`. A plain restart is enough only
+  for the file form.
 - **WebUI:** open **Settings > Integrations** and choose **Generate token**.
   The token is shown once; WUDup stores only its SHA-256 hash, so copy it into
   the integration's secret store right away. Replacing or revoking it takes

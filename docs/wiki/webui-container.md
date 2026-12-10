@@ -18,8 +18,14 @@ The example publishes the browser endpoint on loopback:
 http://127.0.0.1:7417
 ```
 
+That address only works in a browser on the machine running Docker. If WUDup runs
+on a separate server, see
+[Open The WebUI From Another Computer](#open-the-webui-from-another-computer).
+
 Set `HOST_DOCKER_BASE` in the env file to the daemon-visible directory that
-contains your Compose stacks. The same path must be mounted into the WUDup
+contains your Compose stacks. WUDup looks at most two folders below it and skips
+symbolic links; see
+[Stack Folder Limits](../CONFIGURATION.md#stack-folder-limits). The same path must be mounted into the WUDup
 container so Docker Compose can resolve relative bind mounts, `.env` files,
 `env_file` entries, and build contexts from the host path the Docker daemon
 actually sees.
@@ -227,9 +233,39 @@ An explicit concrete bind address remains limited to that address; `::`
 explicitly selects IPv6 only. Outside the container, the CLI still defaults
 to IPv4 loopback (`127.0.0.1`).
 
-For a local workstation, keep the default loopback port binding. For LAN or
-reverse-proxy exposure, change the published bind address intentionally and set
-the browser-visible origin:
+For a local workstation, keep the default loopback port binding.
+
+### Open The WebUI From Another Computer
+
+When WUDup runs on a separate server, pick one of these. In the examples, replace
+`192.168.1.20` with your server's own LAN address.
+
+**SSH tunnel.** Needs no WUDup changes, and SSH encrypts the traffic. On the
+computer with the browser, run this, then open `http://127.0.0.1:7417` there:
+
+```bash
+ssh -L 7417:127.0.0.1:7417 you@192.168.1.20
+```
+
+**Plain HTTP on your LAN.** Set these in `.env`, then run `docker compose up -d`:
+
+```dotenv
+WEBUI_HTTP_BIND=192.168.1.20
+WUD_WEB_PUBLIC_ORIGIN=http://192.168.1.20:7417
+```
+
+Open `http://192.168.1.20:7417`; signing in works only at that address. Plain HTTP
+does not encrypt your password or session, so anyone who can watch that network
+can take over WUDup, and with it Docker on the server. Use it only on a network
+where you trust every device, and never forward the port from the internet.
+Docker-published ports can bypass host firewalls such as `ufw`.
+
+**HTTPS reverse proxy.** The safest choice for lasting access; see below.
+
+### Reverse Proxy
+
+For reverse-proxy exposure, change the published bind address intentionally and
+set the browser-visible origin:
 
 ```dotenv
 WEBUI_HTTP_BIND=0.0.0.0
@@ -257,12 +293,21 @@ logs, diagnostics, and settings without enabling browser-initiated Docker
 mutations.
 
 To apply updates, refresh candidate scans, or restart the WUDup container from
-the browser, set:
+the browser, set this in `.env`:
 
 ```dotenv
 WUD_WEB_MUTATIONS_ENABLED=true
-WUD_TIMEZONE=America/Chicago
 ```
+
+Then recreate the container from the directory that holds `docker-compose.yml`:
+
+```bash
+docker compose up -d
+```
+
+`docker compose restart` and the WebUI's **Restart container** button keep the
+old settings, so they do not turn updates on. Scheduled updates run in UTC unless
+you also set `WUD_TIMEZONE`, for example `WUD_TIMEZONE=Europe/London`.
 
 Mutation requests still require an authenticated browser session, CSRF checks,
 Origin/Host validation, one active job at a time, audit records, and the

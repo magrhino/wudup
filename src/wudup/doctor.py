@@ -25,8 +25,13 @@ DEFAULT_CONTAINER_OUT_FILE = "/out/images.todo"
 DEFAULT_CONTAINER_LOG_DIR = "/logs"
 HELPER_ONLY_MOUNT_PREFIXES = (Path("/host"), Path("/docker-host"), Path("/container-host"))
 DOCTOR_PROBE_NAME = ".wudup-doctor-probe"
-# The WUDup image always defines this, even when it is empty.
-IMAGE_MARKER_ENV = "WUDUP_BUILD_VERSION"
+_APPLY_ENV_COMMAND = "docker compose up -d"
+_SET_STACK_ROOT_ADVICE = (
+    "In Compose, set HOST_DOCKER_BASE in .env to the host folder that contains "
+    f"your stacks, then run {_APPLY_ENV_COMMAND}."
+)
+
+
 @dataclass(frozen=True)
 class DoctorOptions:
     docker_base: Path
@@ -102,7 +107,6 @@ class Doctor:
         self._check_docker_access()
         self._check_paths()
         self._check_compose()
-        self._check_env_file()
         self._check_secret_file_inputs()
         return DoctorResult(checks=tuple(self.checks))
 
@@ -183,6 +187,16 @@ class Doctor:
                 "FAIL",
                 "compose discovery",
                 discovery_message[:1].lower() + discovery_message[1:],
+                suggestions=(
+                    DoctorSuggestion(
+                        label="Set stack root",
+                        description=(
+                            f"{_SET_STACK_ROOT_ADVICE} WUDup looks at most two "
+                            "folders below it and skips symbolic links."
+                        ),
+                        snippet=_APPLY_ENV_COMMAND,
+                    ),
+                ),
             )
             return
 
@@ -221,45 +235,6 @@ class Doctor:
                 "compose discovery",
                 "no discovered compose stacks rendered successfully",
             )
-
-    def _check_env_file(self) -> None:
-        # Outside the WUDup image there is no Compose .env to check.
-        if IMAGE_MARKER_ENV not in self.environ:
-            return
-        # No Compose example passes HOST_DOCKER_BASE through environment:, so
-        # it reaches the container only when the wudup service loads .env.
-        if self.environ.get("HOST_DOCKER_BASE"):
-            self._record(
-                "PASS",
-                "Compose .env file",
-                "settings from .env reached the container (HOST_DOCKER_BASE is set)",
-                code="env-file",
-                category="configuration",
-            )
-            return
-        self._record(
-            "WARN",
-            "Compose .env file",
-            "HOST_DOCKER_BASE is not set inside the container, so WUDup "
-            "probably did not receive your .env file. Settings that are only "
-            "in .env have no effect.",
-            code="env-file",
-            category="configuration",
-            suggestions=(
-                DoctorSuggestion(
-                    label="Load .env into WUDup",
-                    description=(
-                        "Keep .env next to docker-compose.yml and load it in the "
-                        "wudup service with env_file (Compose 2.24 or newer). A "
-                        "file passed with --env-file only fills in ${VAR} "
-                        "references in the Compose file. If you set every value "
-                        "in the Compose file instead, set HOST_DOCKER_BASE there "
-                        "too."
-                    ),
-                    snippet="env_file: [{path: .env, required: false}]",
-                ),
-            ),
-        )
 
     def _check_secret_file_inputs(self) -> None:
         # Report variable names only; never read or print the values.
@@ -630,10 +605,10 @@ def _suggestions_for(status: str, name: str) -> tuple[DoctorSuggestion, ...]:
             DoctorSuggestion(
                 label="Wire Docker access",
                 description=(
-                    "Mount the Docker socket or set DOCKER_HOST to a reachable "
-                    "Docker endpoint."
+                    "In Compose, check that the socket proxy is running, or that "
+                    "/var/run/docker.sock is mounted into wudup. Outside "
+                    "Compose, set DOCKER_HOST to a reachable Docker endpoint."
                 ),
-                snippet="DOCKER_HOST=unix:///var/run/docker.sock",
             ),
         )
     if name.startswith("DOCKER_BASE"):
@@ -641,21 +616,18 @@ def _suggestions_for(status: str, name: str) -> tuple[DoctorSuggestion, ...]:
             DoctorSuggestion(
                 label="Set stack root",
                 description=(
-                    "Point DOCKER_BASE at the container-visible directory "
-                    "containing Compose stacks."
+                    f"{_SET_STACK_ROOT_ADVICE} Outside Compose, set DOCKER_BASE "
+                    "instead."
                 ),
-                snippet="DOCKER_BASE=/srv/docker",
+                snippet=_APPLY_ENV_COMMAND,
             ),
         )
     if name.startswith("HOST_DOCKER_BASE"):
         return (
             DoctorSuggestion(
                 label="Set host stack root",
-                description=(
-                    "Set HOST_DOCKER_BASE to the host path that maps to "
-                    "DOCKER_BASE."
-                ),
-                snippet="HOST_DOCKER_BASE=/srv/docker",
+                description=_SET_STACK_ROOT_ADVICE,
+                snippet=_APPLY_ENV_COMMAND,
             ),
         )
     if name.startswith("WUD_OUT_FILE"):
@@ -663,11 +635,11 @@ def _suggestions_for(status: str, name: str) -> tuple[DoctorSuggestion, ...]:
             DoctorSuggestion(
                 label="Share WUD output",
                 description=(
-                    "Mount the WUD output directory and point WUD_OUT_FILE at the "
-                    "todo file docker-update-from-wud reads. The WebUI keeps "
-                    "self-update plan files in the same directory."
+                    "In Compose, check that wudup mounts a writable volume at "
+                    "/out. Outside Compose, set WUD_OUT_FILE to the todo file "
+                    "docker-update-from-wud reads. The WebUI keeps self-update "
+                    "plan files in the same directory."
                 ),
-                snippet="WUD_OUT_FILE=/out/images.todo",
             ),
         )
     if name.startswith("WUD_LOG_DIR"):
@@ -675,10 +647,10 @@ def _suggestions_for(status: str, name: str) -> tuple[DoctorSuggestion, ...]:
             DoctorSuggestion(
                 label="Persist logs",
                 description=(
-                    "Mount a writable log directory for updater logs and WebUI "
-                    "database state."
+                    "In Compose, check that wudup mounts a writable directory "
+                    "at /logs. Outside Compose, set WUD_LOG_DIR to a writable "
+                    "directory."
                 ),
-                snippet="WUD_LOG_DIR=/logs",
             ),
         )
     if name.startswith("compose "):
@@ -686,10 +658,10 @@ def _suggestions_for(status: str, name: str) -> tuple[DoctorSuggestion, ...]:
             DoctorSuggestion(
                 label="Check Compose rendering",
                 description=(
-                    "Run Docker Compose config for the failing stack and fix "
-                    "missing files, environment, or path mappings."
+                    "Run this in the failing stack's folder on the host and fix "
+                    "what it reports."
                 ),
-                snippet="docker compose -f compose.yml config",
+                snippet="docker compose config",
             ),
         )
     if name.startswith("bind mount path safety"):
