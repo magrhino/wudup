@@ -233,7 +233,7 @@ When you switch to the current examples:
   fills in `${VAR}` references. `wudup init` writes this line for you.
 - Values exported only in the shell, or set in a Portainer stack's
   environment, no longer reach WUDup unless the `environment:` block
-  interpolates them (as it does `HOST_DOCKER_BASE`, `WUD_WEB_PORT`,
+  interpolates them (as it does `HOST_DOCKER_BASE`, `HOST_HOME`, `WUD_WEB_PORT`,
   `WUD_API_STARTUP_WAIT_SECONDS`, and `OUT_UID`/`OUT_GID`). Put the rest in the
   env file the `wudup` service loads. In Portainer, set
   `WUDUP_ENV_FILE=stack.env` in the stack's environment.
@@ -252,6 +252,23 @@ When you switch to the current examples:
 - The hardened example now fixes `WUD_OUT_FILE` at `/out/images.todo`, like the
   WebUI example. If you set another path, edit the `wudup` service's
   `environment:` block instead.
+
+### Stacks That Use Your Home Folder
+
+Earlier versions resolved `~` and `${HOME}` in your stacks to WUDup's own home
+folder, `/tmp` in the hardened example and `/root` otherwise, so an update could
+move an app onto an empty folder there. WUDup now blocks an update that would do
+that. To let those apps update, set `HOST_HOME` to your home folder in WUDup's
+`.env` and recreate WUDup. Compose files that do not load `.env` with `env_file`
+need it in the `wudup` service's `environment:` block instead:
+
+```yaml
+HOST_HOME: ${HOST_HOME:-${HOME:-}}
+```
+
+If an earlier update already moved an app, its container still mounts a folder
+under `/tmp` or `/root` on the host. Check with `docker inspect`, copy back
+anything the app saved there, then run `docker compose up -d` for that app.
 
 ### Moving To The WUD Password Secret
 

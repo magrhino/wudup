@@ -110,6 +110,31 @@ change Compose files or WUD labels. Successfully applying an update or retag to
 the service clears its skips; changing its settings, policies, or snoozes does
 not. Release skips are listed, and can be deleted, on the **Snoozes** page.
 
+### Scheduled Auto-updates
+
+A policy with **Auto update** on applies that service's pending update at the
+policy's time and days, in the `WUD_TIMEZONE` time zone. A scheduled run leaves
+every other service alone, including other stacks that use the same image.
+
+Some updates always wait for you in Pending, without a message:
+
+- Tag updates, such as `1.2` to `1.3`. Scheduled runs only apply new builds of
+  the current tag.
+- Updates that cover several services in one stack, unless all of them have
+  **Auto update** on with the same time, days, and update mode.
+- Updates to a service that is snoozed or skipped.
+
+In these cases WUDup keeps trying for up to an hour, then records a
+**Missed auto update** in History with the reason:
+
+- WUD could not be reached, or another job was running.
+- The update would also recreate services that do not have **Auto update** on,
+  or that are snoozed or skipped. This happens with
+  `WUD-UPDATER-RECREATE-STACK=true` and with services that share another
+  service's network.
+- Two stack folders have the same name and the same service, so WUDup cannot
+  tell which one the policy is for. Rename one of the folders.
+
 If an update job disappears after a WebUI restart, its recovery notice links to
 the related run when known. Otherwise, review History to identify the update.
 **Check outcome** reads the related job/run evidence. **Acknowledge and collapse**

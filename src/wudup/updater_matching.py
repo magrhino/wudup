@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 
 from .compose import ComposeStack, ServiceImage
 from .compose_rewrite import WUD_TAG_INCLUDE_LABEL, _exact_tag_include_matches
@@ -11,7 +12,7 @@ from .images import (
     image_matches_resolved_target,
     image_tag,
     image_with_tag,
-    repo_key,
+    images_share_repo,
 )
 from .updater_models import (
     DigestPinUpdate,
@@ -60,7 +61,7 @@ def _digest_pin_rematch_services(
 ) -> tuple[str, ...]:
     if not is_digest_target_line(target):
         return ()
-    if image_has_tag(image) or repo_key(image) != target.repo:
+    if image_has_tag(image) or not images_share_repo(image, target.first):
         return ()
     tag = image_tag(target.first)
     return tuple(
@@ -226,6 +227,28 @@ def _first_match_by_line(matches: Sequence[Match]) -> dict[int, Match]:
     for match in matches:
         first.setdefault(match.target.line_no, match)
     return first
+
+
+def _tag_exclusion_recreate_matches(
+    matches: Sequence[Match],
+    updates: Sequence[TagExclusionUpdate],
+) -> tuple[Match, ...]:
+    """Return a match for every service that tag exclusions recreate.
+
+    An exclusion covers each service that uses the image, including other stacks
+    whose own tag did not match the pending line.
+    """
+
+    by_line = _first_match_by_line(matches)
+    return tuple(
+        replace(
+            by_line[update.source_line],
+            stack=update.stack,
+            compose_image=update.image,
+            service=update.service,
+        )
+        for update in updates
+    )
 
 
 def _tag_exclusion_preflight_matches(

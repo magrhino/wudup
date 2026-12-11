@@ -27,6 +27,15 @@ CONTAINER_DNS_FORMAT = (
     '"PortBindings":{{json .HostConfig.PortBindings}},'
     '"NetworkMode":{{json .HostConfig.NetworkMode}}}'
 )
+# What a recreate must not change; see recreate_settings.py.
+CONTAINER_SETTINGS_FORMAT = (
+    '{"Service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+    '"Oneoff":{{json (index .Config.Labels "com.docker.compose.oneoff")}},'
+    '"Env":{{json .Config.Env}},'
+    '"Mounts":{{json .Mounts}},'
+    '"Binds":{{json .HostConfig.Binds}},'
+    '"RequestedMounts":{{json .HostConfig.Mounts}}}'
+)
 
 
 @dataclass(frozen=True)
@@ -187,7 +196,18 @@ class DockerCli:
         Raises ``CommandError`` when Docker fails and ``ValueError`` or ``TypeError``
         when the output is not the expected JSON object.
         """
-        details = json.loads(_first_nonblank(self.inspect(container, CONTAINER_DNS_FORMAT)))
+        return self._inspect_object(container, CONTAINER_DNS_FORMAT)
+
+    def container_settings(self, container: str) -> dict[str, object]:
+        """Return the container's Compose service, environment, and mounts.
+
+        The environment can hold secrets; never log it. Raises like
+        ``container_dns_details``.
+        """
+        return self._inspect_object(container, CONTAINER_SETTINGS_FORMAT)
+
+    def _inspect_object(self, container: str, fmt: str) -> dict[str, object]:
+        details = json.loads(_first_nonblank(self.inspect(container, fmt)))
         if not isinstance(details, dict):
             raise TypeError("unexpected docker inspect output")
         return details

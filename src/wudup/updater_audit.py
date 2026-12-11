@@ -11,7 +11,6 @@ from typing import Any
 from . import compose_rewrite
 from .db import (
     DatabaseError,
-    active_tag_exclusion_rules,
     connect_db,
     init_db,
     insert_pending_update,
@@ -78,24 +77,6 @@ def audit_parsed_file(
         selected_lines=sorted(target_lines | set(audit_lines)),
     )
     return runner._apply_tag_overrides(audit_parsed, log=False)
-
-
-def existing_exact_tag_exclusions(
-    runner: Any,
-    updates: Sequence[TagExclusionUpdate],
-) -> dict[str, set[str]]:
-    existing: dict[str, set[str]] = {}
-    if runner.audit_conn is None:
-        return existing
-    for update in updates:
-        rows = active_tag_exclusion_rules(
-            runner.audit_conn,
-            image_repo=update.image_repo,
-            service_key=update.service_key,
-        )
-        tags = existing.setdefault(update.service, set())
-        tags.update(str(row["tag"]) for row in rows)
-    return existing
 
 
 def record_tag_exclusion_rules(

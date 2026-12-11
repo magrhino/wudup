@@ -217,6 +217,10 @@ in that state. Known limitation: if the updater is killed or the host crashes
 after it stops the services and before they run again, nothing starts them
 again. Check the stack and run the same start command.
 
+An update is blocked before anything changes when recreating an app would move
+its data to another folder or volume, or blank one of its environment values.
+See [Paths and variables in your stacks](../CONFIGURATION.md#paths-and-variables-in-your-stacks).
+
 If an update that edits the Compose file fails before any container changes, for
 example because the download failed, the updater restores the Compose file and
 leaves the containers alone. If it fails later, the updater also recreates the

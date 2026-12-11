@@ -83,6 +83,8 @@ class UpdaterOptions:
     ] = ()
     update_selections: tuple[UpdateSelection, ...] = ()
     tag_stream_updates: tuple[TagStreamUpdate, ...] = ()
+    # ``stack/service`` keys this run may change or recreate; None allows any.
+    allowed_service_keys: frozenset[str] | None = None
     # None disables WebUI self-protection; empty enables image checks without a runtime target.
     protected_container: str | None = None
 

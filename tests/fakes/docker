@@ -418,8 +418,9 @@ compose_cmd(){
               return 16
             fi
             # Resolved config (extends, .env) that differs from the raw file.
+            # @HOME@ stands for a path Compose reads from HOME.
             if [[ -f "$ROOT/stacks/$id/config_json" ]]; then
-              cat "$ROOT/stacks/$id/config_json"
+              sed "s|@HOME@|${HOME:-}|g" "$ROOT/stacks/$id/config_json"
               return 0
             fi
             compose_config_json_from_file "$file" "$project_directory"
@@ -577,6 +578,17 @@ inspect_cmd(){
       cat "$dns_file"
     else
       printf '{"Id":"%s","Name":"/%s","Service":"","Networks":{}}\n' "$target" "$target"
+    fi
+    return 0
+  fi
+
+  # Mounts and environment the container was created with.
+  if [[ "$format" == *'.HostConfig.Binds'* ]]; then
+    local settings_file="$ROOT/containers/$target.settings.json"
+    if [[ -f "$settings_file" ]]; then
+      cat "$settings_file"
+    else
+      printf '{"Service":"","Env":[],"Mounts":[],"Binds":null,"RequestedMounts":null}\n'
     fi
     return 0
   fi

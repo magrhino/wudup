@@ -3,8 +3,18 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from wudup import web_scheduler
+from wudup import web_scheduler, web_scheduler_scope
 from wudup.release_skips import ReleaseSkip, skips_by_service
+
+
+def _select(settings, grouping, policies, **kwargs):
+    return web_scheduler._auto_update_selection(
+        settings,
+        grouping,
+        policies,
+        scope=web_scheduler_scope.AutoUpdateScope(),
+        **kwargs,
+    )
 
 
 def test_auto_update_selection_prefers_earliest_scheduled_mode() -> None:
@@ -20,11 +30,15 @@ def test_auto_update_selection_prefers_earliest_scheduled_mode() -> None:
                         desired_tag="",
                         line_no=1,
                         services=("app",),
+                        selection_id="sel-1",
+                        runtime_services=("app",),
                     ),
                     SimpleNamespace(
                         desired_tag="",
                         line_no=2,
                         services=("worker",),
+                        selection_id="sel-2",
+                        runtime_services=("worker",),
                     ),
                 ),
             ),
@@ -49,7 +63,7 @@ def test_auto_update_selection_prefers_earliest_scheduled_mode() -> None:
         ),
     }
 
-    selection = web_scheduler._auto_update_selection(settings, grouping, policies)
+    selection = _select(settings, grouping, policies)
 
     assert selection is not None
     assert selection.update_mode == "z-earlier"
@@ -76,16 +90,22 @@ def test_auto_update_selection_excludes_unsatisfied_dependency_snoozes() -> None
                         desired_tag="",
                         line_no=1,
                         services=("app",),
+                        selection_id="sel-1",
+                        runtime_services=("app",),
                     ),
                     SimpleNamespace(
                         desired_tag="",
                         line_no=2,
                         services=("worker",),
+                        selection_id="sel-2",
+                        runtime_services=("worker",),
                     ),
                     SimpleNamespace(
                         desired_tag="",
                         line_no=3,
                         services=("db",),
+                        selection_id="sel-3",
+                        runtime_services=("db",),
                     ),
                 ),
             ),
@@ -118,7 +138,7 @@ def test_auto_update_selection_excludes_unsatisfied_dependency_snoozes() -> None
         ),
     }
 
-    selection = web_scheduler._auto_update_selection(
+    selection = _select(
         settings,
         grouping,
         policies,
@@ -149,16 +169,22 @@ def test_auto_update_selection_uses_eligible_candidate_schedule() -> None:
                         desired_tag="",
                         line_no=1,
                         services=("snoozed",),
+                        selection_id="sel-1",
+                        runtime_services=("snoozed",),
                     ),
                     SimpleNamespace(
                         desired_tag="",
                         line_no=2,
                         services=("later",),
+                        selection_id="sel-2",
+                        runtime_services=("later",),
                     ),
                     SimpleNamespace(
                         desired_tag="",
                         line_no=3,
                         services=("selected",),
+                        selection_id="sel-3",
+                        runtime_services=("selected",),
                     ),
                 ),
             ),
@@ -179,7 +205,7 @@ def test_auto_update_selection_uses_eligible_candidate_schedule() -> None:
             scheduled_for=scheduled_for,
         )
 
-    selection = web_scheduler._auto_update_selection(
+    selection = _select(
         settings,
         grouping,
         {
@@ -217,16 +243,22 @@ def test_auto_update_selection_requires_complete_consistent_service_policies() -
                         desired_tag="",
                         line_no=1,
                         services=("app", "sidecar"),
+                        selection_id="sel-1",
+                        runtime_services=("app", "sidecar"),
                     ),
                     SimpleNamespace(
                         desired_tag="",
                         line_no=2,
                         services=("worker", "db"),
+                        selection_id="sel-2",
+                        runtime_services=("worker", "db"),
                     ),
                     SimpleNamespace(
                         desired_tag="",
                         line_no=3,
                         services=("ready",),
+                        selection_id="sel-3",
+                        runtime_services=("ready",),
                     ),
                 ),
             ),
@@ -243,7 +275,7 @@ def test_auto_update_selection_requires_complete_consistent_service_policies() -
             scheduled_for=scheduled,
         )
 
-    selection = web_scheduler._auto_update_selection(
+    selection = _select(
         settings,
         grouping,
         {
@@ -276,6 +308,8 @@ def test_auto_update_selection_skips_digest_held_by_a_release_skip() -> None:
                         repo="repo/app",
                         line_no=1,
                         services=("app",),
+                        selection_id="sel-1",
+                        runtime_services=("app",),
                     ),
                     SimpleNamespace(
                         desired_tag="",
@@ -283,6 +317,8 @@ def test_auto_update_selection_skips_digest_held_by_a_release_skip() -> None:
                         repo="repo/worker",
                         line_no=2,
                         services=("worker",),
+                        selection_id="sel-2",
+                        runtime_services=("worker",),
                     ),
                 ),
             ),
@@ -324,7 +360,7 @@ def test_auto_update_selection_skips_digest_held_by_a_release_skip() -> None:
         ]
     )
 
-    selection = web_scheduler._auto_update_selection(
+    selection = _select(
         settings,
         grouping,
         policies,

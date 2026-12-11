@@ -390,7 +390,8 @@ def test_retag_preview_uses_cached_selected_github_latest_candidate(
     assert update["final_image"] == "ghcr.io/acme/app:v1.2.3"
     assert resolved_images == ["ghcr.io/acme/app:v1.2.3"]
     calls = _fake_docker_calls(fake_root)
-    assert calls.count("config --format json") == 1
+    # One render for discovery, one for the check that a recreate keeps app data.
+    assert calls.count("config --format json") == 2
     _assert_pending_grouping_did_not_mutate(calls)
 
 

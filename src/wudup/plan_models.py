@@ -312,3 +312,5 @@ class PendingGroupingResult:
     groups: tuple[PendingStackGroup, ...] = ()
     unmatched: tuple[PendingGroupingItem, ...] = ()
     warnings: tuple[str, ...] = ()
+    # ``stack/service`` keys that name a service in more than one Compose stack.
+    ambiguous_service_keys: frozenset[str] = frozenset()
