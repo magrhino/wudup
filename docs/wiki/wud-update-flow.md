@@ -78,6 +78,10 @@ the exact timestamp, or open **Exact timestamps** in run detail with touch or
 keyboard to see the recorded start and finish times. Failed, skipped, and missing checks remain explicit, and
 command success alone does not imply verification. Dry runs are labeled as
 unapplied plans. Preserved stopped services show skipped health checks.
+An app with no Docker health check shows **Running, no health check**: WUDup saw
+its container running, which does not prove the app works. A failed update says
+which step failed, marks later steps as not run, and says whether the app was
+left unchanged or rolled back.
 History includes recorded verification for runs with up to 200 update records.
 For larger runs it shows the exact record count and asks you to open the run for
 verification, without claiming that a partial set was verified. Full run detail
@@ -216,6 +220,13 @@ again. Check the stack and run the same start command.
 An update is blocked before anything changes when recreating an app would move
 its data to another folder or volume, or blank one of its environment values.
 See [Paths and variables in your stacks](../CONFIGURATION.md#paths-and-variables-in-your-stacks).
+
+If an update that edits the Compose file fails before any container changes, for
+example because the download failed, the updater restores the Compose file and
+leaves the containers alone. If it fails later, the updater also recreates the
+services from the restored file. That brings the old version back only where the
+file named a different image: a tag such as `latest` still points to the new
+download, and the result then says **Still on new version**.
 
 The updater runs Compose with the single discovered Compose file for each
 project. If any container in the project was started with other Compose files,

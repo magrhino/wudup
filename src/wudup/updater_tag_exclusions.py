@@ -580,6 +580,7 @@ def _recreate_preserving_runtime_state(
             "yourself so WUD sees the new label."
         )
         return False
+    runner.recreated_stacks.add(stack.index)
     if stopped:
         runner.log.info(
             f"[{stack.name}] Recreating stopped service(s) without starting them: "

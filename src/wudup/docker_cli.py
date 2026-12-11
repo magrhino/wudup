@@ -15,6 +15,7 @@ IMAGE_DIGESTS_FORMAT = "{{range .RepoDigests}}{{println .}}{{end}}"
 IMAGE_PLATFORM_FORMAT = "{{.Os}} {{.Architecture}} {{.Variant}}"
 CONTAINER_ID_FORMAT = "{{.Id}}"
 CONTAINER_IMAGE_ID_FORMAT = "{{.Image}}"
+CONTAINER_IMAGE_REF_FORMAT = "{{.Config.Image}}"
 CONTAINER_STATE_ERROR_FORMAT = "{{.State.Error}}"
 # Only long-standing inspect fields, so the template parses on older engines;
 # newer per-network keys such as DNSNames simply appear inside "Networks".
@@ -180,6 +181,10 @@ class DockerCli:
 
     def container_image_id(self, container: str) -> str:
         return _first_nonblank(self.inspect(container, CONTAINER_IMAGE_ID_FORMAT))
+
+    def container_image_ref(self, container: str) -> str:
+        """Return the image reference the container was created from."""
+        return _first_nonblank(self.inspect(container, CONTAINER_IMAGE_REF_FORMAT))
 
     def container_state_error(self, container: str) -> str:
         """Return the error from the container's last failed start, if any."""

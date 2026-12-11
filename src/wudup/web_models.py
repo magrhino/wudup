@@ -156,6 +156,7 @@ __all__ = (
     "RunVerificationHealthStatus",
     "RunVerificationImageStatus",
     "RunVerificationItem",
+    "RunVerificationRollbackStatus",
     "RunVerificationStatus",
     "RunVerificationSummary",
     "RunVerificationWudStatus",
@@ -1378,17 +1379,36 @@ RunVerificationStatus = Literal["verified", "needs_review"]
 RunVerificationImageStatus = Literal[
     "new_image_running",
     "already_current",
+    "pulled",
+    "not_updated",
     "failed",
     "unknown",
 ]
-RunVerificationContainerStatus = Literal["recreated", "skipped", "failed", "unknown"]
+RunVerificationContainerStatus = Literal[
+    "recreated",
+    "skipped",
+    "not_attempted",
+    "failed",
+    "unknown",
+]
 RunVerificationHealthStatus = Literal[
     "passed",
+    "no_healthcheck",
+    "not_attempted",
     "skipped",
     "timed_out",
     "service_disappeared",
     "failed",
     "unknown",
+]
+# What happened to the app after a failed update; "none" when it did not fail or
+# was left on whatever the failed update started.
+RunVerificationRollbackStatus = Literal[
+    "none",
+    "unchanged",
+    "rolled_back",
+    "not_rolled_back",
+    "failed",
 ]
 RunVerificationWudStatus = Literal[
     "removed",
@@ -1516,6 +1536,7 @@ class RunVerificationItem(BaseModel):
     container_status: RunVerificationContainerStatus = "unknown"
     health_status: RunVerificationHealthStatus = "unknown"
     wud_status: RunVerificationWudStatus = "unknown"
+    rollback_status: RunVerificationRollbackStatus = "none"
     follow_up_needed: bool = True
     summary: str = ""
 
