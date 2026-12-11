@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TextIO, TypedDict
 
 from . import request_scope
+from .container_identity import running_in_container
 
 try:  # pragma: no cover - platform availability is covered by fallback tests.
     import fcntl
@@ -390,13 +391,31 @@ class CommandRunner:
         if not _is_compose_command(argv):
             return merged
         source = os.environ if merged is None else merged
-        if _COMPOSE_EXCLUDED_ENV.isdisjoint(source):
+        excluded = _COMPOSE_EXCLUDED_ENV | _WUDUP_PATH_ENV
+        if running_in_container():
+            excluded |= _CONTAINER_ENV
+        host_home = _host_home(source)
+        project_directory = _compose_project_directory(argv)
+        if not host_home and not project_directory and excluded.isdisjoint(source):
             return merged
-        return {
-            name: value
-            for name, value in source.items()
-            if name not in _COMPOSE_EXCLUDED_ENV
+        compose_env = {
+            name: value for name, value in source.items() if name not in excluded
         }
+        if project_directory:
+            # Compose fills in PWD from the folder it runs in, which is WUDup's
+            # path for the stack; the host's is the project directory.
+            compose_env["PWD"] = project_directory
+        if host_home:
+            # The Docker CLI finds registry logins and plugins under HOME, so
+            # keep it on WUDup's own Docker config when either home has one.
+            # Everything set here overrides a stack's own .env.
+            docker_config = Path(source.get("HOME") or Path.home()) / ".docker"
+            if not source.get("DOCKER_CONFIG") and (
+                docker_config.is_dir() or Path(host_home, ".docker").is_dir()
+            ):
+                compose_env["DOCKER_CONFIG"] = str(docker_config)
+            compose_env["HOME"] = host_home
+        return compose_env
 
     def _merged_env(self, env: Mapping[str, str] | None) -> dict[str, str] | None:
         if self._env is None and env is None:
@@ -432,8 +451,34 @@ _COMPOSE_PROJECT_ENV = frozenset(
 # .env file. Keep it out of managed stacks, which could otherwise interpolate it.
 _WUD_BOOTSTRAP_ENV = frozenset({"WUD_AUTH_ADMIN_PASSWORD", "WUD_AUTH_ADMIN_USER"})
 _COMPOSE_EXCLUDED_ENV = _COMPOSE_PROJECT_ENV | _WUD_BOOTSTRAP_ENV
+# Docker sets HOSTNAME to WUDup's container ID, which would override a stack's
+# own .env. On a host it is the operator's own variable.
+_CONTAINER_ENV = frozenset({"HOSTNAME"})
+HOST_HOME_ENV = "HOST_HOME"
+# Where WUDup runs, and what it gives Compose as HOME instead.
+_WUDUP_PATH_ENV = frozenset({"OLDPWD", "PWD", HOST_HOME_ENV})
 _REUSABLE_DOCKER_READS = frozenset({"inspect", "ps", "version"})
 _REUSABLE_COMPOSE_READS = frozenset({"config", "ps", "version"})
+
+
+def _host_home(environ: Mapping[str, str]) -> str:
+    value = environ.get(HOST_HOME_ENV, "").strip()
+    # The Compose examples fill this from the operator's shell; ignore a value
+    # that is not a path on the Docker host rather than failing at startup.
+    return value if os.path.isabs(value) else ""
+
+
+def _compose_project_directory(argv: Sequence[str]) -> str:
+    """Return the ``--project-directory`` WUDup passes to Compose, if any."""
+
+    options = argv[2:4]
+    return options[1] if len(options) == 2 and options[0] == "--project-directory" else ""
+
+
+def compose_home(environ: Mapping[str, str]) -> str:
+    """Return what Compose resolves ``~`` and ``${HOME}`` to for managed stacks."""
+
+    return _host_home(environ) or environ.get("HOME") or str(Path.home())
 
 
 def _timing_phase(argv: tuple[str, ...]) -> str:

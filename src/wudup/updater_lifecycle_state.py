@@ -50,6 +50,10 @@ class _StackUpdateState:
     compose_backup: Path | None = None
     compose_written_hashes: list[str] = field(default_factory=list)
     compose_restored: bool = False
+    previous_container_images: dict[str, frozenset[str]] = field(default_factory=dict)
+    """Image IDs each service's containers ran before the recreate, where known."""
+    recreate_started: bool = False
+    """Containers may have changed, so a rollback has to bring services back."""
     health_verified: bool = False
     """The rewritten Compose file passed the health gate and must be kept."""
     running_services: tuple[str, ...] = ()

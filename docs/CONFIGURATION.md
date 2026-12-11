@@ -47,11 +47,32 @@ so keep only WUDup and WUD settings in this file. WUDup removes
 `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`, `COMPOSE_PROFILES`, `COMPOSE_ENV_FILES`,
 `COMPOSE_PATH_SEPARATOR`, `COMPOSE_DISABLE_ENV_FILE`, and WUD's
 `WUD_AUTH_ADMIN_USER`/`WUD_AUTH_ADMIN_PASSWORD` before it runs Compose for your
-stacks, because in its own environment they describe the WUDup deployment.
+stacks, because in its own environment they describe the WUDup deployment. In a
+container it also removes `HOSTNAME`, which Docker sets to WUDup's container ID.
+`${PWD}` is the stack's own folder.
 
 WUD receives only the variables listed under its own service and never loads
 `.env` with `env_file`. WUD reads its own `WUD_*` settings, so do not pass
 WUDup variables to the `wud` service.
+
+## Paths And Variables In Your Stacks
+
+WUDup runs Compose inside its own container, so `~`, `${HOME}`, and variables
+that only your shell sets can resolve differently than when you start a stack
+yourself. Set [`HOST_HOME`](#first-run-compose-settings) to your home folder, and
+put other variables a stack needs in the `.env` file next to its Compose file.
+
+Before an update, retag, or tracking repair recreates an app, WUDup compares its
+existing container with what Compose would create. It blocks the change when a
+path in the app would get a different host folder or volume, when a mounted host
+folder would be replaced by another one, or when an environment value would
+become blank. It also blocks when it cannot compare them.
+The plan shows what would change and how to fix it. If you changed a mount on
+purpose, run `docker compose up -d` for that app once yourself, then retry.
+
+The comparison does not cover other settings, such as ports, mounts that are only
+added or removed, or an environment value that gets a different default or
+disappears because an optional `env_file` is not readable inside WUDup.
 
 ## Variable Groups
 
@@ -76,6 +97,7 @@ the other defaults fit a loopback, read-only first run.
 | `WUDUP_ENV_FILE` | `.env` | Read only by Compose, from the shell or a file passed with `--env-file`. Names the env file the `wudup` service loads with `env_file`; a relative path is relative to the Compose file. `wudup init` writes it into the env file it generates. |
 | `WUDUP_SECRETS_DIR` | `./secrets` | Read only by Compose. Directory that holds `wud_api_password`, the [WUD password secret](#wud-password-secret); a relative path is relative to the Compose file. |
 | `HOST_DOCKER_BASE` | Compose examples: `/srv/docker`; host commands: unset | Host directory that contains your Compose stacks. The Compose examples mount it at the same absolute path and set `DOCKER_BASE` from it. For host commands it is an optional daemon-visible host root matching `DOCKER_BASE` inside the helper. The path must also be mounted/readable inside the helper because Compose uses it as `--project-directory`. |
+| `HOST_HOME` | Compose examples: `${HOME}` of whoever starts WUDup; otherwise unset | Absolute path of the home folder on the Docker host that your stacks mean by `~` or `${HOME}`. WUDup gives it to Compose as `HOME`; registry logins still come from WUDup's own `HOME`. Set it when WUDup is started by another user, such as with `sudo` or from Portainer. See [Paths and variables in your stacks](#paths-and-variables-in-your-stacks). |
 | `WEBUI_LOG_DIR` | `./logs` | Host-side directory mounted at `/logs` by the long-running WebUI Compose examples; persists updater logs and SQLite state. |
 | `WEBUI_HTTP_BIND` | `127.0.0.1` | Host-side bind address used by the long-running WebUI Compose examples. Keep loopback for first run; use a LAN address or `0.0.0.0` only with `WUD_WEB_PUBLIC_ORIGIN` configured. |
 | `WUD_WEB_PORT` | `7417` | Port passed to Uvicorn when running `wudup web`. The WebUI Compose examples also publish this port on `WEBUI_HTTP_BIND`. |
@@ -96,7 +118,7 @@ rather than the variable. Host commands set them directly.
 | `WUD_OUT_FILE` | Host: `$DOCKER_BASE/wud/out/images.todo`; container: `/out/images.todo` | Shared pending-update file. |
 | `WUD_LOG_DIR` | Host: `./logs`; container: `/logs` | Updater log directory. Set to `$DOCKER_BASE/logs` to keep the previous layout. |
 | `WUD_DB_PATH` | `$WUD_LOG_DIR/wudup.sqlite` | SQLite database path for setup state, sessions, run history, audit records, and managed tag exclusions. Preserve this file for WebUI login continuity and history. |
-| `HOME` | Container user's home; hardened example: `/tmp` | Home directory for Docker CLI configuration. The hardened example points it at the `/tmp` tmpfs so the Docker CLI has a writable home on the read-only root filesystem. |
+| `HOME` | Container user's home; hardened example: `/tmp` | Home directory for WUDup's own Docker CLI configuration; stacks use `HOST_HOME`. The hardened example points it at the `/tmp` tmpfs so the Docker CLI has a writable home on the read-only root filesystem. |
 
 See [Database File Permissions](#database-file-permissions) for how WUDup
 protects `WUD_DB_PATH`.

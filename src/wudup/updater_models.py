@@ -83,6 +83,8 @@ class UpdaterOptions:
     ] = ()
     update_selections: tuple[UpdateSelection, ...] = ()
     tag_stream_updates: tuple[TagStreamUpdate, ...] = ()
+    # ``stack/service`` keys this run may change or recreate; None allows any.
+    allowed_service_keys: frozenset[str] | None = None
     # None disables WebUI self-protection; empty enables image checks without a runtime target.
     protected_container: str | None = None
 
@@ -335,6 +337,10 @@ class FailureRecord:
     health_details: str = ""
     note: str = ""
     wud_restored: bool | None = None
+    rollback: str = ""
+    """What the rollback did, or empty when this failure had none."""
+    image_restored: dict[str, bool] = field(default_factory=dict)
+    """Whether each service is back on its old image, where that is known."""
 
 
 @dataclass(frozen=True)

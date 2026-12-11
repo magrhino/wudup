@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request
 
 from . import web_database, web_job_registry, web_retag_apply, web_retag_preview
 from .compose import (
+    ComposeCli,
     ComposeStack,
     ServiceImage,
 )
@@ -36,6 +37,7 @@ from .images import (
     repo_key,
     tag_value_valid,
 )
+from .recreate_settings import RECREATE_SETTINGS_CHANGED, recreate_settings_block
 from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .release_notes import (
     GitHubClient,
@@ -286,6 +288,7 @@ def build_retag_plan(
 
     selected, preview_issues = _preview_retag_updates(settings, candidates)
     issues.extend(preview_issues)
+    issues.extend(_recreate_settings_issues(settings, selected))
     compose_hashes = _compose_hashes(selected)
     status = _retag_plan_status(selected, choices, issues)
     stacks = _retag_plan_stacks(selected)
@@ -305,6 +308,30 @@ def build_retag_plan(
         updates=tuple(selected),
         compose_hashes=compose_hashes,
     )
+
+
+def _recreate_settings_issues(
+    settings: WebSettings,
+    selected: Sequence[_RetagPlanUpdate],
+) -> list[RetagPlanIssue]:
+    runner = _command_runner(settings)
+    docker, compose = DockerCli(runner=runner), ComposeCli(runner=runner)
+    issues: list[RetagPlanIssue] = []
+    for stack in _ordered_retag_stacks(selected):
+        block = recreate_settings_block(
+            docker, compose, stack,
+            web_retag_apply._retag_stack_services(selected, stack),
+            settings.command_env,
+        )
+        if block is not None:
+            issues.append(RetagPlanIssue(
+                severity="error",
+                code=RECREATE_SETTINGS_CHANGED,
+                message=block.message,
+                stack=stack.name,
+                service=", ".join(block.services),
+            ))
+    return issues
 
 
 def _selected_retag_plan_updates(

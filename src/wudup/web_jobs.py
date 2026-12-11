@@ -89,6 +89,7 @@ class ApplyJobRunContext:
     update_mode_override: str | None = None
     metadata_extra: Mapping[str, Any] | None = None
     auto_update_schedule_keys: tuple[str, ...] = ()
+    allowed_service_keys: frozenset[str] | None = None
     start_event: Event | None = None
     pending_source_active: PendingSourceActive = "api"
     pending_source_text: str | None = None
@@ -380,6 +381,7 @@ def _run_apply_job(
             effective_config_loader=effective_config_loader,
             update_mode_override=run_context.update_mode_override,
             metadata_extra=run_context.metadata_extra,
+            allowed_service_keys=run_context.allowed_service_keys,
             wud_file=pending_wud_file,
             wud_file_label=pending_wud_file_label,
         )
@@ -583,6 +585,7 @@ def _apply_options(
     wud_file_label: str,
     update_mode_override: str | None = None,
     metadata_extra: Mapping[str, Any] | None = None,
+    allowed_service_keys: frozenset[str] | None = None,
 ) -> UpdaterOptions:
     line_spec = _line_spec(selection_scope.line_numbers)
     metadata = {
@@ -634,6 +637,7 @@ def _apply_options(
         log_dir_label=str(config.log_dir),
         metadata_json=metadata_json,
         update_selections=selection_scope.update_selections,
+        allowed_service_keys=allowed_service_keys,
         protected_container=settings.restart_container,
     )
 

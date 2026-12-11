@@ -6,6 +6,7 @@ import type {
   RunVerificationContainerStatus,
   RunVerificationHealthStatus,
   RunVerificationImageStatus,
+  RunVerificationRollbackStatus,
   RunVerificationSummary,
   RunVerificationWudStatus,
 } from "../api/client";
@@ -42,7 +43,7 @@ function statusTagType(status: string): TagType {
   ) {
     return "error";
   }
-  if (status === "unknown") {
+  if (status === "unknown" || status === "not_rolled_back") {
     return "warning";
   }
   if (
@@ -64,6 +65,8 @@ function imageLabel(status: RunVerificationImageStatus): string {
   return {
     new_image_running: "New image running",
     already_current: "Already current",
+    pulled: "Image pulled",
+    not_updated: "Image not updated",
     failed: "Image failed",
     unknown: "Image unknown",
   }[status] ?? fallbackStatusLabel(status);
@@ -73,6 +76,7 @@ function containerLabel(status: RunVerificationContainerStatus): string {
   return {
     recreated: "Recreated",
     skipped: "Recreate skipped",
+    not_attempted: "Not recreated",
     failed: "Recreate failed",
     unknown: "Container unknown",
   }[status] ?? fallbackStatusLabel(status);
@@ -81,11 +85,23 @@ function containerLabel(status: RunVerificationContainerStatus): string {
 function healthLabel(status: RunVerificationHealthStatus): string {
   return {
     passed: "Health passed",
+    no_healthcheck: "Running, no health check",
+    not_attempted: "Health not checked",
     skipped: "Health skipped",
     timed_out: "Health timed out",
     service_disappeared: "Service disappeared",
     failed: "Health failed",
     unknown: "Health unknown",
+  }[status] ?? fallbackStatusLabel(status);
+}
+
+function rollbackLabel(status: RunVerificationRollbackStatus): string {
+  return {
+    none: "",
+    unchanged: "App not changed",
+    rolled_back: "Rolled back to previous version",
+    not_rolled_back: "Still on new version",
+    failed: "Rollback failed",
   }[status] ?? fallbackStatusLabel(status);
 }
 
@@ -137,6 +153,13 @@ function wudLabel(status: RunVerificationWudStatus): string {
           </n-tag>
           <n-tag size="small" :type="statusTagType(item.health_status)">
             {{ healthLabel(item.health_status) }}
+          </n-tag>
+          <n-tag
+            v-if="item.rollback_status && item.rollback_status !== 'none'"
+            size="small"
+            :type="statusTagType(item.rollback_status)"
+          >
+            {{ rollbackLabel(item.rollback_status) }}
           </n-tag>
           <n-tag size="small" :type="statusTagType(item.wud_status)">
             {{ wudLabel(item.wud_status) }}

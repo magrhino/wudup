@@ -1315,20 +1315,31 @@ export type RunVerificationStatus = "verified" | "needs_review";
 export type RunVerificationImageStatus =
   | "new_image_running"
   | "already_current"
+  | "pulled"
+  | "not_updated"
   | "failed"
   | "unknown";
 export type RunVerificationContainerStatus =
   | "recreated"
   | "skipped"
+  | "not_attempted"
   | "failed"
   | "unknown";
 export type RunVerificationHealthStatus =
   | "passed"
+  | "no_healthcheck"
+  | "not_attempted"
   | "skipped"
   | "timed_out"
   | "service_disappeared"
   | "failed"
   | "unknown";
+export type RunVerificationRollbackStatus =
+  | "none"
+  | "unchanged"
+  | "rolled_back"
+  | "not_rolled_back"
+  | "failed";
 export type RunVerificationWudStatus =
   | "removed"
   | "restored"
@@ -1348,6 +1359,7 @@ export interface RunVerificationItem {
   container_status: RunVerificationContainerStatus;
   health_status: RunVerificationHealthStatus;
   wud_status: RunVerificationWudStatus;
+  rollback_status?: RunVerificationRollbackStatus;
   follow_up_needed: boolean;
   summary: string;
 }

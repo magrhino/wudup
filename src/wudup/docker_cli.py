@@ -15,6 +15,7 @@ IMAGE_DIGESTS_FORMAT = "{{range .RepoDigests}}{{println .}}{{end}}"
 IMAGE_PLATFORM_FORMAT = "{{.Os}} {{.Architecture}} {{.Variant}}"
 CONTAINER_ID_FORMAT = "{{.Id}}"
 CONTAINER_IMAGE_ID_FORMAT = "{{.Image}}"
+CONTAINER_IMAGE_REF_FORMAT = "{{.Config.Image}}"
 CONTAINER_STATE_ERROR_FORMAT = "{{.State.Error}}"
 # Only long-standing inspect fields, so the template parses on older engines;
 # newer per-network keys such as DNSNames simply appear inside "Networks".
@@ -25,6 +26,15 @@ CONTAINER_DNS_FORMAT = (
     '"Ports":{{json .NetworkSettings.Ports}},'
     '"PortBindings":{{json .HostConfig.PortBindings}},'
     '"NetworkMode":{{json .HostConfig.NetworkMode}}}'
+)
+# What a recreate must not change; see recreate_settings.py.
+CONTAINER_SETTINGS_FORMAT = (
+    '{"Service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+    '"Oneoff":{{json (index .Config.Labels "com.docker.compose.oneoff")}},'
+    '"Env":{{json .Config.Env}},'
+    '"Mounts":{{json .Mounts}},'
+    '"Binds":{{json .HostConfig.Binds}},'
+    '"RequestedMounts":{{json .HostConfig.Mounts}}}'
 )
 
 
@@ -172,6 +182,10 @@ class DockerCli:
     def container_image_id(self, container: str) -> str:
         return _first_nonblank(self.inspect(container, CONTAINER_IMAGE_ID_FORMAT))
 
+    def container_image_ref(self, container: str) -> str:
+        """Return the image reference the container was created from."""
+        return _first_nonblank(self.inspect(container, CONTAINER_IMAGE_REF_FORMAT))
+
     def container_state_error(self, container: str) -> str:
         """Return the error from the container's last failed start, if any."""
         return _first_nonblank(self.inspect(container, CONTAINER_STATE_ERROR_FORMAT))
@@ -182,7 +196,18 @@ class DockerCli:
         Raises ``CommandError`` when Docker fails and ``ValueError`` or ``TypeError``
         when the output is not the expected JSON object.
         """
-        details = json.loads(_first_nonblank(self.inspect(container, CONTAINER_DNS_FORMAT)))
+        return self._inspect_object(container, CONTAINER_DNS_FORMAT)
+
+    def container_settings(self, container: str) -> dict[str, object]:
+        """Return the container's Compose service, environment, and mounts.
+
+        The environment can hold secrets; never log it. Raises like
+        ``container_dns_details``.
+        """
+        return self._inspect_object(container, CONTAINER_SETTINGS_FORMAT)
+
+    def _inspect_object(self, container: str, fmt: str) -> dict[str, object]:
+        details = json.loads(_first_nonblank(self.inspect(container, fmt)))
         if not isinstance(details, dict):
             raise TypeError("unexpected docker inspect output")
         return details
