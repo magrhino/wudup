@@ -392,6 +392,7 @@ class UpdateFromWudTagExclusionTests(UpdateFromWudRunnerTestCase):
             stack=stack,
             service="app",
             compose_image="repo/app:1.0",
+            resolved="repo/app:1.0",
             target=target,
         )
         runner = mock.Mock()

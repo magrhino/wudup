@@ -649,6 +649,37 @@ describe("RunDetailView", () => {
     expect(wrapper.text().includes("Replace this service image")).toBe(guidance);
   });
 
+  it("shows a rolled back update and steps that never ran", async () => {
+    const { pinia, router, runs } = await setupRoute("/runs/13");
+    const base = runVerification().items[0]!;
+    runs.runDetails = {
+      13: runDetail({
+        id: 13,
+        verification: runVerification({
+          status: "needs_review",
+          verified_count: 0,
+          needs_review_count: 2,
+          items: [
+            { ...base, line_no: 1, image_status: "pulled", container_status: "recreated", health_status: "failed", rollback_status: "rolled_back", wud_status: "restored", follow_up_needed: true },
+            { ...base, line_no: 2, image_status: "failed", container_status: "not_attempted", health_status: "not_attempted", rollback_status: "unchanged", wud_status: "restored", follow_up_needed: true },
+          ],
+        }),
+      }),
+    };
+    vi.spyOn(runs, "loadRunDetail").mockResolvedValue();
+
+    const wrapper = mountWithApp(RunDetailView, { pinia, router });
+    await flushPromises();
+
+    const tags = wrapper.findAll(".run-verification-row").map((row) =>
+      row.findAll(".run-verification-tags > *").map((tag) => tag.text()),
+    );
+    expect(tags).toEqual([
+      ["Image pulled", "Recreated", "Health failed", "Rolled back to previous version", "Kept pending in WUD", "Follow-up needed"],
+      ["Image failed", "Not recreated", "Health not checked", "App not changed", "Kept pending in WUD", "Follow-up needed"],
+    ]);
+  });
+
   it("renders fallback labels for unexpected verification statuses", async () => {
     const { pinia, router, runs } = await setupRoute("/runs/12");
     const unexpectedItem = {

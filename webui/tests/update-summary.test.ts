@@ -68,6 +68,34 @@ describe("update summaries", () => {
     expect(texts(value)).toContain("Health evidence incomplete");
   });
 
+  it("says an update was rolled back instead of only listing failed steps", () => {
+    const value = run();
+    Object.assign(value.verification!.items[0], { image_status: "pulled", container_status: "recreated", health_status: "failed", rollback_status: "rolled_back", follow_up_needed: true });
+    expect(texts(value)).toBe("Image needs attention · Health needs attention · Rolled back to previous version · Follow-up needed");
+    value.verification!.items[0].rollback_status = "failed";
+    expect(texts(value)).toContain("Rollback failed");
+    value.verification!.items[0].rollback_status = "not_rolled_back";
+    expect(texts(value)).toContain("Still on new version");
+    value.verification!.items[0].rollback_status = "failed";
+    expect(texts(value)).not.toContain("Rolled back");
+    value.verification!.items.push({ ...value.verification!.items[0], stack_name: "other", rollback_status: "rolled_back" });
+    expect(texts(value)).toContain("Rollback failed · 1/2 · Rolled back · 1/2");
+  });
+
+  it("does not report a health failure for a step that never ran", () => {
+    const value = run();
+    Object.assign(value.verification!.items[0], { image_status: "failed", container_status: "not_attempted", health_status: "not_attempted", rollback_status: "unchanged", follow_up_needed: true });
+    expect(texts(value)).toBe("Image needs attention · Health not checked · Follow-up needed");
+  });
+
+  it("does not count an app without a health check as passed", () => {
+    const value = run();
+    value.verification!.items[0].health_status = "no_healthcheck";
+    expect(resultSignals(value)[1]).toEqual({ text: "Running, no health check", tone: "default" });
+    value.verification!.items.push({ ...value.verification!.items[0], stack_name: "other", health_status: "passed" });
+    expect(resultSignals(value)[1]).toEqual({ text: "Health checks · 1 passed · 1 without a health check", tone: "default" });
+  });
+
   it("distinguishes mixed passed and skipped health checks from missing evidence", () => {
     const value = run();
     value.verification!.items.push({ ...value.verification!.items[0], stack_name: "other", image_status: "already_current", health_status: "skipped" });

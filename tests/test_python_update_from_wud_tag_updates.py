@@ -682,7 +682,7 @@ class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
         report = self.latest_error_report().read_text(encoding="utf-8")
         self.assertNotIn("ghcr.io/acme/current:1.0", report)
         self.assertIn("ghcr.io/acme/stale:1.0", report)
-        self.assertIn("tag rollback=restored-and-healthy", report)
+        self.assertIn("tag rollback=no-container-changed", report)
         self.assertIn("stale pending digest detected", report)
         self.assertNotIn("stale pending digest entry was removed", report)
     def test_tag_backup_failure_restores_line_without_traceback(self) -> None:

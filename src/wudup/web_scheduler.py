@@ -10,12 +10,20 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from datetime import time as datetime_time
 from threading import Event, Thread
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException
 
-from . import web_database, web_job_registry, web_jobs, web_pending_sources
+from . import (
+    web_database,
+    web_job_registry,
+    web_jobs,
+    web_pending_sources,
+    web_scheduler_scope,
+)
+from .command import CommandRunner
+from .compose import ComposeCli
 from .config import UpdaterConfig
 from .db import (
     active_dependency_snooze_rows,
@@ -29,6 +37,7 @@ from .db import (
 from .digest_provenance import DigestTagProvenance
 from .plans import (
     DryRunPlan,
+    _PlanSelectionScope,
     build_dry_run_plan_from_pending_source,
     resolve_pending_groups,
 )
@@ -39,6 +48,7 @@ from .release_skips import (
     skip_from_row,
     skips_by_service,
 )
+from .updater_models import UpdateSelection
 from .web_database import immediate_transaction as _immediate_transaction
 from .web_job_registry import plan_can_apply
 from .web_metadata import json_object as _json_object
@@ -66,9 +76,20 @@ AUTO_UPDATE_HOLD_PLAN_BLOCKED = (
     "The update plan could not be applied automatically; open Pending updates "
     "to review it."
 )
+AUTO_UPDATE_HOLD_WUD_UNAVAILABLE = (
+    "WUDup could not get the list of updates from WUD. Check that WUD is running "
+    "and that WUDup can reach it."
+)
 AUTO_UPDATE_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 LOGGER = logging.getLogger(__name__)
-AutoUpdateCandidate = tuple[int, tuple[str, ...], tuple[AutoUpdatePolicy, ...]]
+
+
+class AutoUpdateCandidate(NamedTuple):
+    line_no: int
+    service_keys: tuple[str, ...]
+    policies: tuple[AutoUpdatePolicy, ...]
+    selection_id: str
+    runtime_service_keys: tuple[str, ...]
 
 
 class AutoUpdateScheduleReservationError(RuntimeError):
@@ -215,6 +236,7 @@ def _auto_update_tick(
                             "timezone": settings.config.timezone_name,
                         },
                         auto_update_schedule_keys=selection.schedule_keys,
+                        allowed_service_keys=selection.allowed_service_keys,
                         start_event=start_event,
                         pending_source_text=pending_source.text,
                         pending_source_active=pending_source.active,
@@ -355,6 +377,11 @@ def _auto_update_candidate(
         settings,
         force_api=True,
     )
+    if pending_source.degraded and not pending_source.exists:
+        # An unreadable WUD is not "nothing to update": keep the due slots.
+        for policy in policies.values():
+            held.setdefault(policy.schedule_key, AUTO_UPDATE_HOLD_WUD_UNAVAILABLE)
+        return None
     parsed = pending_source.parsed
 
     effective_config = effective_config_loader(settings)
@@ -380,6 +407,14 @@ def _auto_update_candidate(
         skip_from_row(row)
         for row in active_release_skip_rows(conn, service_keys=pending_service_keys)
     )
+    scope = web_scheduler_scope.load_auto_update_scope(conn, grouping, now_utc=now_utc)
+    snapshot = pending_source.wud_snapshot
+    current_selection_ids = web_scheduler_scope.current_selection_ids(
+        grouping,
+        policies,
+        () if snapshot is None else snapshot.inventory_containers,
+        ComposeCli(runner=CommandRunner(env=settings.command_env)),
+    )
     checked: dict[str, str] = {}
     result: tuple[
         AutoUpdateSelection,
@@ -392,6 +427,9 @@ def _auto_update_candidate(
             settings,
             grouping,
             remaining,
+            scope=scope,
+            refused=checked,
+            current_selection_ids=current_selection_ids,
             dependency_snoozes=dependency_snoozes,
             release_skips=release_skips,
         )
@@ -399,13 +437,14 @@ def _auto_update_candidate(
             break
         plan = _build_auto_update_plan(
             settings,
-            selection.line_numbers,
+            selection.update_selections,
             update_mode_override=selection.update_mode,
             base_config=effective_config,
             known_digest_provenance_by_service=known_digest_provenance_by_service,
             pending_source=pending_source,
         )
-        if plan_can_apply(plan, settings):
+        outside = scope.outside_selection(plan, selection.service_keys)
+        if not outside and plan_can_apply(plan, settings):
             checked.update(
                 (schedule_key, AUTO_UPDATE_HOLD_OTHER_MODE)
                 for schedule_key in selection.deferred_schedule_keys
@@ -413,8 +452,12 @@ def _auto_update_candidate(
             result = (selection, plan, pending_source)
             break
         # A blocked plan must not starve due slots in other update modes.
+        reason = AUTO_UPDATE_HOLD_PLAN_BLOCKED
+        if outside:
+            reason = web_scheduler_scope.outside_scope_reason(outside)
+            LOGGER.error("scheduled auto-update refused: %s", reason)
         checked.update(
-            (schedule_key, AUTO_UPDATE_HOLD_PLAN_BLOCKED)
+            (schedule_key, reason)
             for schedule_key in selection.schedule_keys
         )
         remaining = {
@@ -432,7 +475,7 @@ def _auto_update_candidate(
 
 def _build_auto_update_plan(
     settings: WebSettings,
-    line_numbers: Sequence[int],
+    update_selections: Sequence[UpdateSelection],
     *,
     update_mode_override: str | None,
     base_config: UpdaterConfig,
@@ -450,7 +493,8 @@ def _build_auto_update_plan(
         source_file=pending_source.source_file,
         source_hash=pending_source.source_hash,
         source=pending_source.plan_source(),
-        line_numbers=line_numbers,
+        line_numbers=(),
+        selection_scope=_PlanSelectionScope(update_selections=update_selections),
         allow_tag_updates=False,
         digest_pin_label_rewrite_approvals=(),
         host_docker_base=settings.host_docker_base,
@@ -590,6 +634,9 @@ def _auto_update_selection(
     grouping: Any,
     policies: Mapping[str, AutoUpdatePolicy],
     *,
+    scope: web_scheduler_scope.AutoUpdateScope,
+    refused: dict[str, str] | None = None,
+    current_selection_ids: Collection[str] = (),
     dependency_snoozes: Iterable[Any] = (),
     release_skips: Mapping[str, tuple[ReleaseSkip, ...]] | None = None,
 ) -> AutoUpdateSelection | None:
@@ -599,23 +646,26 @@ def _auto_update_selection(
         settings,
         grouping,
         policies,
+        current_selection_ids=current_selection_ids,
         release_skips=release_skips or {},
     )
-    lines_by_mode, services_by_mode, schedules_by_mode, scheduled_for_by_mode = (
+    selections_by_mode, services_by_mode, schedules_by_mode, scheduled_for_by_mode = (
         _eligible_auto_update_candidates_by_mode(
             candidates_by_mode,
+            scope=scope,
+            refused={} if refused is None else refused,
             dependency_snoozes=dependency_snoozes,
         )
     )
     eligible_modes = [
         mode
-        for mode in sorted(lines_by_mode)
-        if lines_by_mode[mode] and mode in scheduled_for_by_mode
+        for mode in sorted(selections_by_mode)
+        if selections_by_mode[mode] and mode in scheduled_for_by_mode
     ]
     if not eligible_modes:
         return None
     mode = min(eligible_modes, key=lambda item: scheduled_for_by_mode[item])
-    line_numbers = tuple(sorted(set(lines_by_mode[mode])))
+    update_selections = tuple(selections_by_mode[mode])
     deferred_schedule_keys = {
         schedule_key
         for other_mode in eligible_modes
@@ -623,11 +673,15 @@ def _auto_update_selection(
         for schedule_key in schedules_by_mode[other_mode]
     }
     return AutoUpdateSelection(
-        line_numbers=line_numbers,
+        line_numbers=tuple(sorted({item.line_no for item in update_selections})),
+        update_selections=update_selections,
         service_keys=tuple(sorted(services_by_mode[mode])),
         schedule_keys=tuple(sorted(schedules_by_mode[mode])),
         scheduled_for=scheduled_for_by_mode[mode],
         update_mode=mode,
+        allowed_service_keys=(
+            scope.recreatable_with(services_by_mode[mode]) | services_by_mode[mode]
+        ),
         deferred_schedule_keys=tuple(sorted(deferred_schedule_keys)),
     )
 
@@ -637,11 +691,14 @@ def _auto_update_candidates_by_mode(
     grouping: Any,
     policies: Mapping[str, AutoUpdatePolicy],
     *,
+    current_selection_ids: Collection[str],
     release_skips: Mapping[str, tuple[ReleaseSkip, ...]],
 ) -> dict[str, list[AutoUpdateCandidate]]:
     candidates_by_mode: dict[str, list[AutoUpdateCandidate]] = {}
     for group in grouping.groups:
         for item in group.items:
+            if item.selection_id in current_selection_ids:
+                continue
             candidate = _auto_update_candidate_for_item(
                 settings,
                 group.name,
@@ -689,20 +746,30 @@ def _auto_update_candidate_for_item(
         for policy in concrete
     ):
         return None
-    return mode, (item.line_no, service_keys, concrete)
+    return mode, AutoUpdateCandidate(
+        line_no=item.line_no,
+        service_keys=service_keys,
+        policies=concrete,
+        selection_id=item.selection_id,
+        runtime_service_keys=tuple(
+            f"{group_name}/{service}" for service in item.runtime_services
+        ),
+    )
 
 
 def _eligible_auto_update_candidates_by_mode(
     candidates_by_mode: Mapping[str, Sequence[AutoUpdateCandidate]],
     *,
+    scope: web_scheduler_scope.AutoUpdateScope,
+    refused: dict[str, str],
     dependency_snoozes: Iterable[Any],
 ) -> tuple[
-    dict[str, list[int]],
+    dict[str, list[UpdateSelection]],
     dict[str, set[str]],
     dict[str, set[str]],
     dict[str, datetime],
 ]:
-    lines_by_mode: dict[str, list[int]] = {}
+    selections_by_mode: dict[str, list[UpdateSelection]] = {}
     services_by_mode: dict[str, set[str]] = {}
     schedules_by_mode: dict[str, set[str]] = {}
     scheduled_for_by_mode: dict[str, datetime] = {}
@@ -711,19 +778,29 @@ def _eligible_auto_update_candidates_by_mode(
             candidates,
             dependency_snoozes=dependency_snoozes,
         )
-        for line_no, service_keys, concrete in eligible:
-            lines_by_mode.setdefault(mode, []).append(line_no)
-            services_by_mode.setdefault(mode, set()).update(service_keys)
-            schedules_by_mode.setdefault(mode, set()).update(
-                policy.schedule_key for policy in concrete
+        for candidate in eligible:
+            schedule_keys = [policy.schedule_key for policy in candidate.policies]
+            refusal = scope.refusal(
+                candidate.service_keys, candidate.runtime_service_keys
             )
-            scheduled_for = min(policy.scheduled_for for policy in concrete)
+            if refusal:
+                refused.update((key, refusal) for key in schedule_keys)
+                continue
+            selections_by_mode.setdefault(mode, []).append(
+                UpdateSelection(
+                    line_no=candidate.line_no,
+                    selection_id=candidate.selection_id,
+                )
+            )
+            services_by_mode.setdefault(mode, set()).update(candidate.service_keys)
+            schedules_by_mode.setdefault(mode, set()).update(schedule_keys)
+            scheduled_for = min(policy.scheduled_for for policy in candidate.policies)
             current = scheduled_for_by_mode.get(mode)
             scheduled_for_by_mode[mode] = (
                 scheduled_for if current is None else min(current, scheduled_for)
             )
     return (
-        lines_by_mode,
+        selections_by_mode,
         services_by_mode,
         schedules_by_mode,
         scheduled_for_by_mode,
@@ -739,7 +816,7 @@ def _dependency_eligible_auto_update_candidates(
     return tuple(
         candidate
         for candidate in candidates
-        if all(service_key not in waits_by_service for service_key in candidate[1])
+        if all(service_key not in waits_by_service for service_key in candidate.service_keys)
     )
 
 

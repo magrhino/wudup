@@ -88,15 +88,11 @@ class _RunnerOperationsMixin:
         self,
         stacks: Sequence[ComposeStack],
         *,
-        image_repo: str,
-        tag: str,
-        source_line: int,
+        line_matches: Sequence[Match],
     ) -> list[TagExclusionUpdate]:
         return updater_tag_exclusions.tag_exclusion_repo_updates(
             stacks,
-            image_repo=image_repo,
-            tag=tag,
-            source_line=source_line,
+            line_matches=line_matches,
         )
 
     def _can_apply_tag_exclusions(
@@ -422,6 +418,8 @@ class _RunnerOperationsMixin:
         command_error: CommandError | None = None,
         health_details: str = "",
         note: str = "",
+        rollback: str = "",
+        image_restored: Mapping[str, bool] | None = None,
     ) -> None:
         if services is _SERVICES_UNSET:
             failure_services = _update_services(matches)
@@ -439,6 +437,8 @@ class _RunnerOperationsMixin:
                 command_result=command_error.result if command_error else None,
                 health_details=health_details,
                 note=note,
+                rollback=rollback,
+                image_restored=dict(image_restored or {}),
             )
         )
 
