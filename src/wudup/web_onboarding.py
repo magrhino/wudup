@@ -14,6 +14,7 @@ from .db import DatabaseError, init_db, open_db, utc_timestamp
 from .doctor import DoctorResult as DoctorDataResult
 from .web_auth import (
     DEFAULT_ALLOWED_HOSTS,
+    ONBOARDING_FIRST_RUN_AT_KEY,
 )
 from .web_database import ReadOnlyDatabaseMissing, connect_readonly_db
 from .web_database import set_web_setting as _set_web_setting
@@ -240,7 +241,10 @@ def onboarding_checklist_response(
         dismissed=dismissed,
         dismissed_at=dismissed_at,
         all_passed=all_passed,
-        visible=not dismissed and not all_passed,
+        # A new install keeps the checklist until it is dismissed. Installs set
+        # up before this marker existed see it only while a check needs work.
+        visible=not dismissed
+        and (not all_passed or bool(_stored_setting(settings, ONBOARDING_FIRST_RUN_AT_KEY))),
         items=items,
     )
 
@@ -294,10 +298,14 @@ def set_core_update_tour_state(
 
 
 def onboarding_dismissed_at(settings: WebSettings) -> str:
+    return _stored_setting(settings, ONBOARDING_DISMISSED_AT_KEY)
+
+
+def _stored_setting(settings: WebSettings, key: str) -> str:
     try:
         with open_db(settings.config.db_path, owner_uid=settings.config.out_uid) as conn:
             init_db(conn)
-            return _web_setting(conn, ONBOARDING_DISMISSED_AT_KEY)
+            return _web_setting(conn, key)
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         raise HTTPException(
             status_code=500,
