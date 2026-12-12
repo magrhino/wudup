@@ -85,7 +85,6 @@ def submit_retag_apply_job(
 ) -> ApplyJobResponse:
     apply_condition: Condition = state.web_apply_condition
     jobs: dict[str, WebApplyJob] = state.web_apply_jobs
-    executor = state.web_apply_executor
     with apply_condition:
         active_error = web_job_registry._active_mutation_error_unlocked(state)
         if active_error:
@@ -95,24 +94,19 @@ def submit_retag_apply_job(
             status="queued",
             selected_line_numbers=(),
         )
-        web_job_registry._register_apply_job_unlocked(jobs, job)
         response = web_job_registry._apply_job_response(job)
-        apply_condition.notify_all()
-        try:
-            executor.submit(
-                _run_retag_apply_job,
-                settings,
-                payload,
-                jobs,
-                apply_condition,
-                job.id,
-                build_plan=build_plan,
-                effective_config=effective_config,
-            )
-        except Exception:
-            del jobs[job.id]
-            apply_condition.notify_all()
-            raise
+        web_job_registry._submit_apply_job_unlocked(
+            state,
+            job,
+            _run_retag_apply_job,
+            settings,
+            payload,
+            jobs,
+            apply_condition,
+            job.id,
+            build_plan=build_plan,
+            effective_config=effective_config,
+        )
         return response
 
 
@@ -173,7 +167,7 @@ def _run_retag_apply_job(
         )
         preflight = False
         run_id = web_retag_audit._insert_retag_audit_run(settings, build, status="running")
-        successful_updates = _apply_retag_updates(
+        _apply_retag_updates(
             settings,
             build,
             jobs,
@@ -181,35 +175,28 @@ def _run_retag_apply_job(
             job_id,
             effective_config=effective_config,
         )
-        web_retag_audit._finish_retag_audit_run(settings, run_id, build, status="success")
-        web_job_registry._append_apply_job_progress(
-            jobs,
-            apply_condition,
-            job_id,
-            UpdaterProgressEvent(
-                phase="completion",
-                status="success",
-                message="Retag changes applied.",
-            ),
-        )
-        web_job_registry._update_apply_job(
-            jobs,
-            apply_condition,
-            job_id,
-            status="success",
-            run_id=run_id,
-            finished_at=utc_timestamp(),
-        )
     except Exception as exc:  # noqa: BLE001 - the apply job records all failures.
         if isinstance(exc, _RetagApplyFailed):
             successful_updates = exc.successful_updates
             retained_known_image_updates = exc.retained_known_image_updates
-        safe_error = _safe_retag_apply_error(settings, exc)
+        error = _safe_retag_apply_error(settings, exc)
+        if run_id is not None and build is not None:
+            audit_error = _finish_retag_audit(
+                settings,
+                run_id,
+                build,
+                status="failure",
+                error=error,
+                successful_updates=successful_updates,
+                retained_known_image_updates=retained_known_image_updates,
+            )
+            if audit_error:
+                error += f"; {audit_error}"
         web_job_registry._append_apply_job_progress(
             jobs,
             apply_condition,
             job_id,
-            _retag_failure_progress(exc, safe_error, preflight=preflight),
+            _retag_failure_progress(exc, error, preflight=preflight),
         )
         web_job_registry._update_apply_job(
             jobs,
@@ -218,18 +205,73 @@ def _run_retag_apply_job(
             status="failure",
             run_id=run_id,
             finished_at=utc_timestamp(),
-            error=safe_error,
+            error=error,
         )
-        if run_id is not None and build is not None:
+        return
+
+    audit_error = _finish_retag_audit(settings, run_id, build, status="success")
+    web_job_registry._append_apply_job_progress(
+        jobs,
+        apply_condition,
+        job_id,
+        UpdaterProgressEvent(
+            phase="completion",
+            status="success",
+            message="Retag changes applied.",
+        ),
+    )
+    web_job_registry._update_apply_job(
+        jobs,
+        apply_condition,
+        job_id,
+        status="success",
+        run_id=run_id,
+        finished_at=utc_timestamp(),
+        error=(
+            f"retag changes were applied, but {audit_error}. "
+            "No need to retry the retag."
+            if audit_error
+            else ""
+        ),
+    )
+
+
+def _finish_retag_audit(
+    settings: WebSettings,
+    run_id: int,
+    build: _RetagPlanBuild,
+    *,
+    status: str,
+    error: str = "",
+    successful_updates: Sequence[_RetagPlanUpdate] = (),
+    retained_known_image_updates: Sequence[_RetagPlanUpdate] = (),
+) -> str:
+    """Finish the audit run and return any error, so the job still becomes terminal.
+
+    Nothing closes an unfinished audit run later, so a failed write gets one retry.
+    """
+    audit_error = ""
+    for _attempt in range(2):
+        try:
             web_retag_audit._finish_retag_audit_run(
                 settings,
                 run_id,
                 build,
-                status="failure",
-                error=safe_error,
+                status=status,
+                error=error,
                 successful_updates=successful_updates,
                 retained_known_image_updates=retained_known_image_updates,
             )
+            return ""
+        except Exception as exc:  # noqa: BLE001 - job must become terminal.
+            audit_error = _safe_exception_detail(
+                settings,
+                "run history could not be updated and may still show this retag "
+                "as running",
+                exc,
+            )
+            LOGGER.warning("retag run %s: %s", run_id, audit_error)
+    return audit_error
 
 
 def _retag_failure_progress(
