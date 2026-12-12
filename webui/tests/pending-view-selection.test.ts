@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SnoozeKind } from "../src/api/client";
+import { ApiTimeoutError, type SnoozeKind } from "../src/api/client";
 import PendingSnoozeDialog from "../src/components/pending/PendingSnoozeDialog.vue";
 import {
   applyJobResponse,
@@ -1325,6 +1325,29 @@ describe("pending view selection actions", () => {
 
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
     expect(wrapper.text()).toContain("Snoozed media/app until");
+  });
+
+  it("says it cannot confirm a snooze when the save timed out", async () => {
+    const { pinia, settings, updates } = setupStores(true);
+    settings.snoozes = [];
+    updates.pending = pendingResponse();
+    mockPendingLifecycle(settings, updates);
+    vi.spyOn(settings, "createSnooze").mockRejectedValue(new ApiTimeoutError("timed out"));
+    vi.spyOn(settings, "loadSnoozes").mockResolvedValue();
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+
+    await wrapper.find('button[aria-label^="Snooze "]').trigger("click");
+    await wrapper
+      .find('[role="dialog"]')
+      .findAll("button")
+      .find((button) => button.text() === "Snooze")
+      ?.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find('[role="dialog"]').text()).toContain(
+      "WUDup could not confirm whether the snooze was saved. Check Snoozes before trying again.",
+    );
   });
 
   it("says it cannot confirm a snooze when the save and the re-read both fail", async () => {

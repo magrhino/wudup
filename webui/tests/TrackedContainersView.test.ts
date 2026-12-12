@@ -70,6 +70,26 @@ describe("TrackedContainersView", () => {
     expect(wrapper.text()).toContain("Loading Compose services and WUD observations");
   });
 
+  it("does not report an empty inventory when the inventory did not load", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useAuthStore().session = authSession({ authenticated: true });
+    const tracking = useTrackingStore();
+    vi.spyOn(tracking, "load").mockResolvedValue();
+    tracking.inventoryLoadFailed = true;
+    tracking.error = "WUDup did not respond in time. Check the container, then refresh.";
+    const router = createWudRouter(createMemoryHistory());
+    await router.push({ name: "containers" });
+    await router.isReady();
+
+    const wrapper = mountWithApp(TrackedContainersView, { pinia, router });
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("WUDup did not respond in time.");
+    expect(wrapper.text()).toContain("Compose services did not load.");
+    expect(wrapper.text()).not.toContain("No Compose services were discovered.");
+  });
+
   it("shows Compose inventory and a plan-first repair for the selected service", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);

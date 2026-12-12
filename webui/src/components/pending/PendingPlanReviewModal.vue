@@ -94,7 +94,7 @@ const props = defineProps<{
   preflightTitle: string;
   rebuildNotice: string;
   show: boolean;
-  staleApplyReason: string;
+  applyRefusal: string;
   visiblePlanIssues: PlanIssue[];
 }>();
 
@@ -716,7 +716,7 @@ function tagStreamRulePreview(issue: PlanIssue): string {
       >
         <template #primary>
           <n-button
-            v-if="staleApplyReason"
+            v-if="applyRefusal"
             type="primary"
             size="small"
             :disabled="loading"

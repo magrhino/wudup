@@ -1,9 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ApiError,
+  ApiTimeoutError,
   apiPrefixFromBasePath,
+  IMAGE_PULL_TIMEOUT_MS,
   normalizeApiPrefix,
+  REQUEST_TIMEOUT_MS,
+  SLOW_REQUEST_TIMEOUT_MS,
   webApi,
   type PendingRescanLine,
   type SelfUpdatePlanResponse,
@@ -762,5 +766,105 @@ describe("webApi", () => {
         digest_pin_label_rewrite_approvals: [],
       }),
     );
+  });
+});
+
+describe("request timeouts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function rejectOnAbort(init: RequestInit | undefined): Promise<never> {
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  }
+
+  function mockStalledFetch(): ReturnType<typeof vi.fn> {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => rejectOnAbort(init));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  // Advances to just before the limit, then past it.
+  async function settleAtLimit(request: Promise<unknown>, limitMs: number): Promise<unknown> {
+    let outcome: unknown = "pending";
+    request.then(
+      () => { outcome = "resolved"; },
+      (exc: unknown) => { outcome = exc; },
+    );
+    await vi.advanceTimersByTimeAsync(limitMs - 1);
+    expect(outcome).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    return outcome;
+  }
+
+  it("stops a stalled read and says how to recover", async () => {
+    vi.useFakeTimers();
+    mockStalledFetch();
+
+    expect(await settleAtLimit(webApi.runs(), REQUEST_TIMEOUT_MS)).toEqual(
+      new ApiTimeoutError("WUDup did not respond in time. Check the container, then refresh."),
+    );
+  });
+
+  it("stops a response whose body stalls", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: () => rejectOnAbort(init),
+    })));
+
+    expect(await settleAtLimit(webApi.status(), REQUEST_TIMEOUT_MS)).toBeInstanceOf(ApiTimeoutError);
+  });
+
+  it("does not resend a stalled change or say that nothing happened", async () => {
+    vi.useFakeTimers();
+    const fetchMock = mockStalledFetch();
+
+    const outcome = await settleAtLimit(
+      webApi.applyPlan("plan-id", [1], false, [], [], "csrf-token"),
+      SLOW_REQUEST_TIMEOUT_MS,
+    );
+    await vi.advanceTimersByTimeAsync(IMAGE_PULL_TIMEOUT_MS);
+
+    expect(outcome).toEqual(new ApiTimeoutError(
+      "WUDup did not respond in time. Your request may still finish, so check the result before trying again.",
+    ));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a WUD scan", () => webApi.rescanPending("all", [], "csrf-token"), SLOW_REQUEST_TIMEOUT_MS],
+    ["a retag inventory", () => webApi.retagTargets(), SLOW_REQUEST_TIMEOUT_MS],
+    ["the pending list", () => webApi.pending(), SLOW_REQUEST_TIMEOUT_MS],
+    ["the container inventory", () => webApi.trackedContainers(), SLOW_REQUEST_TIMEOUT_MS],
+    ["the update targets", () => webApi.updateTargets(), SLOW_REQUEST_TIMEOUT_MS],
+    ["a self-update image pull", () => webApi.applySelfUpdate("csrf-token", selfUpdateStatus()), IMAGE_PULL_TIMEOUT_MS],
+    [
+      "a self-update tag change",
+      () => webApi.prepareSelfUpdate("csrf-token", selfUpdateStatus(), selfUpdatePlanStatus()),
+      IMAGE_PULL_TIMEOUT_MS,
+    ],
+  ])("gives %s longer to finish", async (_name, request, limitMs) => {
+    vi.useFakeTimers();
+    mockStalledFetch();
+
+    expect(limitMs).toBeGreaterThan(REQUEST_TIMEOUT_MS);
+    expect(await settleAtLimit(request(), limitMs)).toBeInstanceOf(ApiTimeoutError);
+  });
+
+  it("leaves no timer behind and keeps other failures as they were", async () => {
+    vi.useFakeTimers();
+    mockFetch({});
+    await webApi.status();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(webApi.status()).rejects.toEqual(new TypeError("Failed to fetch"));
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

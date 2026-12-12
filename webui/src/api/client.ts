@@ -77,6 +77,14 @@ export class ApiError extends Error {
   }
 }
 
+// Not an ApiError: the server never answered, so there is no status.
+export class ApiTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ApiTimeoutError";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // API prefix helpers
 // ---------------------------------------------------------------------------
@@ -152,9 +160,19 @@ export const LIVE_JOB_LOG_TAIL_BYTES = 65_536;
 // Core fetch wrapper
 // ---------------------------------------------------------------------------
 
+// Limits sit above what the server can legitimately take, so they only end
+// stalled requests. The job stream is an EventSource and has no limit.
+export const REQUEST_TIMEOUT_MS = 2 * 60_000;
+// The server waits on Compose, registries, GitHub, Discord, or a WUD scan
+// (up to two minutes by itself) before it answers.
+export const SLOW_REQUEST_TIMEOUT_MS = 5 * 60_000;
+// The server pulls an image before it answers.
+export const IMAGE_PULL_TIMEOUT_MS = 30 * 60_000;
+
 async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
+  timeoutMs = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
@@ -162,15 +180,34 @@ async function apiRequest<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${API_PREFIX}${path}`, {
-    ...options,
-    credentials: "include",
-    headers,
-  });
-  const contentType = response.headers.get("content-type") ?? "";
-  const body = contentType.includes("application/json")
-    ? await response.json()
-    : await response.text();
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
+  let body: unknown;
+  try {
+    response = await fetch(`${API_PREFIX}${path}`, {
+      ...options,
+      credentials: "include",
+      headers,
+      signal: controller.signal,
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    body = contentType.includes("application/json")
+      ? await response.json()
+      : await response.text();
+  } catch (exc) {
+    if (controller.signal.aborted) {
+      // Aborting does not stop work the server already started.
+      throw new ApiTimeoutError(
+        (options.method ?? "GET") === "GET"
+          ? "WUDup did not respond in time. Check the container, then refresh."
+          : "WUDup did not respond in time. Your request may still finish, so check the result before trying again.",
+      );
+    }
+    throw exc;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 
   if (!response.ok) {
     const detail =
@@ -249,12 +286,12 @@ const systemApi = {
     apiRequest<DoctorResponse>("/doctor", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   onboardingChecklist: (csrfToken: string) =>
     apiRequest<OnboardingChecklistResponse>("/onboarding/checklist", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   dismissOnboarding: (csrfToken: string) =>
     apiRequest<OnboardingDismissResponse>("/onboarding/dismiss", {
       method: "POST",
@@ -273,7 +310,11 @@ const systemApi = {
       body: JSON.stringify({ status, step }),
     }),
   diagnosticsSupportBundle: () =>
-    apiRequest<DiagnosticsSupportBundleResponse>("/diagnostics/support-bundle"),
+    apiRequest<DiagnosticsSupportBundleResponse>(
+      "/diagnostics/support-bundle",
+      {},
+      SLOW_REQUEST_TIMEOUT_MS,
+    ),
 };
 
 // ---------------------------------------------------------------------------
@@ -281,7 +322,8 @@ const systemApi = {
 // ---------------------------------------------------------------------------
 
 const pendingApi = {
-  pending: () => apiRequest<PendingResponse>("/pending"),
+  pending: () =>
+    apiRequest<PendingResponse>("/pending", {}, SLOW_REQUEST_TIMEOUT_MS),
   pendingMetadata: (request: PendingMetadataRefreshRequest, csrfToken: string) =>
     apiRequest<PendingMetadataRefreshResponse>("/pending/metadata", {
       method: "POST",
@@ -302,7 +344,7 @@ const pendingApi = {
         line_numbers: lines.map((line) => line.line_no),
         lines,
       }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
 };
 
 // ---------------------------------------------------------------------------
@@ -310,14 +352,16 @@ const pendingApi = {
 // ---------------------------------------------------------------------------
 
 const updatesApi = {
-  updateTargets: () => apiRequest<UpdateTargetsResponse>("/update-targets"),
-  trackedContainers: () => apiRequest<TrackedContainersResponse>("/tracked-containers"),
+  updateTargets: () =>
+    apiRequest<UpdateTargetsResponse>("/update-targets", {}, SLOW_REQUEST_TIMEOUT_MS),
+  trackedContainers: () =>
+    apiRequest<TrackedContainersResponse>("/tracked-containers", {}, SLOW_REQUEST_TIMEOUT_MS),
   createTrackingRepairPlan: (targetId: string, regex: string, csrfToken: string) =>
     apiRequest<TrackingRepairPlan>("/tracking-repairs", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
       body: JSON.stringify({ target_id: targetId, regex }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   applyTrackingRepair: (plan: TrackingRepairPlan, csrfToken: string) =>
     apiRequest<ApplyJobResponse>("/tracking-repairs/apply", {
       method: "POST",
@@ -328,18 +372,20 @@ const updatesApi = {
         plan_id: plan.plan_id,
         confirmation: "apply-tracking-repair",
       }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   retagTargets: (options: RetagPlanOptions = {}) =>
     apiRequest<RetagTargetsResponse>(
       options.github_latest_fallback
         ? "/retag-targets?github_latest_fallback=true"
         : "/retag-targets",
+      {},
+      SLOW_REQUEST_TIMEOUT_MS,
     ),
   refreshRetagGithubLatest: (csrfToken: string) =>
     apiRequest<RetagTargetsResponse>("/retag-targets/github-latest/refresh", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   createRetagPlan: (
     choices: RetagChoiceRequest[],
     csrfToken: string,
@@ -352,7 +398,7 @@ const updatesApi = {
         choices,
         github_latest_fallback: options.github_latest_fallback ?? false,
       }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   startRetagPreview: (
     choices: RetagChoiceRequest[],
     csrfToken: string,
@@ -385,13 +431,13 @@ const updatesApi = {
         github_latest_fallback: options.github_latest_fallback ?? false,
         confirmation: "apply-retags",
       }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   releaseNotes: () => apiRequest<ReleaseNotesResponse>("/release-notes"),
   refreshReleaseNotes: (csrfToken: string) =>
     apiRequest<ReleaseNotesResponse>("/release-notes/refresh", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   previewReleaseNotifications: (
     source: ReleaseNotificationSource,
     csrfToken: string,
@@ -400,7 +446,7 @@ const updatesApi = {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
       body: JSON.stringify(source),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   sendReleaseNotifications: (
     source: ReleaseNotificationSource,
     csrfToken: string,
@@ -412,7 +458,7 @@ const updatesApi = {
         ...source,
         confirmation: "send-release-notes",
       }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   testReleaseNotificationWebhook: (csrfToken: string) =>
     apiRequest<ReleaseNotificationTestResponse>("/release-notifications/test", {
       method: "POST",
@@ -424,7 +470,7 @@ const updatesApi = {
     apiRequest<SecurityScanJobResponse>("/security-scans/refresh", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   securityScanJob: (jobId: string) =>
     apiRequest<SecurityScanJobResponse>(
       `/security-scans/jobs/${encodeURIComponent(jobId)}`,
@@ -461,7 +507,7 @@ const selfUpdateApi = {
     apiRequest<SelfUpdatePlanResponse>("/self-update/plan", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   applySelfUpdate: (csrfToken: string, update: SelfUpdateResponse) =>
     apiRequest<SelfUpdateApplyResponse>("/self-update", {
       method: "POST",
@@ -473,7 +519,7 @@ const selfUpdateApi = {
         target_image: update.target_image,
         restart_container: update.restart_container,
       } satisfies SelfUpdateRequest),
-    }),
+    }, IMAGE_PULL_TIMEOUT_MS),
   prepareSelfUpdate: (
     csrfToken: string,
     update: SelfUpdateResponse,
@@ -490,7 +536,7 @@ const selfUpdateApi = {
         target_image: update.target_image,
         restart_container: update.restart_container,
       } satisfies SelfUpdatePrepareRequest),
-    }),
+    }, IMAGE_PULL_TIMEOUT_MS),
   restartContainer: (csrfToken: string) =>
     apiRequest<ContainerRestartResponse>("/container/restart", {
       method: "POST",
@@ -543,7 +589,7 @@ const plansApi = {
           options,
         ),
       ),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   createJob: (
     planId: string,
     lineNumbers: number[],
@@ -567,7 +613,7 @@ const plansApi = {
         ),
         confirmation: "apply",
       }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   applyPlan: (
     planId: string,
     lineNumbers: number[],
@@ -591,7 +637,7 @@ const plansApi = {
         ),
         confirmation: "apply",
       }),
-    }),
+    }, SLOW_REQUEST_TIMEOUT_MS),
   job: (jobId: string) =>
     apiRequest<ApplyJobResponse>(`/jobs/${encodeURIComponent(jobId)}`),
   applyJob: (jobId: string) => apiRequest<ApplyJobResponse>(`/apply-jobs/${encodeURIComponent(jobId)}`),
@@ -610,7 +656,11 @@ const runsApi = {
   runs: () => apiRequest<RunSummary[]>("/runs"),
   runDetail: (runId: number) => apiRequest<RunDetail>(`/runs/${runId}`),
   rollbackPlan: (runId: number) =>
-    apiRequest<RollbackPlanResponse>(`/runs/${runId}/rollback-plan`),
+    apiRequest<RollbackPlanResponse>(
+      `/runs/${runId}/rollback-plan`,
+      {},
+      SLOW_REQUEST_TIMEOUT_MS,
+    ),
   runLog: (runId: number, tailBytes = 262_144) =>
     apiRequest<RunLogResponse>(`/runs/${runId}/log?tail_bytes=${tailBytes}`),
 };

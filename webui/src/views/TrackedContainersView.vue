@@ -368,6 +368,7 @@ async function apply(): Promise<void> {
 
       <div v-if="tracking.loading && !tracking.inventory" class="tracked-empty" aria-live="polite">Loading Compose services and WUD observations…</div>
       <div v-else-if="tracking.inventory?.status === 'unavailable'" class="tracked-empty" role="alert">Compose inventory is unavailable. Check the warning above, then refresh.</div>
+      <div v-else-if="!tracking.inventory && tracking.inventoryLoadFailed" class="tracked-empty">Compose services did not load.</div>
       <div v-else-if="!filtered.length" class="tracked-empty">{{ items.length ? "No services match these filters." : "No Compose services were discovered." }}</div>
       <div v-else class="tracked-table-wrap">
         <table class="tracked-table">

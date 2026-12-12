@@ -1,7 +1,13 @@
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, webApi, type TrackingRepairPlan } from "../src/api/client";
+import {
+  ApiError,
+  ApiTimeoutError,
+  SLOW_REQUEST_TIMEOUT_MS,
+  webApi,
+  type TrackingRepairPlan,
+} from "../src/api/client";
 import { useAuthStore } from "../src/stores/auth";
 import { useTrackingStore } from "../src/stores/tracking";
 import {
@@ -43,6 +49,45 @@ describe("tracking store", () => {
 
     store.inventory = trackedContainersResponse([], { status: "unavailable" });
     expect(store.needsRepairCount).toBe(0);
+  });
+
+  it("recovers from a stalled inventory request without a page reload", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const store = useTrackingStore();
+
+    const stalled = store.load();
+    await vi.advanceTimersByTimeAsync(SLOW_REQUEST_TIMEOUT_MS);
+    await stalled;
+    expect(store.loading).toBe(false);
+    expect(store.error).toBe("WUDup did not respond in time. Check the container, then refresh.");
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(trackedContainersResponse([])), {
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    await store.load();
+    expect(store.inventory?.status).toBe("ready");
+    expect(store.error).toBe("");
+  });
+
+  it("does not say a repair failed to start when the request timed out", async () => {
+    const store = useTrackingStore();
+    store.plan = plan;
+    const apply = vi.spyOn(webApi, "applyTrackingRepair")
+      .mockRejectedValue(new ApiTimeoutError("WUDup did not respond in time."));
+
+    await store.apply();
+
+    expect(store.applyError).toBe("WUDup did not respond in time.");
+    expect(store.applying).toBe(false);
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   it("previews with CSRF and clears a stale plan after an error", async () => {

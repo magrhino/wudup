@@ -48,6 +48,8 @@ type ApplyJobRecovery = {
   runId: number | null;
   acknowledged: boolean;
 };
+export const APPLY_UNCONFIRMED_MESSAGE =
+  "WUDup did not confirm whether the update started. Check History before applying again.";
 const PENDING_RESCAN_SELECTION_REQUIRED_MESSAGE =
   "Select at least one pending update to rescan.";
 const PENDING_PLAN_METADATA_CHANGED_MESSAGE =
@@ -164,6 +166,10 @@ export const useUpdatesStore = defineStore("updates", () => {
   let unreconciledSecurityScanJobId = "";
   const securityScansError = ref("");
   const error = ref("");
+  // Kept apart from `error`, which every load clears: an update that may be
+  // running must stay visible until the operator dismisses it or a new apply
+  // is accepted.
+  const applyUnconfirmed = ref(false);
   let pendingLoadInFlight: Promise<void> | null = null;
   let pendingLoadTrailing: Promise<void> | null = null;
 
@@ -670,6 +676,7 @@ export const useUpdatesStore = defineStore("updates", () => {
         await auth.ensureCsrf(),
         options,
       );
+      applyUnconfirmed.value = false;
       setApplyJob(job);
     });
     if (applyJob.value === null) {
@@ -695,6 +702,10 @@ export const useUpdatesStore = defineStore("updates", () => {
 
   function setApplyJobLog(log: ApplyJobLogResponse): void {
     applyJobLog.value = log;
+  }
+
+  function setApplyUnconfirmed(unconfirmed: boolean): void {
+    applyUnconfirmed.value = unconfirmed;
   }
 
   function setError(message: string): void {
@@ -860,6 +871,7 @@ export const useUpdatesStore = defineStore("updates", () => {
     pendingRescan,
     applyJob,
     applyJobLog,
+    applyUnconfirmed,
     rememberedApplyJobId,
     applyJobRecoveries,
     acknowledgeApplyJobRecovery,
@@ -894,6 +906,7 @@ export const useUpdatesStore = defineStore("updates", () => {
     clearApplyJobLog,
     setApplyJob,
     setApplyJobLog,
+    setApplyUnconfirmed,
     setError,
     loadApplyJob,
     loadApplyJobLogFromRun,

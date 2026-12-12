@@ -622,6 +622,24 @@ describe("settings store", () => {
       ),
     ).rejects.toThrow("already skips 5.3.0");
     expect(settings.error).toContain("already skips 5.3.0");
+
+    // A saved skip is not a failure just because the list did not reload.
+    vi.spyOn(webApi, "snoozes").mockRejectedValueOnce(new Error("Failed to fetch"));
+    await settings.createReleaseSkip(
+      {
+        serviceKeys: ["media/qbittorrent"],
+        image: "lscr.io/linuxserver/qbittorrent:5.2.0",
+        targetTag: "5.3.0",
+        digest: "",
+      },
+      "release",
+      "",
+      "active",
+    );
+    expect(settings.error).toBe("");
+    expect(settings.pendingSafetyCueError).toBe(
+      "The skip was saved, but the snooze list did not refresh: Failed to fetch",
+    );
   });
 
   it("updates tag exclusions through state operations and reloads the selected filter", async () => {

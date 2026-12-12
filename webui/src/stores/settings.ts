@@ -355,7 +355,12 @@ export const useSettingsStore = defineStore("settings", () => {
       },
       async () => {
         snoozeStateFilter.value = state;
-        snoozes.value = await webApi.snoozes(state);
+        try {
+          snoozes.value = await webApi.snoozes(state);
+        } catch (exc) {
+          // The skip is saved by now, so do not report it as failed.
+          pendingSafetyCueError.value = `The skip was saved, but the snooze list did not refresh: ${errorMessage(exc)}`;
+        }
       },
     );
   }

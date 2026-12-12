@@ -21,7 +21,13 @@ const emit = defineEmits<{
 
 <template>
   <n-flex class="preflight-footer" justify="flex-end" align="center" :size="8">
-    <p v-if="primaryReason" :id="primaryReasonId" class="preflight-footer-reason">
+    <!-- NFlex flattens slot content, so Vue's implicit v-if keys would collide. -->
+    <p
+      v-if="primaryReason"
+      :id="primaryReasonId"
+      key="primary-reason"
+      class="preflight-footer-reason"
+    >
       {{ primaryReason }}
     </p>
     <slot name="secondary">

@@ -7,7 +7,7 @@ import {
   type PlanSelectionRequest,
   type TagOverrideRequest,
 } from "../../api/client";
-import { useUpdatesStore } from "../../stores/updates";
+import { APPLY_UNCONFIRMED_MESSAGE, useUpdatesStore } from "../../stores/updates";
 import { uniqueSorted } from "./pendingDisplay";
 import type { ApplyJobPlanSnapshot } from "./usePendingApplyJob";
 import type {
@@ -34,7 +34,7 @@ export type UsePendingPlanActionsOptions = {
   allStackGroups: ComputedRef<PendingStackGroup[]>;
   focusApplyJobPanel: () => Promise<void>;
   lineNumbersHaveTagUpdates: (lineNumbers: number[]) => boolean;
-  markPlanStale: (detail: string) => void;
+  markApplyRefused: (planId: string, reason: string) => void;
   selectedSelections: Ref<PlanSelectionRequest[]>;
   selectedUpdateContext: ComputedRef<string>;
   stackGroups: ComputedRef<PendingStackGroup[]>;
@@ -147,7 +147,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
     clearPreflight();
   }
 
-  async function rebuildStalePlan(): Promise<void> {
+  async function rebuildRefusedPlan(): Promise<void> {
     const intent = options.updateIntent.value;
     const reviewedPlan = updates.plan;
     if (!intent || !reviewedPlan || updates.loading) {
@@ -203,6 +203,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
     if (!updates.plan || options.applyDisabled.value) {
       return;
     }
+    const planId = updates.plan.plan_id;
     const lineNumbers = updates.plan.selected_line_numbers;
     const snapshot = options.createApplyJobSnapshot();
     const payload = options.applyPlanPayload({
@@ -212,7 +213,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
     let job;
     try {
       job = await updates.applyPlan(
-        updates.plan.plan_id,
+        planId,
         lineNumbers,
         payload.allowTagUpdates,
         payload.tagOverrides,
@@ -226,13 +227,18 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
       );
     } catch (exc) {
       // Keep the review open and say why, so the operator can rebuild it.
-      if (isStalePlanError(exc)) {
-        options.markPlanStale(exc.message);
-        // The review shows the reason; the page banner would only repeat it.
-        updates.clearError();
-        return;
+      const { reason, mayHaveStarted } = applyRefusal(exc);
+      options.markApplyRefused(planId, reason);
+      if (mayHaveStarted) {
+        updates.setApplyUnconfirmed(true);
       }
-      throw exc;
+      if (mayHaveStarted || updates.plan?.plan_id === planId) {
+        // Already shown, so the page banner would only repeat it.
+        updates.clearError();
+      } else {
+        updates.setError(reason);
+      }
+      return;
     }
     options.applyJobSnapshot.value = snapshot;
     options.subscribeApplyJob(job.job_id);
@@ -267,7 +273,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
     confirmApply,
     loadPendingAndReleaseNotes,
     rebuildNotice,
-    rebuildStalePlan,
+    rebuildRefusedPlan,
     retryPendingLoad,
     showPreflightModal,
     startSelectedUpdate,
@@ -275,12 +281,45 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
   };
 }
 
-function isStalePlanError(exc: unknown): exc is ApiError {
-  return (
-    exc instanceof ApiError &&
-    exc.status === 409 &&
-    exc.message.toLowerCase().startsWith("plan is stale")
-  );
+// Says why an apply request failed and what to do next. Only reviewing the plan
+// again (Rebuild plan) enables Apply.
+function applyRefusal(exc: unknown): { reason: string; mayHaveStarted: boolean } {
+  // A timeout, dropped connection, or proxy error page is not an answer from
+  // WUDup, so it does not show that nothing started.
+  if (
+    !(exc instanceof ApiError) ||
+    (exc.status >= 500 && exc.message === `Request failed with status ${exc.status}`)
+  ) {
+    return { reason: APPLY_UNCONFIRMED_MESSAGE, mayHaveStarted: true };
+  }
+  return { reason: refusalReason(exc), mayHaveStarted: false };
+}
+
+function refusalReason({ status, message }: ApiError): string {
+  if (status === 401) {
+    return "You are signed out. Sign in again, then review the plan.";
+  }
+  if (status === 403) {
+    return message === "mutations are disabled"
+      ? "Read-only: set WUD_WEB_MUTATIONS_ENABLED=true on the server, then review the plan again."
+      : "WUDup could not verify this browser session. Reload the page, then review the plan again.";
+  }
+  if (status === 409) {
+    const stale = /^plan is stale:?\s*(.*)$/is.exec(message);
+    if (stale) {
+      return `This plan is out of date. ${stale[1].trim() || "Something changed since you reviewed this plan."}`;
+    }
+    if (message === "plan is not ready to apply") {
+      return "This plan can no longer be applied. Rebuild it to see why.";
+    }
+    if (message === "apply preflight failed") {
+      return "An apply readiness check failed. Rebuild the plan to see which one.";
+    }
+    if (message.endsWith("is already running")) {
+      return `${message.charAt(0).toUpperCase()}${message.slice(1)}. Wait for it to finish, then rebuild the plan.`;
+    }
+  }
+  return `The update was not started: ${message.replace(/\.$/, "")}. Rebuild the plan to try again.`;
 }
 
 function groupedItems(

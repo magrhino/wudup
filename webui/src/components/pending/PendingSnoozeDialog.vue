@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { NAlert, NFormItem, NInput, NModal, NSelect } from "naive-ui";
 
+import { ApiTimeoutError } from "../../api/client";
 import { useSettingsStore } from "../../stores/settings";
 import { errorMessage } from "../../stores/storeState";
 import { displayDigest } from "../../utils/digestProvenance";
@@ -121,7 +122,11 @@ async function confirmSnooze(): Promise<boolean> {
   if (failure !== null && (missing.length || !confirmed)) {
     const detail = errorMessage(failure);
     const saved = keys.filter((key) => active.has(key));
-    if (!confirmed) {
+    if (failure instanceof ApiTimeoutError) {
+      // The save may still finish after the re-read above.
+      error.value =
+        "WUDup could not confirm whether the snooze was saved. Check Snoozes before trying again.";
+    } else if (!confirmed) {
       error.value = `WUDup could not confirm whether the snooze was saved: ${detail}. Check Snoozes before trying again.`;
     } else if (saved.length) {
       error.value = `Snoozed ${saved.join(", ")}, but ${missing.join(", ")} was not saved: ${detail}. Try again to snooze the rest.`;
