@@ -90,9 +90,11 @@ export const useSelfUpdateStore = defineStore("selfUpdate", () => {
         } else {
           const csrfToken = await auth.ensureCsrf();
           response = await webApi.applySelfUpdate(csrfToken, selfUpdate.value);
-          selfUpdateMessage.value = response.external_recreate_required
-            ? "Image prepared, but the running container still uses the previous image. Recreate the WUDup container to run the new version."
-            : "Running container image identity matches the prepared update.";
+          selfUpdateMessage.value = !response.external_recreate_required
+            ? "Running container image identity matches the prepared update."
+            : response.prepared_version_confirmed
+              ? "Image prepared, but the running container still uses the previous image. Recreate the WUDup container to run the new version."
+              : "Image prepared, but WUDup could not confirm which version it is. Check the image before you recreate the WUDup container.";
         }
         try {
           selfUpdate.value = await webApi.selfUpdate();

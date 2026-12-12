@@ -340,7 +340,11 @@ running after its service was removed from the Compose file is not touched.
 WebUI self-update pulls prepare an image but do not treat `docker restart` as
 adoption. The response verifies the running container image ID after the pull
 and reports `prepared_only` until an external Compose recreate moves the
-container onto the prepared image. If the current container image reference
+container onto the prepared image. If the pulled image is older than the
+release being installed, or Docker pulled the image that is already running and
+its version cannot be read, self-update fails and says so. An image pinned to a
+digest cannot be self-updated unless it also has a release tag; change the
+digest in Compose instead. If the current container image reference
 cannot be inspected with enough tag context to preserve its variant,
 self-update fails closed so a `-trivy` image cannot be silently replaced by the
 default image.

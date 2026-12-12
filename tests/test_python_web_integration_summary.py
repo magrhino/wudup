@@ -47,6 +47,7 @@ from wudup.web_models import (
     WudApiStatus,
     WudContainerMetadata,
 )
+from wudup.web_redaction import redact_unknown_absolute_paths
 
 TOKEN = "r" * 40
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -536,6 +537,27 @@ def test_successful_self_update_clears_an_earlier_failure(monkeypatch, status: s
 
     assert summary.last_run.status == "success"
     assert summary.issues == []
+
+
+def test_failed_self_update_reports_its_error_without_host_paths(monkeypatch) -> None:
+    failed = _run(
+        9,
+        status="failure",
+        mode="web-self-update",
+        events=[("webui", "wudup", "failure")],
+    )
+    failed.events[0].metadata = {"error": "could not write /srv/private/compose.yml"}
+    _install(monkeypatch, pending=_pending({}), update_runs=[failed])
+    monkeypatch.setattr(
+        summary_module,
+        "sanitize_support_bundle_text",
+        lambda _settings, value: redact_unknown_absolute_paths(value),
+    )
+
+    summary = summary_module.integration_summary(SETTINGS)
+
+    assert summary.last_run.reason == "could not write [REDACTED_PATH]"
+    assert summary.issues[0].summary == "webui/wudup: could not write [REDACTED_PATH]"
 
 
 def test_update_run_modes_follow_the_shared_constants() -> None:

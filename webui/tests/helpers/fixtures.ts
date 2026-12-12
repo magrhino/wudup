@@ -490,6 +490,7 @@ export function selfUpdateApplyResponse(
     running_image_id: "sha256:running-old",
     prepared_image_id: "sha256:prepared-new",
     external_recreate_required: true,
+    prepared_version_confirmed: true,
     ...overrides,
   };
 }
