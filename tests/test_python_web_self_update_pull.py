@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -305,6 +306,12 @@ def test_self_update_endpoint_rejects_active_self_update(
         ("sha256:running-old", "", 409),
         # A newer image, but not the release being installed (for example ":0.24").
         ("sha256:pulled", "v0.24.9", 409),
+        ("sha256:pulled", " v0.24.9 ", 409),
+        # Release labels are always vX.Y.Z, so any other label is unconfirmed.
+        ("sha256:running-old", "v0.25.0-rc.1", 409),
+        ("sha256:pulled", "v0.25.0-rc.1", 200),
+        ("sha256:running-old", "0.25.0", 409),
+        ("sha256:pulled", "0.25.0", 200),
         ("sha256:running-old", "v0.25.0", 200),
         ("sha256:pulled", "v0.25.0", 200),
         ("sha256:pulled", "v0.26.0", 200),
@@ -348,11 +355,17 @@ def test_self_update_only_succeeds_when_the_pulled_image_is_the_release(
     _write_fake_image_after_pull(
         fake_root, image, f"{pulled_image_id}\n", "sha256:new-digest"
     )
+    # The tag now points at another image: the check must read the pulled ID.
+    _fake_image_state_file(fake_root, image, "labels").write_text(
+        "org.opencontainers.image.version=v0.25.0\n",
+        encoding="utf-8",
+    )
     if pulled_version:
-        _fake_image_state_file(fake_root, image, "labels").write_text(
+        _fake_image_state_file(fake_root, pulled_image_id, "labels").write_text(
             f"org.opencontainers.image.version={pulled_version}\n",
             encoding="utf-8",
         )
+    release_version = re.fullmatch(r"v\d+\.\d+\.\d+", pulled_version.strip())
 
     response = client.post(
         "/api/v1/self-update",
@@ -367,7 +380,7 @@ def test_self_update_only_succeeds_when_the_pulled_image_is_the_release(
     metadata = json.loads(row["metadata_json"])
     assert response.status_code == expected_status
     assert metadata["prepared_image_id"] == pulled_image_id
-    assert metadata["prepared_version"] == pulled_version
+    assert metadata["prepared_version"] == pulled_version.strip()
     assert client.app.state.web_self_update_running is False
     if expected_status == 200:
         already_running = pulled_image_id == "sha256:running-old"
@@ -375,11 +388,13 @@ def test_self_update_only_succeeds_when_the_pulled_image_is_the_release(
             "running_image_verified" if already_running else "prepared_only"
         )
         assert response.json()["external_recreate_required"] is not already_running
-        assert response.json()["prepared_version_confirmed"] is bool(pulled_version)
+        assert response.json()["prepared_version_confirmed"] is bool(release_version)
         return
     detail = response.json()["detail"]
     assert detail.startswith("WUDup was not updated")
-    assert (pulled_version or "does not say which version it is") in detail
+    assert (
+        pulled_version.strip() if release_version else "does not say which release it is"
+    ) in detail
     assert "v0.25.0" in detail
     assert "try again" in detail
     assert row["status"] == "failure"

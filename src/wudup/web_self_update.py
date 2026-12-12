@@ -93,8 +93,9 @@ LOGGER = logging.getLogger(__name__)
 
 SELF_UPDATE_RELEASES_URL = "https://api.github.com/repos/magrhino/wudup/releases"
 SELF_UPDATE_PLAN_TTL_SECONDS = 30 * 60
-# Release builds set this label to the release tag.
+# Release builds set this label to the release tag, always vX.Y.Z.
 SELF_UPDATE_VERSION_LABEL = "org.opencontainers.image.version"
+SELF_UPDATE_RELEASE_VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 CONTAINER_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 EffectiveConfigLoader = Callable[[WebSettings], UpdaterConfig]
@@ -289,9 +290,11 @@ def _apply_self_update_pull(
             status_code=500,
             detail="could not verify self-update image identities after pull",
         )
+    # Read the pulled image by ID, in case the tag moves after the pull.
     prepared_version, label_error = docker.try_image_label(
-        status.target_image, SELF_UPDATE_VERSION_LABEL
+        prepared_image_id, SELF_UPDATE_VERSION_LABEL
     )
+    prepared_version = prepared_version.strip()
     if label_error is not None:
         LOGGER.warning("could not read the WUDup version of %s", status.target_image)
     running_image_verified = verified_running_image_id == prepared_image_id
@@ -303,12 +306,15 @@ def _apply_self_update_pull(
         "external_recreate_required": not running_image_verified,
     }
     # Matching image IDs alone also mean that the pull fetched nothing new.
-    prepared_version_unknown = _self_update_semver_key(prepared_version) is None
-    if release_update_available(prepared_version, status.latest_tag) or (
-        running_image_verified and prepared_version_unknown
-    ):
+    prepared_version_unknown = not SELF_UPDATE_RELEASE_VERSION_RE.fullmatch(
+        prepared_version
+    )
+    if (
+        not prepared_version_unknown
+        and release_update_available(prepared_version, status.latest_tag)
+    ) or (running_image_verified and prepared_version_unknown):
         found = (
-            "does not say which version it is and is already running"
+            "does not say which release it is and is already running"
             if prepared_version_unknown
             else f"is {prepared_version}, not {status.latest_tag}"
         )
