@@ -13,6 +13,19 @@ from urllib.parse import urlsplit
 _CONTAINER_ID_RE = re.compile(r"\b[0-9a-f]{64}\b")
 
 
+def running_in_container() -> bool:
+    if Path("/.dockerenv").exists():
+        return True
+    try:
+        cgroup = Path("/proc/1/cgroup").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return any(
+        marker in cgroup
+        for marker in ("/docker/", "/kubepods/", "/containerd/")
+    )
+
+
 def container_identity_candidates(
     environ: Mapping[str, str],
     *,

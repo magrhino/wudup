@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -21,12 +23,17 @@ from .registry_http import (
     token_url,
 )
 
+LOGGER = logging.getLogger(__name__)
+
 GHCR_REGISTRY = "ghcr.io"
 DOCKER_HUB_REGISTRIES = frozenset(
     ("docker.io", "index.docker.io", "registry-1.docker.io")
 )
 DOCKER_HUB_HTTP_REGISTRY = "registry-1.docker.io"
 DEFAULT_REGISTRY_TIMEOUT = 5.0
+# The distribution token spec's lifetime for tokens without ``expires_in``.
+DEFAULT_TOKEN_LIFETIME = 60.0
+MAX_TOKEN_LIFETIME = 24 * 60 * 60.0
 _SHA256_PREFIX = "sha256:"
 _STATUS_FAILED = "failed"
 _STATUS_VERIFIED = "verified"
@@ -240,7 +247,8 @@ class RegistryHttpManifestResolver:
 
     def __init__(self, *, timeout: float = DEFAULT_REGISTRY_TIMEOUT) -> None:
         self.timeout = timeout
-        self._tokens: dict[tuple[tuple[str, int], str], str] = {}
+        # Each token is stored with the monotonic time it expires at.
+        self._tokens: dict[tuple[tuple[str, int], str], tuple[str, float]] = {}
 
     def fetch(self, image: RegistryImageRef, reference: str) -> ManifestDocument:
         url = f"https://{image.http_registry}/v2/{image.repo}/manifests/{reference}"
@@ -270,13 +278,19 @@ class RegistryHttpManifestResolver:
                 url, headers=headers, timeout=self.timeout, allow_private=allow_private,
             )
             if status == 401 and not token:
-                token = self._token(
-                    _header_value(response_headers, "WWW-Authenticate"), url, peer,
+                status, response_headers, body = self._request_with_token(
+                    url,
+                    headers,
+                    _header_value(response_headers, "WWW-Authenticate"),
+                    peer,
+                    allow_private,
                 )
-                headers["Authorization"] = f"Bearer {token}"
-                status, response_headers, body, _ = request_bytes(
-                    url, headers=headers, timeout=self.timeout, peer=peer,
-                    allow_private=allow_private,
+            if status in (401, 403):
+                raise ManifestLookupError(
+                    f"Registry authentication failed (HTTP {status}): the registry "
+                    "refused WUDup's anonymous access to this image. The image may "
+                    "be private or its name may be wrong; check the image name and "
+                    "whether it requires a login."
                 )
             if status != 200:
                 raise ManifestLookupError(
@@ -291,6 +305,29 @@ class RegistryHttpManifestResolver:
         _verify_index_child_digests(payload, reference)
         return response_headers, payload, body
 
+    def _request_with_token(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        challenge: str,
+        peer: str,
+        allow_private: bool,
+    ) -> tuple[int, dict[str, str], bytes]:
+        refreshed = False
+        while True:
+            token, cached = self._token(challenge, url, peer)
+            status, response_headers, body, _ = request_bytes(
+                url, headers={**headers, "Authorization": f"Bearer {token}"},
+                timeout=self.timeout, peer=peer, allow_private=allow_private,
+            )
+            if status == 401:
+                self._tokens.pop((https_origin(url), challenge), None)
+                # A newly issued token that is rejected is a real denial.
+                if cached and not refreshed:
+                    refreshed = True
+                    continue
+            return status, response_headers, body
+
     @staticmethod
     def _json_payload(body: bytes) -> Mapping[str, Any]:
         try:
@@ -301,13 +338,17 @@ class RegistryHttpManifestResolver:
             raise ManifestLookupError("Registry response was not a JSON object.")
         return payload
 
-    def _token(self, challenge: str, registry_url: str, peer: str) -> str:
+    def _token(
+        self, challenge: str, registry_url: str, peer: str,
+    ) -> tuple[str, bool]:
+        """Return a bearer token and whether it was reused from the cache."""
         url, configured_private = token_url(challenge, registry_url)
         origin = https_origin(registry_url)
         key = (origin, challenge)
         cached = self._tokens.get(key)
-        if cached:
-            return cached
+        requested_at = time.monotonic()
+        if cached and requested_at < cached[1]:
+            return cached[0], True
         same_origin = https_origin(url) == origin
         status, _headers, body, _peer = request_bytes(
             url, headers={"Accept": "application/json"}, timeout=self.timeout,
@@ -319,13 +360,14 @@ class RegistryHttpManifestResolver:
                 f"Registry token request failed (HTTP {status}). "
                 "Check the registry authentication settings and credentials."
             )
-        token = self._json_payload(body).get("token")
+        payload = self._json_payload(body)
+        token = payload.get("token")
         if not isinstance(token, str) or not token:
             raise ManifestLookupError("Registry token response did not include a token.")
         if len(self._tokens) >= 64:
             self._tokens.clear()
-        self._tokens[key] = token
-        return token
+        self._tokens[key] = token, requested_at + _token_lifetime(payload)
+        return token, False
 
 
 class DockerManifestResolver:
@@ -376,10 +418,13 @@ class DigestVerifier:
         *,
         primary_resolver: ManifestResolver | None = None,
         fallback_resolver: ManifestResolver | None = None,
+        warn: Callable[[str], None] = LOGGER.warning,
     ) -> None:
         self.docker = docker
         self.primary_resolver = primary_resolver or RegistryHttpManifestResolver()
         self.fallback_resolver = fallback_resolver or DockerManifestResolver(docker)
+        self._warn = warn
+        self._fallback_warnings: set[tuple[RegistryImageRef, str]] = set()
 
     def verify(self, image: str, expected: str) -> DigestCheckResult:
         try:
@@ -1027,9 +1072,23 @@ class DigestVerifier:
         except ManifestLookupError as exc:
             primary_error = exc
         try:
-            return self.fallback_resolver.fetch(image, reference)
+            document = self.fallback_resolver.fetch(image, reference)
         except ManifestLookupError as exc:
             raise ManifestLookupError(f"{primary_error}; fallback failed: {exc}") from exc
+        if self.fallback_resolver is not self.primary_resolver:
+            self._warn_fallback(image, str(primary_error))
+        return document
+
+    def _warn_fallback(self, image: RegistryImageRef, cause: str) -> None:
+        """Warn once per image and cause; one check can fetch many manifests."""
+        if (image, cause) in self._fallback_warnings:
+            return
+        self._fallback_warnings.add((image, cause))
+        self._warn(
+            f"Direct registry lookup failed for {image.manifest_ref(image.tag)}: "
+            f"{cause} Docker's manifest lookup was used instead, without WUDup's "
+            "manifest integrity checks."
+        )
 
     def _try_fetch(
         self,
@@ -1298,6 +1357,17 @@ def _subject_error_status(error: str) -> IdentityStatus:
     if "401" in lowered or "403" in lowered or "auth" in lowered:
         return "auth_required"
     return "error"
+
+
+def _token_lifetime(payload: Mapping[str, Any]) -> float:
+    value = payload.get("expires_in")
+    if (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and 0 < value <= MAX_TOKEN_LIFETIME
+    ):
+        return float(value)
+    return DEFAULT_TOKEN_LIFETIME
 
 
 def _content_type(value: str) -> str:

@@ -23,6 +23,7 @@ from . import (
 )
 from .db import DatabaseError
 from .plans import DryRunPlan
+from .recreate_settings import RECREATE_SETTINGS_CHANGED
 from .web_database import (
     ReadOnlyDatabaseMissing,
     connect_readonly_db,
@@ -45,6 +46,7 @@ from .web_redaction import (
 from .web_request_context import request_settings as _settings
 
 _WUD_METADATA_CHECK_LABEL = "Selected update metadata"
+_BIND_MOUNT_ISSUE_CODES = ("bind-mount-path-invalid", RECREATE_SETTINGS_CHANGED)
 
 
 def api_diagnostics_support_bundle(request: Request) -> DiagnosticsSupportBundleResponse:
@@ -464,7 +466,7 @@ def _bind_mount_apply_preflight_check(
     plan: DryRunPlan,
 ) -> ApplyPreflightCheck:
     issues = [
-        issue for issue in plan.issues if issue.code == "bind-mount-path-invalid"
+        issue for issue in plan.issues if issue.code in _BIND_MOUNT_ISSUE_CODES
     ]
     if not issues:
         return ApplyPreflightCheck(

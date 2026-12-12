@@ -10,9 +10,11 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+from httpx import Response
 from tests.web_test_helpers import (
     _client,
     _csrf_headers,
+    _fail_next_apply_worker_start,
     _fake_docker_calls,
     _fake_docker_env,
     _fake_image_state_file,
@@ -1207,3 +1209,32 @@ def test_audit_failure_does_not_leave_repair_job_running(
     job = _wait_apply_job(client, response.json()["job_id"])
     assert job["status"] == "failure"
     assert "audit record could not be finalized" in job["error"]
+
+
+def test_repair_rejected_by_worker_start_failure_never_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _fake_root, _compose_path = _tracking_fixture(tmp_path)
+    target = client.get("/api/v1/retag-targets").json()["items"][0]["target_id"]
+    headers = _csrf_headers(client)
+    payload = {"target_id": target, "regex": r"^v\d+(?:\.\d+)+$"}
+    plan = client.post("/api/v1/tracking-repairs", json=payload, headers=headers).json()
+
+    def apply_repair() -> Response:
+        return client.post(
+            "/api/v1/tracking-repairs/apply",
+            json={**payload, "plan_id": plan["plan_id"], "confirmation": "apply-tracking-repair"},
+            headers=headers,
+        )
+
+    _fail_next_apply_worker_start(client, monkeypatch)
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        apply_repair()
+    assert client.app.state.web_apply_jobs == {}
+
+    # Had the rejected job stayed queued, it would apply first and make this one stale.
+    retry = apply_repair()
+
+    assert retry.status_code == 202, retry.text
+    job = _wait_apply_job(client, retry.json()["job_id"])
+    assert job["status"] == "success", job["error"]

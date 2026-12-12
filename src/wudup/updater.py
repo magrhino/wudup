@@ -21,6 +21,7 @@ from .updater_matching import (
     _failed_line_numbers,
     _stacks_to_update,
     _tag_exclusion_preflight_matches,
+    _tag_exclusion_recreate_matches,
     _unique_matches,
 )
 from .updater_models import (
@@ -74,7 +75,10 @@ class UpdateFromWudRunner(
         self.owner = OwnerConfig.from_env(self.environ)
         self.command_runner = command_runner or CommandRunner()
         self.docker = DockerCli(runner=self.command_runner)
-        self.digest_verifier = digest_verifier or DigestVerifier(self.docker)
+        self.digest_verifier = digest_verifier or DigestVerifier(
+            self.docker,
+            warn=lambda message: self.log.warning(message),
+        )
         self.compose = ComposeCli(runner=self.command_runner)
         self.log_file = updater_logging.prepare_log_file(options.log_dir, self.owner)
         self.log = updater_logging.Logger(
@@ -114,6 +118,10 @@ class UpdateFromWudRunner(
             int,
             tuple[tuple[str, ...], tuple[str, ...]],
         ] = {}
+        # Updated services whose containers define no health check, per stack.
+        self.services_without_healthcheck: dict[int, tuple[str, ...]] = {}
+        # Stacks whose containers this run started to recreate.
+        self.recreated_stacks: set[int] = set()
         # Stacks whose Compose project name is shared with another file set;
         # --remove-orphans would delete that file set's containers.
         self.stacks_keeping_orphans: set[int] = set()
@@ -427,6 +435,25 @@ class UpdateFromWudRunner(
                     matches=matches,
                 )
                 return self._finish_preflight_failure(parsed, matches, skipped_tags)
+        recreated = matches
+        if opts.recreate_excluded_services:
+            recreated = _unique_matches((
+                *matches,
+                *_tag_exclusion_recreate_matches(exclusion_matches, exclusion_updates),
+            ))
+        if not updater_preflight.validate_recreate_settings(self, recreated):
+            if opts.dry_run:
+                self.log.warning(
+                    "Dry-run only; reported a change to app data or settings without mutating."
+                )
+            else:
+                return self._finish_preflight_failure(
+                    self._audit_parsed_file(
+                        parsed, [match.target.line_no for match in preflight_matches],
+                    ),
+                    preflight_matches,
+                    skipped_tags,
+                )
         if not self._validate_tag_manifests(matches):
             self._progress(
                 "preflight",
