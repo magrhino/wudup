@@ -95,7 +95,7 @@ SELF_UPDATE_RELEASES_URL = "https://api.github.com/repos/magrhino/wudup/releases
 SELF_UPDATE_PLAN_TTL_SECONDS = 30 * 60
 # Release builds set this label to the release tag, always vX.Y.Z.
 SELF_UPDATE_VERSION_LABEL = "org.opencontainers.image.version"
-SELF_UPDATE_RELEASE_VERSION_RE = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+")
+SELF_UPDATE_RELEASE_VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 CONTAINER_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 EffectiveConfigLoader = Callable[[WebSettings], UpdaterConfig]

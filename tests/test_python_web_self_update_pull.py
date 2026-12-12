@@ -307,9 +307,11 @@ def test_self_update_endpoint_rejects_active_self_update(
         # A newer image, but not the release being installed (for example ":0.24").
         ("sha256:pulled", "v0.24.9", 409),
         ("sha256:pulled", " v0.24.9 ", 409),
-        # Releases are always vX.Y.Z, so any other label is an unconfirmed version.
+        # Release labels are always vX.Y.Z, so any other label is unconfirmed.
         ("sha256:running-old", "v0.25.0-rc.1", 409),
         ("sha256:pulled", "v0.25.0-rc.1", 200),
+        ("sha256:running-old", "0.25.0", 409),
+        ("sha256:pulled", "0.25.0", 200),
         ("sha256:running-old", "v0.25.0", 200),
         ("sha256:pulled", "v0.25.0", 200),
         ("sha256:pulled", "v0.26.0", 200),
@@ -363,7 +365,7 @@ def test_self_update_only_succeeds_when_the_pulled_image_is_the_release(
             f"org.opencontainers.image.version={pulled_version}\n",
             encoding="utf-8",
         )
-    release_version = re.fullmatch(r"v?\d+\.\d+\.\d+", pulled_version.strip())
+    release_version = re.fullmatch(r"v\d+\.\d+\.\d+", pulled_version.strip())
 
     response = client.post(
         "/api/v1/self-update",
