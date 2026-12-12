@@ -11,7 +11,7 @@ from tests.update_from_wud_helpers import (
     UpdateFromWudRunnerTestCase,
 )
 
-from wudup import updater_audit
+from wudup import updater_audit, updater_audit_evidence
 from wudup.command import CommandRunner
 from wudup.compose import (
     ComposeStack,
@@ -37,7 +37,7 @@ class UpdateFromWudAuditErrorTests(UpdateFromWudRunnerTestCase):
         )
         match = mock.Mock(stack=mock.Mock(index=1), service="app")
 
-        metadata = updater_audit._runtime_metadata_for_match(
+        metadata = updater_audit_evidence._runtime_metadata_for_match(
             runner,
             match,
             StackStatus("success", "updated"),

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import http.client
 import json
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Self
 
+import pytest
 from tests.web_test_helpers import (
     _client,
     _csrf_headers,
@@ -231,3 +235,57 @@ def test_self_update_release_notes_are_between_versions_and_capped(
     assert notes[0].tag == "v0.24.0"
     assert notes[-1].tag == "v0.15.0"
     assert all(note.tag not in {"v0.12.0", "v0.11.0"} for note in notes)
+
+
+@pytest.mark.parametrize("failure", ["incomplete", "split_utf8", "bad_token"])
+def test_self_update_get_survives_unreadable_release_notes(
+    tmp_path: Path,
+    monkeypatch,
+    failure: str,
+) -> None:
+    secret = "placeholder-token"
+
+    class FakeResponse:
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self, _limit: int) -> bytes:
+            if failure == "incomplete":
+                raise http.client.IncompleteRead(b"[", 10)
+            return '["é'.encode()[:-1]
+
+    def fake_urlopen(request: urllib.request.Request, **_kwargs: object) -> FakeResponse:
+        if request.full_url != self_update_module.SELF_UPDATE_RELEASES_URL:
+            raise urllib.error.URLError("offline")
+        if failure == "bad_token":
+            # http.client quotes the header when GITHUB_TOKEN has a line break.
+            raise ValueError(f"Invalid header value b'Bearer {secret}\\n'")
+        return FakeResponse()
+
+    monkeypatch.setattr(self_update_module, "current_tag", lambda: "v0.24.2")
+    monkeypatch.setattr(self_update_module, "fetch_latest_release_tag", lambda: "v0.25.0")
+    monkeypatch.setattr(
+        self_update_module,
+        "current_container_image",
+        lambda _env: "ghcr.io/magrhino/wudup:latest",
+    )
+    monkeypatch.setattr(self_update_module.urllib.request, "urlopen", fake_urlopen)
+
+    response = _client(
+        tmp_path,
+        {
+            "WUD_WEB_DEV_NO_AUTH": "true",
+            "WUD_WEB_RESTART_CONTAINER": "wudup",
+        },
+    ).get("/api/v1/self-update")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "available"
+    assert body["release_notes"] == []
+    assert len(body["warnings"]) == 1
+    assert body["warnings"][0].startswith("self-update release notes unavailable")
+    assert secret not in response.text

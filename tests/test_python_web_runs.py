@@ -397,6 +397,88 @@ def test_run_verification_preserves_stopped_service_health_evidence(
     assert [item["health_status"] for item in detail["verification"]["items"]] == [expected_health, "passed"]
 
 
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        # Saved before recreate_started existed, when an early failure could still
+        # run compose up, so nothing is known about the app.
+        (
+            {"reason": "pull-failed", "failure_phase": "pull"},
+            ("failed", "unknown", "unknown", "none", "Manual review needed."),
+        ),
+        (
+            {"reason": "expected-digest-sibling-failed"},
+            ("failed", "unknown", "unknown", "none", "Manual review needed."),
+        ),
+        # The old "up" phase covered failed health waits too.
+        (
+            {"reason": "up-or-health-failed", "failure_phase": "up"},
+            ("failed", "unknown", "unknown", "none", "Manual review needed."),
+        ),
+        (
+            {"reason": "health-failed", "failure_phase": "health"},
+            ("pulled", "recreated", "timed_out", "none", "Manual review needed."),
+        ),
+        (
+            {"reason": "pull-failed", "failure_phase": "pull", "recreate_started": False},
+            (
+                "failed", "not_attempted", "not_attempted", "unchanged",
+                "The update failed before the app was changed.",
+            ),
+        ),
+        (
+            {"reason": "expected-digest-sibling-failed", "recreate_started": False},
+            (
+                "not_updated", "not_attempted", "not_attempted", "unchanged",
+                "The update failed before the app was changed.",
+            ),
+        ),
+        # Recreated earlier in the same run, for a tag exclusion.
+        (
+            {
+                "reason": "pull-failed", "failure_phase": "pull",
+                "recreate_started": True, "rollback": "no-container-changed",
+            },
+            ("failed", "unknown", "unknown", "none", "Manual review needed."),
+        ),
+        (
+            {
+                "reason": "pull-failed", "failure_phase": "pull",
+                "recreate_started": False,
+                "rollback": "rollback-failed-manual-review-required",
+            },
+            (
+                "failed", "not_attempted", "not_attempted", "failed",
+                "The update failed and could not be rolled back. Manual review needed.",
+            ),
+        ),
+    ],
+)
+def test_run_verification_claims_only_what_a_failed_run_recorded(
+    tmp_path: Path, metadata: dict[str, object], expected: tuple[str, ...],
+) -> None:
+    client = _client(tmp_path, {"WUD_WEB_DEV_NO_AUTH": "true"})
+    with open_db(tmp_path / "state" / "wud.sqlite") as conn:
+        init_db(conn)
+        run_id = insert_update_run(conn, status="failure", dry_run=False, mode="stop", wud_file="", log_file="")
+        insert_pending_update(
+            conn, run_id=run_id, line_no=1, raw="app:1", image="app:1",
+            stack_name="home", service_name="app", status="failed", status_reason="pull-failed",
+        )
+        insert_update_event(
+            conn, run_id=run_id, stack_name="home", service_name="app",
+            image="app:1", target_image="app:2", status="failure", metadata_json=json.dumps(metadata),
+        )
+
+    item = client.get(f"/api/v1/runs/{run_id}").json()["verification"]["items"][0]
+
+    assert (
+        item["image_status"], item["container_status"], item["health_status"],
+        item["rollback_status"], item["summary"],
+    ) == expected
+    assert item["follow_up_needed"] is True
+
+
 @pytest.mark.parametrize("record_count", [200, 201, 10000])
 def test_history_bounds_verification_reads_and_preserves_full_run_detail(
     tmp_path: Path, monkeypatch, record_count: int,

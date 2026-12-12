@@ -9,7 +9,6 @@ import secrets
 import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Condition, Event
@@ -90,6 +89,7 @@ class ApplyJobRunContext:
     update_mode_override: str | None = None
     metadata_extra: Mapping[str, Any] | None = None
     auto_update_schedule_keys: tuple[str, ...] = ()
+    allowed_service_keys: frozenset[str] | None = None
     start_event: Event | None = None
     pending_source_active: PendingSourceActive = "api"
     pending_source_text: str | None = None
@@ -140,7 +140,6 @@ def _submit_apply_job_state(
 ) -> ApplyJobResponse:
     apply_condition: Condition = state.web_apply_condition
     jobs: dict[str, WebApplyJob] = state.web_apply_jobs
-    executor: ThreadPoolExecutor = state.web_apply_executor
     active_run_context = run_context or ApplyJobRunContext()
     with apply_condition:
         active_error = web_job_registry._active_mutation_error_unlocked(state)
@@ -151,33 +150,28 @@ def _submit_apply_job_state(
             status="queued",
             selected_line_numbers=tuple(plan.selected_line_numbers),
         )
-        web_job_registry._register_apply_job_unlocked(jobs, job)
         response = web_job_registry._apply_job_response(job)
-        apply_condition.notify_all()
-        try:
-            executor.submit(
-                _run_apply_job,
-                settings,
-                plan.plan_id,
-                tuple(plan.selected_line_numbers),
-                allow_tag_updates,
-                tag_overrides,
-                digest_pin_label_rewrite_approvals,
-                _digest_pin_updates_from_plan(plan),
-                _digest_unpin_updates_from_plan(plan),
-                jobs,
-                apply_condition,
-                job.id,
-                effective_config_loader,
-                auto_update_schedule_run_updater,
-                active_run_context,
-                tuple(plan.selected_selections),
-                tag_stream_updates,
-            )
-        except Exception:
-            del jobs[job.id]
-            apply_condition.notify_all()
-            raise
+        web_job_registry._submit_apply_job_unlocked(
+            state,
+            job,
+            _run_apply_job,
+            settings,
+            plan.plan_id,
+            tuple(plan.selected_line_numbers),
+            allow_tag_updates,
+            tag_overrides,
+            digest_pin_label_rewrite_approvals,
+            _digest_pin_updates_from_plan(plan),
+            _digest_unpin_updates_from_plan(plan),
+            jobs,
+            apply_condition,
+            job.id,
+            effective_config_loader,
+            auto_update_schedule_run_updater,
+            active_run_context,
+            tuple(plan.selected_selections),
+            tag_stream_updates,
+        )
         return response
 
 
@@ -387,6 +381,7 @@ def _run_apply_job(
             effective_config_loader=effective_config_loader,
             update_mode_override=run_context.update_mode_override,
             metadata_extra=run_context.metadata_extra,
+            allowed_service_keys=run_context.allowed_service_keys,
             wud_file=pending_wud_file,
             wud_file_label=pending_wud_file_label,
         )
@@ -590,6 +585,7 @@ def _apply_options(
     wud_file_label: str,
     update_mode_override: str | None = None,
     metadata_extra: Mapping[str, Any] | None = None,
+    allowed_service_keys: frozenset[str] | None = None,
 ) -> UpdaterOptions:
     line_spec = _line_spec(selection_scope.line_numbers)
     metadata = {
@@ -641,6 +637,7 @@ def _apply_options(
         log_dir_label=str(config.log_dir),
         metadata_json=metadata_json,
         update_selections=selection_scope.update_selections,
+        allowed_service_keys=allowed_service_keys,
         protected_container=settings.restart_container,
     )
 

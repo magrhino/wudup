@@ -159,6 +159,146 @@ def test_token_http_error_includes_authentication_recovery_guidance():
             resolver._token(auth, REGISTRY, PUBLIC)
 
 
+class FakeHub:
+    """Registry and token server; only unrevoked issued tokens are accepted."""
+
+    def __init__(self, *, accept=True, status=401, **token_fields):
+        self.accept = accept
+        self.status = status
+        self.token_fields = token_fields
+        self.token_status = 200
+        self.issued = []
+        self.calls = []
+
+    def revoke(self):
+        self.valid = ""
+
+    def __call__(self, url, *, headers, **options):
+        self.calls.append((url, headers.get("Authorization", ""), options))
+        if "/token" in url:
+            if self.token_status != 200:
+                return self.token_status, {}, b"", PUBLIC
+            self.valid = f"secret-{len(self.issued)}"
+            self.issued.append(self.valid)
+            return 200, {}, json.dumps({"token": self.valid, **self.token_fields}).encode(), PUBLIC
+        authorization = headers.get("Authorization", "")
+        if not authorization:
+            return 401, {"WWW-Authenticate": challenge("https://auth.docker.io/token")}, b"", PUBLIC
+        if self.accept and authorization == f"Bearer {self.valid}":
+            return 200, {}, b"{}", PUBLIC
+        # Some registries add an error to the challenge when rejecting a token.
+        rejected = challenge("https://auth.docker.io/token") + ',error="invalid_token"'
+        return self.status, {"WWW-Authenticate": rejected}, b"", PUBLIC
+
+
+@pytest.fixture
+def fake_hub(monkeypatch):
+    def install(**options):
+        hub = FakeHub(**options)
+        monkeypatch.setattr(digest_verifier, "request_bytes", hub)
+        return hub
+
+    return install
+
+
+def test_rejected_cached_token_is_refreshed_once(fake_hub):
+    hub = fake_hub(expires_in=300)
+    resolver = RegistryHttpManifestResolver()
+    resolver._request_json(REGISTRY)
+    hub.revoke()
+    hub.calls.clear()
+
+    assert resolver._request_json(REGISTRY)[1] == {}
+
+    assert [authorization for _url, authorization, _options in hub.calls] == [
+        "", "Bearer secret-0", "", "Bearer secret-1",
+    ]
+    assert hub.calls[-1][2]["peer"] == PUBLIC
+    assert not hub.calls[-1][2]["allow_private"]
+    # The replacement is cached in place of the rejected token.
+    resolver._request_json(REGISTRY)
+    assert hub.issued == ["secret-0", "secret-1"]
+
+
+def test_always_rejecting_registry_refreshes_at_most_once(fake_hub):
+    hub = fake_hub(expires_in=300)
+    resolver = RegistryHttpManifestResolver()
+    resolver._request_json(REGISTRY)
+    hub.accept = False
+    for tokens_fetched in (1, 1):
+        hub.calls.clear()
+        with pytest.raises(ManifestLookupError):
+            resolver._request_json(REGISTRY)
+        assert sum("/token" in url for url, *_ in hub.calls) == tokens_fetched
+        assert len(hub.calls) <= 4
+
+
+def test_rejected_new_token_is_not_refreshed_or_cached(fake_hub):
+    hub = fake_hub(accept=False, expires_in=300)
+    resolver = RegistryHttpManifestResolver()
+    with pytest.raises(ManifestLookupError):
+        resolver._request_json(REGISTRY)
+    assert len(hub.calls) == 3
+    assert resolver._tokens == {}
+
+
+@pytest.mark.parametrize(
+    ("token_fields", "lifetime"),
+    [
+        ({"expires_in": 300}, 300),
+        # The distribution token spec defines 60 seconds when it is omitted.
+        ({}, 60),
+        ({"expires_in": None}, 60),
+        ({"expires_in": "soon"}, 60),
+        ({"expires_in": True}, 60),
+        ({"expires_in": -1}, 60),
+        ({"expires_in": float("nan")}, 60),
+        ({"expires_in": float("inf")}, 60),
+        ({"expires_in": 24 * 60 * 60 + 1}, 60),
+    ],
+)
+def test_cached_token_is_replaced_after_its_lifetime(
+    fake_hub, monkeypatch, token_fields, lifetime,
+):
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    hub = fake_hub(**token_fields)
+    resolver = RegistryHttpManifestResolver()
+    resolver._request_json(REGISTRY)
+    now[0] += lifetime - 1
+    resolver._request_json(REGISTRY)
+    assert len(hub.issued) == 1
+    now[0] += 1
+    hub.calls.clear()
+    resolver._request_json(REGISTRY)
+    assert len(hub.issued) == 2
+    assert [authorization for _url, authorization, _options in hub.calls] == [
+        "", "", "Bearer secret-1",
+    ]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_rejected_token_is_reported_as_authentication_failure(fake_hub, status):
+    fake_hub(accept=False, status=status, expires_in=300)
+    resolver = RegistryHttpManifestResolver()
+    with pytest.raises(ManifestLookupError) as raised:
+        resolver._request_json(REGISTRY)
+    message = str(raised.value)
+    assert f"authentication failed (HTTP {status})" in message
+    assert "image/tag exists" not in message
+    assert "secret" not in message
+
+
+def test_failed_token_refresh_reports_the_token_request(fake_hub):
+    hub = fake_hub(expires_in=300)
+    resolver = RegistryHttpManifestResolver()
+    resolver._request_json(REGISTRY)
+    hub.revoke()
+    hub.token_status = 429
+    with pytest.raises(ManifestLookupError, match=r"token request failed \(HTTP 429\)"):
+        resolver._request_json(REGISTRY)
+
+
 def test_explicit_private_token_server(monkeypatch):
     monkeypatch.setenv(
         registry_http.AUTH_ORIGINS_ENV,

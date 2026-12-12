@@ -13,6 +13,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .config import UpdaterConfig
+from .updater_models import UpdateSelection
 
 __all__ = (
     "APPLY_JOB_PROGRESS_STATUSES",
@@ -155,6 +156,7 @@ __all__ = (
     "RunVerificationHealthStatus",
     "RunVerificationImageStatus",
     "RunVerificationItem",
+    "RunVerificationRollbackStatus",
     "RunVerificationStatus",
     "RunVerificationSummary",
     "RunVerificationWudStatus",
@@ -437,10 +439,14 @@ class AutoUpdatePolicy:
 @dataclass(frozen=True)
 class AutoUpdateSelection:
     line_numbers: tuple[int, ...]
+    # Stack-scoped: one pending line can match several stacks.
+    update_selections: tuple[UpdateSelection, ...]
     service_keys: tuple[str, ...]
     schedule_keys: tuple[str, ...]
     scheduled_for: datetime
     update_mode: str
+    # The selected services plus those the run may recreate alongside them.
+    allowed_service_keys: frozenset[str]
     # Eligible slots in other update modes that must wait for this job.
     deferred_schedule_keys: tuple[str, ...] = ()
 
@@ -1373,17 +1379,36 @@ RunVerificationStatus = Literal["verified", "needs_review"]
 RunVerificationImageStatus = Literal[
     "new_image_running",
     "already_current",
+    "pulled",
+    "not_updated",
     "failed",
     "unknown",
 ]
-RunVerificationContainerStatus = Literal["recreated", "skipped", "failed", "unknown"]
+RunVerificationContainerStatus = Literal[
+    "recreated",
+    "skipped",
+    "not_attempted",
+    "failed",
+    "unknown",
+]
 RunVerificationHealthStatus = Literal[
     "passed",
+    "no_healthcheck",
+    "not_attempted",
     "skipped",
     "timed_out",
     "service_disappeared",
     "failed",
     "unknown",
+]
+# What happened to the app after a failed update; "none" when it did not fail or
+# was left on whatever the failed update started.
+RunVerificationRollbackStatus = Literal[
+    "none",
+    "unchanged",
+    "rolled_back",
+    "not_rolled_back",
+    "failed",
 ]
 RunVerificationWudStatus = Literal[
     "removed",
@@ -1511,6 +1536,7 @@ class RunVerificationItem(BaseModel):
     container_status: RunVerificationContainerStatus = "unknown"
     health_status: RunVerificationHealthStatus = "unknown"
     wud_status: RunVerificationWudStatus = "unknown"
+    rollback_status: RunVerificationRollbackStatus = "none"
     follow_up_needed: bool = True
     summary: str = ""
 
@@ -2107,6 +2133,7 @@ class SelfUpdateApplyResponse(BaseModel):
     running_image_id: str
     prepared_image_id: str
     external_recreate_required: bool
+    prepared_version_confirmed: bool = True
 
 class SelfUpdatePrepareResponse(BaseModel):
     status: Literal["tag_prepared"]

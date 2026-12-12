@@ -92,6 +92,52 @@ describe("self-update store", () => {
     ).toBe("csrf-self-update");
   });
 
+  it("says when the running container already uses the prepared image", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse(
+            selfUpdateApplyResponse({
+              status: "running_image_verified",
+              external_recreate_required: false,
+            }),
+          ),
+        )
+        .mockResolvedValueOnce(jsonResponse(selfUpdateResponse())),
+    );
+    vi.spyOn(useAuthStore(), "ensureCsrf").mockResolvedValue("csrf-self-update");
+    const selfUpdate = useSelfUpdateStore();
+    selfUpdate.selfUpdate = selfUpdateResponse();
+
+    await selfUpdate.applySelfUpdate();
+
+    expect(selfUpdate.selfUpdateMessage).toBe(
+      "Running container image identity matches the prepared update.",
+    );
+  });
+
+  it("says when the version of a prepared image could not be confirmed", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          jsonResponse(selfUpdateApplyResponse({ prepared_version_confirmed: false })),
+        )
+        .mockResolvedValueOnce(jsonResponse(selfUpdateResponse())),
+    );
+    vi.spyOn(useAuthStore(), "ensureCsrf").mockResolvedValue("csrf-self-update");
+    const selfUpdate = useSelfUpdateStore();
+    selfUpdate.selfUpdate = selfUpdateResponse();
+
+    await selfUpdate.applySelfUpdate();
+
+    expect(selfUpdate.selfUpdateMessage).toContain("could not confirm which version");
+    expect(selfUpdate.selfUpdateMessage).not.toContain("to run the new version");
+  });
+
   it("prepares pinned self-update tags from cached plan", async () => {
     const fetchMock = vi
       .fn()

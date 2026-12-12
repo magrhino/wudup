@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -781,6 +782,23 @@ def _fill_finished_apply_jobs(client: TestClient) -> list[str]:
             selected_line_numbers=(),
         )
     return job_ids
+
+
+def _fail_next_apply_worker_start(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make the apply executor queue its next job but fail to start a worker."""
+    prefix = client.app.state.web_apply_executor._thread_name_prefix
+    original_start = threading.Thread.start
+    failures: list[str] = []
+
+    def start(thread: threading.Thread) -> None:
+        if not failures and thread.name.startswith(prefix):
+            failures.append(thread.name)
+            raise RuntimeError("can't start new thread")
+        original_start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
 
 
 def _wait_apply_job(

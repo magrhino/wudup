@@ -346,12 +346,71 @@ class DigestVerifierTests(unittest.TestCase):
             fallback_resolver=fallback,
         )
 
-        result = verifier.verify("ghcr.io/acme/app:latest", expected)
+        with self.assertLogs("wudup.digest_verifier", "WARNING") as logs:
+            result = verifier.verify("ghcr.io/acme/app:latest", expected)
 
         self.assertTrue(result.ok)
         self.assertEqual(result.source, "fallback")
+        self.assertIn("ghcr.io/acme/app:latest", logs.output[0])
+        self.assertIn("primary unavailable", logs.output[0])
+        self.assertIn("without WUDup's manifest integrity checks", logs.output[0])
+        # The tag and child lookups failed for the same reason.
+        self.assertGreater(len(primary.calls), 1)
+        self.assertEqual(len(logs.output), 1)
         self.assertGreaterEqual(len(primary.calls), 1)
         self.assertIn(("ghcr.io", "acme/app", "latest"), fallback.calls)
+
+    def test_fallback_warns_again_for_another_image_or_cause(self) -> None:
+        primary = mock.Mock()
+        primary.fetch.side_effect = [
+            ManifestLookupError(cause) for cause in ("first", "first", "first", "second")
+        ]
+        fallback = mock.Mock()
+        fallback.fetch.return_value = index_doc("sha256:index", ("sha256:child",))
+        warnings: list[str] = []
+        verifier = DigestVerifier(
+            FakeDocker(),
+            primary_resolver=primary,
+            fallback_resolver=fallback,
+            warn=warnings.append,
+        )
+
+        for tag in ("1", "1", "2", "1"):
+            verifier.resolve_tag_digest(f"ghcr.io/acme/app:{tag}")
+
+        self.assertEqual(len(warnings), 3)
+        for warning, image, cause in zip(
+            warnings, ("app:1", "app:2", "app:1"), ("first", "first", "second"), strict=True
+        ):
+            self.assertIn(f"{image}: {cause}", warning)
+
+    def test_docker_only_lookup_does_not_warn_about_a_fallback(self) -> None:
+        resolver = mock.Mock()
+        resolver.fetch.side_effect = [
+            ManifestLookupError("temporary"),
+            index_doc("sha256:index", ("sha256:child",)),
+        ]
+        verifier = DigestVerifier(
+            FakeDocker(), primary_resolver=resolver, fallback_resolver=resolver
+        )
+
+        with self.assertNoLogs("wudup.digest_verifier", "WARNING"):
+            result = verifier.resolve_tag_digest("ghcr.io/acme/app:latest")
+
+        self.assertTrue(result.ok)
+
+    def test_failed_fallback_reports_both_errors_without_a_fallback_warning(self) -> None:
+        verifier = DigestVerifier(
+            FakeDocker(),
+            primary_resolver=FailingResolver(),
+            fallback_resolver=StaticResolver({}),
+        )
+
+        with self.assertNoLogs("wudup.digest_verifier", "WARNING"):
+            result = verifier.resolve_tag_digest("ghcr.io/acme/app:latest")
+
+        self.assertIn("primary unavailable", result.error)
+        self.assertIn("fallback failed: missing", result.error)
 
     def test_resolve_tag_digest_reuses_primary_http_resolver_for_index_digest(self) -> None:
         resolver = SequencedHttpResolver(

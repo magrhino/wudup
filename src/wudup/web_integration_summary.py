@@ -127,7 +127,7 @@ def integration_summary(settings: WebSettings) -> IntegrationSummaryResponse:
     missed = web_runs.run_history(settings, limit=1, modes=(AUTO_UPDATE_MISSED_MODE,))
     system_issues = [
         *_wud_issues(inputs.pending),
-        *_run_issues(concluded, now),
+        *_run_issues(settings, concluded, now),
         *_missed_run_issues(settings, missed, now),
         *_unplaced_issues(settings, inputs.pending),
         *_scan_issues(settings, inputs),
@@ -519,7 +519,12 @@ def _run_reason(run: RunHistorySummary) -> str:
             return item.summary
     for event in run.events:
         if event.status == "failure":
-            return str(event.metadata.get("failure_phase") or event.metadata.get("reason") or "")
+            return str(
+                event.metadata.get("failure_phase")
+                or event.metadata.get("reason")
+                or event.metadata.get("error")
+                or ""
+            )
     summary = run.metadata.get("summary")
     return summary if isinstance(summary, str) else ""
 
@@ -551,7 +556,11 @@ def _wud_issues(pending: PendingResponse) -> list[IntegrationIssue]:
     ]
 
 
-def _run_issues(run: RunHistorySummary | None, now: datetime) -> list[IntegrationIssue]:
+def _run_issues(
+    settings: WebSettings,
+    run: RunHistorySummary | None,
+    now: datetime,
+) -> list[IntegrationIssue]:
     if run is None or _run_status(run) != "failure":
         return []
     at = run.finished_at or run.started_at
@@ -565,7 +574,7 @@ def _run_issues(run: RunHistorySummary | None, now: datetime) -> list[Integratio
             severity="urgent" if _is_recent(at, now) else "digest",
             code="run-failed",
             name="Update run failed",
-            summary=_text(summary, REASON_LIMIT),
+            summary=_text(sanitize_support_bundle_text(settings, summary), REASON_LIMIT),
             since=at,
         )
     ]

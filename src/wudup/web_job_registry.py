@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Condition, Lock
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ParamSpec, cast
 
 from fastapi import HTTPException, Request
 
@@ -29,6 +29,8 @@ WEB_APPLY_EXECUTOR_MAX_WORKERS = 1
 # Finished apply, retag, and tracking-repair jobs stay pollable in memory until
 # this many jobs are registered; older finished runs remain in run history.
 WEB_APPLY_JOB_LIMIT = 20
+
+_P = ParamSpec("_P")
 
 
 def initialize_apply_job_state(state: Any) -> None:
@@ -64,6 +66,40 @@ def _register_apply_job_unlocked(
     for job_id in terminal_ids[: max(0, len(jobs) - WEB_APPLY_JOB_LIMIT + 1)]:
         jobs.pop(job_id, None)
     jobs[job.id] = job
+
+
+def _submit_apply_job_unlocked(
+    state: Any,
+    job: WebApplyJob,
+    run: Callable[_P, None],
+    /,
+    *args: _P.args,
+    **kwargs: _P.kwargs,
+) -> None:
+    """Register a job and queue its worker, or leave no trace of it.
+
+    Callers must hold web_apply_condition.
+    """
+    condition: Condition = state.web_apply_condition
+    jobs: dict[str, WebApplyJob] = state.web_apply_jobs
+    executor: ThreadPoolExecutor = state.web_apply_executor
+
+    def run_if_registered() -> None:
+        # ThreadPoolExecutor.submit queues the work before it starts a thread, so
+        # a job whose submission raised can still reach a later worker.
+        with condition:
+            if job.id not in jobs:
+                return
+        run(*args, **kwargs)
+
+    _register_apply_job_unlocked(jobs, job)
+    condition.notify_all()
+    try:
+        executor.submit(run_if_registered)
+    except Exception:
+        del jobs[job.id]
+        condition.notify_all()
+        raise
 
 
 def plan_can_apply(plan: DryRunPlan, settings: WebSettings) -> bool:

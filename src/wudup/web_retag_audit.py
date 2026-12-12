@@ -230,6 +230,7 @@ def _finish_retag_audit_run(
                         "verified" if item_status == "success" else "planned"
                     ),
                 ),
+                commit=False,
             )
         conn.execute(
             """

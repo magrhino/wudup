@@ -22,6 +22,7 @@ from tests.web_test_helpers import (
 from wudup import web_config, web_effective_settings, web_scheduler
 from wudup.db import init_db, open_db, upsert_known_image
 from wudup.digest_provenance import DigestTagProvenance
+from wudup.updater_models import UpdateSelection
 
 
 def test_auto_update_plan_requires_fresh_selected_metadata() -> None:
@@ -445,10 +446,13 @@ def test_auto_update_candidate_reuses_effective_config_snapshot(
                             desired_tag="",
                             line_no=1,
                             services=("app",),
+                            selection_id="sel-1",
+                            runtime_services=("app",),
                         ),
                     ),
                 ),
             ),
+            ambiguous_service_keys=frozenset(),
         )
 
     def fake_build_dry_run_plan(config, _parsed, **kwargs):
@@ -458,6 +462,7 @@ def test_auto_update_candidate_reuses_effective_config_snapshot(
             status="ready",
             skipped=(),
             issues=(),
+            stacks=(),
             selected_metadata_statuses=lambda: ("fresh",),
         )
 
@@ -533,7 +538,10 @@ def test_auto_update_candidate_reuses_effective_config_snapshot(
     assert grouping_provenance["stack/app"].resolved_tag == "latest"
     assert observed["plan_config"].docker_base == first_config.docker_base
     assert observed["plan_config"].docker_base != second_config.docker_base
-    assert observed["plan_kwargs"]["line_numbers"] == (1,)
+    assert observed["plan_kwargs"]["line_numbers"] == ()
+    assert observed["plan_kwargs"]["selection_scope"].update_selections == (
+        UpdateSelection(line_no=1, selection_id="sel-1"),
+    )
     plan_provenance = observed["plan_kwargs"]["known_digest_provenance_by_service"]
     assert plan_provenance is grouping_provenance
 

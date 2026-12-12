@@ -41,6 +41,7 @@ from .digest_verifier import DigestVerifier, DockerManifestResolver
 from .docker_cli import DockerCli
 from .images import (
     image_has_tag,
+    image_tag,
     image_with_tag,
     normalize_digest,
     tag_value_valid,
@@ -92,6 +93,9 @@ LOGGER = logging.getLogger(__name__)
 
 SELF_UPDATE_RELEASES_URL = "https://api.github.com/repos/magrhino/wudup/releases"
 SELF_UPDATE_PLAN_TTL_SECONDS = 30 * 60
+# Release builds set this label to the release tag, always vX.Y.Z.
+SELF_UPDATE_VERSION_LABEL = "org.opencontainers.image.version"
+SELF_UPDATE_RELEASE_VERSION_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 CONTAINER_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 EffectiveConfigLoader = Callable[[WebSettings], UpdaterConfig]
@@ -196,6 +200,7 @@ def api_apply_self_update(
             verified_running_image_id,
             prepared_image_id,
             running_image_verified,
+            prepared_version_confirmed,
         ) = _apply_self_update_pull(
             settings,
             request,
@@ -216,6 +221,7 @@ def api_apply_self_update(
         running_image_id=verified_running_image_id,
         prepared_image_id=prepared_image_id,
         external_recreate_required=not running_image_verified,
+        prepared_version_confirmed=prepared_version_confirmed,
     )
 
 
@@ -223,7 +229,7 @@ def _apply_self_update_pull(
     settings: WebSettings,
     request: Request,
     status: SelfUpdateResponse,
-) -> tuple[int, str, str, bool]:
+) -> tuple[int, str, str, bool, bool]:
     docker = DockerCli(runner=CommandRunner(env=settings.command_env))
     try:
         container_id = docker.container_id(status.restart_container)
@@ -284,7 +290,47 @@ def _apply_self_update_pull(
             status_code=500,
             detail="could not verify self-update image identities after pull",
         )
+    # Read the pulled image by ID, in case the tag moves after the pull.
+    prepared_version, label_error = docker.try_image_label(
+        prepared_image_id, SELF_UPDATE_VERSION_LABEL
+    )
+    prepared_version = prepared_version.strip()
+    if label_error is not None:
+        LOGGER.warning("could not read the WUDup version of %s", status.target_image)
     running_image_verified = verified_running_image_id == prepared_image_id
+    metadata_extra = {
+        "running_image_id_before": running_image_id,
+        "running_image_id_after": verified_running_image_id,
+        "prepared_image_id": prepared_image_id,
+        "prepared_version": prepared_version,
+        "external_recreate_required": not running_image_verified,
+    }
+    # Matching image IDs alone also mean that the pull fetched nothing new.
+    prepared_version_unknown = not SELF_UPDATE_RELEASE_VERSION_RE.fullmatch(
+        prepared_version
+    )
+    if (
+        not prepared_version_unknown
+        and release_update_available(prepared_version, status.latest_tag)
+    ) or (running_image_verified and prepared_version_unknown):
+        found = (
+            "does not say which release it is and is already running"
+            if prepared_version_unknown
+            else f"is {prepared_version}, not {status.latest_tag}"
+        )
+        detail = (
+            f"WUDup was not updated: Docker pulled {status.target_image}, but that "
+            f"image {found}. {_self_update_not_released_advice(status)}"
+        )
+        LOGGER.error("%s", detail)
+        _safe_update_self_update_audit(
+            settings,
+            audit_run_id,
+            status="failure",
+            error=detail,
+            metadata_extra=metadata_extra,
+        )
+        raise HTTPException(status_code=409, detail=detail)
     audit_status: SelfUpdateAuditStatus = (
         "running_image_verified" if running_image_verified else "image_prepared"
     )
@@ -292,18 +338,30 @@ def _apply_self_update_pull(
         settings,
         audit_run_id,
         status=audit_status,
-        metadata_extra={
-            "running_image_id_before": running_image_id,
-            "running_image_id_after": verified_running_image_id,
-            "prepared_image_id": prepared_image_id,
-            "external_recreate_required": not running_image_verified,
-        },
+        metadata_extra=metadata_extra,
     )
     return (
         audit_run_id,
         verified_running_image_id,
         prepared_image_id,
         running_image_verified,
+        not prepared_version_unknown,
+    )
+
+
+def _self_update_not_released_advice(status: SelfUpdateResponse) -> str:
+    tag = image_tag(status.target_image)
+    variant = "-trivy" if tag.endswith("-trivy") else ""
+    if tag.removesuffix(variant) in ("", "latest", status.latest_tag):
+        return (
+            f"The {status.latest_tag} image may not be published yet, so wait a "
+            "few minutes and try again."
+        )
+    # Other tags, such as a minor version, may never reach the latest release.
+    return (
+        "Set the WUDup image tag in your Compose file to "
+        f"latest{variant} or {status.latest_tag}{variant}, then recreate the "
+        "WUDup container."
     )
 
 
@@ -1105,6 +1163,12 @@ def _self_update_disabled_reason(
         return "container restart target is not configured"
     if not target_image:
         return "self-update image target could not be determined"
+    if "@sha256:" in target_image:
+        return (
+            "The WUDup image is pinned to a digest, so pulling it cannot fetch a "
+            "newer release. Update or remove the digest in your Compose file, then "
+            "recreate the WUDup container."
+        )
     try:
         _validate_restart_container_target(restart_container)
     except WebConfigError as exc:
@@ -1168,6 +1232,11 @@ def _fetch_self_update_release_notes(
         data = json.loads(payload.decode("utf-8"))
     except (OSError, urllib.error.URLError, json.JSONDecodeError) as exc:
         return [], False, [f"self-update release notes unavailable: {exc}"]
+    except Exception as exc:  # noqa: BLE001 - the release-note lookup is best-effort.
+        # Leave the error text out: it can quote the Authorization header.
+        reason = f"the GitHub request failed ({type(exc).__name__})"
+        LOGGER.warning("self-update release notes unavailable: %s", reason)
+        return [], False, [f"self-update release notes unavailable: {reason}"]
     if not isinstance(data, list):
         return [], False, ["self-update release notes unavailable: invalid response"]
 
