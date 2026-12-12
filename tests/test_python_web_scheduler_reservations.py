@@ -4,10 +4,12 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
 from tests.web_scheduler_test_helpers import _auto_update_tick
 from tests.web_test_helpers import (
     _client,
     _csrf_headers,
+    _fail_next_apply_worker_start,
     _fake_docker_calls,
     _fake_docker_env,
     _make_fake_stack,
@@ -372,21 +374,21 @@ def test_auto_update_scheduler_rolls_back_reservation_when_queue_fails(
         headers=_csrf_headers(client),
     )
 
-    def fail_submit(*_args, **_kwargs):
-        raise RuntimeError("queue failed")
-
-    monkeypatch.setattr(web_jobs, "_submit_apply_job_state", fail_submit)
+    _fail_next_apply_worker_start(client, monkeypatch)
     now = datetime(2026, 5, 30, 14, 30, tzinfo=UTC)
     client.app.state.web_auto_update_started_at = now - timedelta(minutes=30)
-    try:
+    with pytest.raises(RuntimeError, match="can't start new thread"):
         _auto_update_tick(client, now)
-    except RuntimeError as exc:
-        assert str(exc) == "queue failed"
-    else:
-        raise AssertionError("queue failure was not raised")
 
     assert policy.status_code == 200
     assert wud_file.read_text(encoding="utf-8") == original
     with open_db(tmp_path / "state" / "wud.sqlite") as conn:
         rows = conn.execute("SELECT * FROM auto_update_schedule_runs").fetchall()
     assert rows == []
+
+    # The rejected job never gets its start event, so running it would block this one.
+    retry = _auto_update_tick(client, now + timedelta(minutes=1))
+
+    assert retry is not None
+    job = _wait_apply_job(client, retry.job_id)
+    assert job["status"] == "success", job["error"]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ from tests.web_retag_test_helpers import (
 from tests.web_test_helpers import (
     _client,
     _csrf_headers,
+    _fail_next_apply_worker_start,
     _fake_docker_calls,
     _fake_docker_env,
     _fill_finished_apply_jobs,
@@ -29,7 +31,12 @@ from tests.web_test_helpers import (
     _wait_apply_job,
 )
 
-from wudup import web_retag_apply, web_retag_audit, web_retag_runtime
+from wudup import (
+    web_job_registry,
+    web_retag_apply,
+    web_retag_audit,
+    web_retag_runtime,
+)
 from wudup import web_retags as web_retags_module
 from wudup.compose import ComposeDiscoveryError, ComposeStack, ServiceImage
 from wudup.db import open_db
@@ -799,6 +806,34 @@ def test_retag_apply_cleans_up_job_when_executor_submit_fails(
     assert client.app.state.web_apply_jobs == {}
 
 
+def test_retag_rejected_by_worker_start_failure_never_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixture = _make_retag_fixture(
+        tmp_path,
+        env={
+            "WUD_WEB_MUTATIONS_ENABLED": "true",
+            "WUD_UPDATE_MODE": "live",
+            "WUD_MAX_WAIT": "0",
+        },
+    )
+    client = fixture.client
+    headers = _csrf_headers(client)
+    plan = _create_retag_plan(client, headers)
+    _fail_next_apply_worker_start(client, monkeypatch)
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        _apply_retag_plan(client, headers, plan)
+    assert client.app.state.web_apply_jobs == {}
+
+    # Had the rejected job stayed queued, it would apply first and make this one stale.
+    retry = _apply_retag_plan(client, headers, plan)
+
+    assert retry.status_code == 202, retry.text
+    job = _wait_apply_job(client, retry.json()["job_id"])
+    assert job["status"] == "success", job["error"]
+
+
 def test_retag_apply_enforces_csrf_read_only_and_active_job(tmp_path: Path) -> None:
     fake_env, fake_root = _fake_docker_env(tmp_path)
     read_only = _client(
@@ -890,9 +925,11 @@ def test_retag_apply_restores_compose_when_pull_fails(tmp_path: Path) -> None:
     assert run["status"] == "failure"
 
 
-def test_retag_apply_marks_job_failed_before_failure_audit_finalization(
+@pytest.mark.parametrize("status", ["success", "failure"])
+def test_retag_apply_finishes_audit_before_job_is_terminal(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    status: str,
 ) -> None:
     fixture = _make_retag_fixture(
         tmp_path,
@@ -902,31 +939,134 @@ def test_retag_apply_marks_job_failed_before_failure_audit_finalization(
             "WUD_MAX_WAIT": "0",
         },
     )
-    (fixture.fake_root / "stacks" / "stack" / "pull_fail").write_text(
-        "pull failed\n",
-        encoding="utf-8",
-    )
-    headers = _csrf_headers(fixture.client)
-    plan = _create_retag_plan(fixture.client, headers)
+    client = fixture.client
+    if status == "failure":
+        (fixture.fake_root / "stacks" / "stack" / "pull_fail").write_text(
+            "pull failed\n",
+            encoding="utf-8",
+        )
+    headers = _csrf_headers(client)
+    plan = _create_retag_plan(client, headers)
     original_finish = web_retag_audit._finish_retag_audit_run
+    during_audit: list[tuple[object, str]] = []
 
-    def fail_failure_finish(*args: object, **kwargs: object) -> None:
-        if kwargs.get("status") == "failure":
-            raise RuntimeError("audit finalization failed")
+    def finish(*args: object, **kwargs: object) -> None:
+        during_audit.append(
+            (
+                kwargs["status"],
+                web_job_registry._active_mutation_error_in_state(client.app.state),
+            )
+        )
         original_finish(*args, **kwargs)
 
-    monkeypatch.setattr(
-        web_retag_audit,
-        "_finish_retag_audit_run",
-        fail_failure_finish,
+    monkeypatch.setattr(web_retag_audit, "_finish_retag_audit_run", finish)
+
+    response = _apply_retag_plan(client, headers, plan)
+
+    assert response.status_code == 202
+    job = _wait_apply_job(client, response.json()["job_id"])
+    assert job["status"] == status
+    assert during_audit == [(status, "an apply job is already running")]
+
+
+@pytest.mark.parametrize("status", ["success", "failure"])
+def test_retag_apply_reports_its_outcome_when_audit_cannot_be_finished(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+) -> None:
+    fixture = _make_retag_fixture(
+        tmp_path,
+        env={
+            "WUD_WEB_MUTATIONS_ENABLED": "true",
+            "WUD_UPDATE_MODE": "live",
+            "WUD_MAX_WAIT": "0",
+        },
     )
+    if status == "failure":
+        (fixture.fake_root / "stacks" / "stack" / "pull_fail").write_text(
+            "pull failed\n",
+            encoding="utf-8",
+        )
+    headers = _csrf_headers(fixture.client)
+    plan = _create_retag_plan(fixture.client, headers)
+    finished: list[object] = []
+
+    def fail_finish(*_args: object, **kwargs: object) -> None:
+        finished.append(kwargs["status"])
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(web_retag_audit, "_finish_retag_audit_run", fail_finish)
 
     response = _apply_retag_plan(fixture.client, headers, plan)
 
     assert response.status_code == 202
     job = _wait_apply_job(fixture.client, response.json()["job_id"])
-    assert job["status"] == "failure"
-    assert job["error"]
+    assert job["status"] == status
+    assert finished == [status, status]
+    assert (
+        "run history could not be updated and may still show this retag as running: "
+        "database is locked"
+    ) in job["error"]
+    if status == "success":
+        assert job["error"].startswith("retag changes were applied, but ")
+        assert job["error"].endswith("No need to retry the retag.")
+    else:
+        assert job["error"].startswith("retag apply failed: ")
+
+
+@pytest.mark.parametrize("status", ["success", "failure"])
+def test_retag_apply_retries_audit_after_a_partial_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+) -> None:
+    fixture = _make_retag_fixture(
+        tmp_path,
+        env={
+            "WUD_WEB_MUTATIONS_ENABLED": "true",
+            "WUD_UPDATE_MODE": "live",
+            "WUD_MAX_WAIT": "0",
+        },
+    )
+    if status == "failure":
+        (fixture.fake_root / "stacks" / "stack" / "pull_fail").write_text(
+            "pull failed\n",
+            encoding="utf-8",
+        )
+    headers = _csrf_headers(fixture.client)
+    plan = _create_retag_plan(fixture.client, headers)
+    original_insert = web_retag_audit.insert_update_event
+    inserts: list[object] = []
+
+    def insert_then_fail_once(*args: object, **kwargs: object) -> int:
+        event_id = original_insert(*args, **kwargs)
+        inserts.append(event_id)
+        if len(inserts) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return event_id
+
+    monkeypatch.setattr(web_retag_audit, "insert_update_event", insert_then_fail_once)
+
+    response = _apply_retag_plan(fixture.client, headers, plan)
+
+    assert response.status_code == 202
+    job = _wait_apply_job(fixture.client, response.json()["job_id"])
+    assert job["status"] == status
+    assert "run history" not in job["error"]
+    assert len(inserts) == 2
+    with open_db(tmp_path / "state" / "wud.sqlite") as conn:
+        run = conn.execute(
+            "SELECT status, finished_at FROM update_runs WHERE id = ?",
+            (job["run_id"],),
+        ).fetchone()
+        events = conn.execute(
+            "SELECT status FROM update_events WHERE run_id = ?",
+            (job["run_id"],),
+        ).fetchall()
+    assert run["status"] == status
+    assert run["finished_at"]
+    assert [event["status"] for event in events] == [status]
 
 
 def test_retag_apply_records_partial_stack_success_when_later_stack_fails(

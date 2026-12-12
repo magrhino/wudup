@@ -11,6 +11,7 @@ from httpx import Response
 from tests.web_test_helpers import (
     _client,
     _csrf_headers,
+    _fail_next_apply_worker_start,
     _fake_docker_calls,
     _fake_docker_env,
     _fill_finished_apply_jobs,
@@ -784,6 +785,35 @@ def test_apply_cleans_up_job_when_executor_submit_fails(tmp_path: Path) -> None:
     assert retry.status_code == 202, retry.text
     job = _wait_apply_job(client, retry.json()["job_id"])
     assert job["status"] == "success", job["error"]
+
+
+def test_apply_rejected_by_worker_start_failure_never_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, headers, _fake_root = _single_service_apply_client(tmp_path)
+    runs: list[object] = []
+    original_run = web_jobs._run_apply_job
+
+    def run_apply_job(*args: object) -> None:
+        runs.append(args)
+        original_run(*args)
+
+    monkeypatch.setattr(web_jobs, "_run_apply_job", run_apply_job)
+    _fail_next_apply_worker_start(client, monkeypatch)
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        _post_line_one_apply_job(client, headers)
+
+    assert client.app.state.web_apply_jobs == {}
+    assert web_job_registry._active_mutation_error_in_state(client.app.state) == ""
+
+    retry = _post_line_one_apply_job(client, headers)
+
+    assert retry.status_code == 202, retry.text
+    job = _wait_apply_job(client, retry.json()["job_id"])
+    assert job["status"] == "success", job["error"]
+    # One worker runs jobs in order, so a still-queued rejected job would be here too.
+    assert len(runs) == 1
 
 
 def test_job_stream_emits_initial_and_terminal_status(tmp_path: Path) -> None:
