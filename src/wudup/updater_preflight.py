@@ -261,7 +261,13 @@ def _record_tag_manifest_failures(
             continue
         message = failed.get(image_with_tag(match.compose_image, match.target.desired_tag))
         if message is not None:
-            records.add(match.stack, match.service or "", [message])
+            # Services of one stack can share a failed image; report it once.
+            recorded = records.messages_for(match.stack) or []
+            records.add(
+                match.stack,
+                match.service or "",
+                [] if message in recorded else [message],
+            )
     _record_compose_preflight_failures(
         runner,
         matches,

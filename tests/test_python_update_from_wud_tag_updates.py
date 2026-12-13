@@ -379,6 +379,58 @@ class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
         log = self.latest_run_log().read_text(encoding="utf-8")
         self.assertIn("still rate-limiting requests", log)
         self.assertIn("Completed with preflight failure(s)", log)
+    def test_manifest_failure_shared_by_services_is_reported_once(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        self.make_stack(
+            "app",
+            [("web", "repo/app:1.0", "cid-web"), ("worker", "repo/app:1.0", "cid-worker")],
+        )
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_manifest_failure("repo/app:2.0", "manifest unknown\n")
+
+        status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        report = self.latest_error_report().read_text(encoding="utf-8")
+        self.assertIn("reason=tag-manifest-unavailable", report)
+        self.assertEqual(
+            report.count("Invalid or unavailable remote tag: repo/app:1.0 -> repo/app:2.0"),
+            1,
+            report,
+        )
+    def test_manifest_throttle_in_dry_run_records_nothing(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_manifest_failure("repo/app:2.0", f"{GHCR_THROTTLE}\n")
+
+        with mock.patch("wudup.updater_preflight.time.sleep") as sleep:
+            status, stdout, stderr = self.run_direct(dry_run=True, allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(self.wud_file.read_text(encoding="utf-8"), "repo/app:1.0 tag=2.0\n")
+        self.assertIn(
+            "image: repo/app:1.0",
+            (stack_dir / "docker-compose.yml").read_text(encoding="utf-8"),
+        )
+        self.assertNotRegex(self.calls(), r"compose -f .* pull")
+        self.assertFalse(self.db_path.exists() and self.db_rows("SELECT * FROM update_runs"))
+    def test_manifest_docker_hub_pull_quota_is_not_retried(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_manifest_failure(
+            "repo/app:2.0",
+            "toomanyrequests: You have reached your pull rate limit.\n",
+        )
+
+        with mock.patch("wudup.updater_preflight.time.sleep") as sleep:
+            status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        sleep.assert_not_called()
+        self.assertEqual(self.calls().count("manifest inspect repo/app:2.0\n"), 1)
     def test_tag_override_live_success_rewrites_to_override(self) -> None:
         self.wud_file.write_text("repo/app:1.0 tag=wrong\n", encoding="utf-8")
         stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
