@@ -204,7 +204,9 @@ def validate_tag_manifests(runner: Any, matches: Sequence[Match]) -> bool:
 
     delays = tuple(runner.compose.pull_rate_limit_retry_delays)
     pending = list(runner._tag_updates(matches))
-    failed: dict[str, str] = {}
+    # Keyed by (current image, target image): stacks moving different images
+    # to the same target tag each keep their own message.
+    failed: dict[tuple[str, str], str] = {}
     attempt = 0
     while pending:
         throttled = []
@@ -215,7 +217,9 @@ def validate_tag_manifests(runner: Any, matches: Sequence[Match]) -> bool:
                 if attempt < len(delays) and is_short_registry_rate_limit(exc.result):
                     throttled.append(update)
                     continue
-                failed[update.new_image] = _log_tag_manifest_failure(runner, update, exc)
+                failed[(update.old_image, update.new_image)] = _log_tag_manifest_failure(
+                    runner, update, exc,
+                )
             else:
                 runner.log.info(
                     "Validated remote tag: "
@@ -254,13 +258,16 @@ def _log_tag_manifest_failure(runner: Any, update: TagUpdate, exc: CommandError)
 def _record_tag_manifest_failures(
     runner: Any,
     matches: Sequence[Match],
-    failed: dict[str, str],
+    failed: dict[tuple[str, str], str],
 ) -> None:
     records = _PreflightIssueRecords()
     for match in matches:
         if not match.target.desired_tag:
             continue
-        message = failed.get(image_with_tag(match.compose_image, match.target.desired_tag))
+        message = failed.get((
+            match.compose_image,
+            image_with_tag(match.compose_image, match.target.desired_tag),
+        ))
         if message is not None:
             # Services of one stack can share a failed image; report it once.
             recorded = records.messages_for(match.stack) or []

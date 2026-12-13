@@ -398,6 +398,29 @@ class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
             1,
             report,
         )
+    def test_manifest_failure_keeps_each_stack_source_image(self) -> None:
+        self.wud_file.write_text(
+            "repo/app:1.0 tag=2.0\nrepo/app:1.1 tag=2.0\n", encoding="utf-8",
+        )
+        self.make_stack("alpha", [("alpha", "repo/app:1.0", "cid-alpha")])
+        self.make_stack("beta", [("beta", "repo/app:1.1", "cid-beta")])
+        self.set_image_state("repo/app:1.0", "old-a", "sha256:old-a")
+        self.set_image_state("repo/app:1.1", "old-b", "sha256:old-b")
+        self.set_manifest_failure("repo/app:2.0", "manifest unknown\n")
+
+        status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        report = self.latest_error_report().read_text(encoding="utf-8")
+        sections = {
+            section.split("stack=", 1)[1].split("\n", 1)[0]: section
+            for section in report.split("[Failure ")[1:]
+        }
+        self.assertEqual(sorted(sections), ["alpha", "beta"])
+        self.assertIn("repo/app:1.0 -> repo/app:2.0", sections["alpha"])
+        self.assertNotIn("repo/app:1.1 -> repo/app:2.0", sections["alpha"])
+        self.assertIn("repo/app:1.1 -> repo/app:2.0", sections["beta"])
+        self.assertNotIn("repo/app:1.0 -> repo/app:2.0", sections["beta"])
     def test_manifest_throttle_in_dry_run_records_nothing(self) -> None:
         self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
         stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
