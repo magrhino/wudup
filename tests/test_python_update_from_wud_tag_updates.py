@@ -27,6 +27,8 @@ from wudup.updater_models import (
     UpdaterOptions,
 )
 
+GHCR_THROTTLE = "toomanyrequests: retry-after: 937.64µs, allowed: 44000/minute"
+
 
 class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
     def make_tag_stream_runner(
@@ -310,6 +312,148 @@ class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
         calls = self.calls()
         self.assertIn("manifest inspect repo/app:2.0", calls)
         self.assertNotRegex(calls, r"compose -f .* pull")
+    def test_manifest_rate_limit_is_retried_before_updating(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_image_after_pull("repo/app:2.0", "new", "sha256:new")
+        self.set_manifest_failure("repo/app:2.0", f"{GHCR_THROTTLE}\n")
+
+        def throttle_ends(_delay: float) -> None:
+            for path in (self.fake_root / "manifests").glob("*.fail"):
+                path.unlink()
+
+        with mock.patch(
+            "wudup.updater_preflight.time.sleep", side_effect=throttle_ends,
+        ) as sleep:
+            status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 0, stderr + stdout)
+        sleep.assert_called_once_with(15.0)
+        self.assertIn(
+            "image: repo/app:2.0",
+            (stack_dir / "docker-compose.yml").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(self.calls().count("manifest inspect repo/app:2.0\n"), 2)
+        self.assertIn("rate-limiting tag checks", self.latest_run_log().read_text(encoding="utf-8"))
+    def test_manifest_failure_records_preflight_run_and_changes_nothing(self) -> None:
+        self.wud_file.write_text(
+            "repo/app:1.0 tag=2.0\nrepo/other:1.0 tag=2.0\n", encoding="utf-8",
+        )
+        app_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        other_dir = self.make_stack("other", [("other", "repo/other:1.0", "cid-other")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_image_state("repo/other:1.0", "old-other", "sha256:old-other")
+        self.set_manifest_failure("repo/app:2.0", f"{GHCR_THROTTLE}\n")
+
+        with mock.patch("wudup.updater_preflight.time.sleep") as sleep:
+            status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [15.0, 30.0])
+        self.assertEqual(self.calls().count("manifest inspect repo/app:2.0\n"), 3)
+        self.assertEqual(self.calls().count("manifest inspect repo/other:2.0\n"), 1)
+        self.assertNotRegex(self.calls(), r"compose -f .* pull")
+        for stack_dir, image in ((app_dir, "repo/app:1.0"), (other_dir, "repo/other:1.0")):
+            self.assertIn(
+                f"image: {image}",
+                (stack_dir / "docker-compose.yml").read_text(encoding="utf-8"),
+            )
+        runs = self.db_rows("SELECT * FROM update_runs")
+        self.assertEqual([row["status"] for row in runs], ["failure"])
+        pending = {
+            row["image"]: (row["status"], row["status_reason"])
+            for row in self.db_rows("SELECT * FROM pending_updates")
+        }
+        self.assertEqual(
+            pending,
+            {
+                "repo/app:1.0": ("failed", "tag-manifest-unavailable"),
+                "repo/other:1.0": ("pending", "preflight-skipped"),
+            },
+        )
+        self.assertIn(
+            "reason=tag-manifest-unavailable",
+            self.latest_error_report().read_text(encoding="utf-8"),
+        )
+        log = self.latest_run_log().read_text(encoding="utf-8")
+        self.assertIn("still rate-limiting requests", log)
+        self.assertIn("Completed with preflight failure(s)", log)
+    def test_manifest_failure_shared_by_services_is_reported_once(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        self.make_stack(
+            "app",
+            [("web", "repo/app:1.0", "cid-web"), ("worker", "repo/app:1.0", "cid-worker")],
+        )
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_manifest_failure("repo/app:2.0", "manifest unknown\n")
+
+        status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        report = self.latest_error_report().read_text(encoding="utf-8")
+        self.assertIn("reason=tag-manifest-unavailable", report)
+        self.assertEqual(
+            report.count("Invalid or unavailable remote tag: repo/app:1.0 -> repo/app:2.0"),
+            1,
+            report,
+        )
+    def test_manifest_failure_keeps_each_stack_source_image(self) -> None:
+        self.wud_file.write_text(
+            "repo/app:1.0 tag=2.0\nrepo/app:1.1 tag=2.0\n", encoding="utf-8",
+        )
+        self.make_stack("alpha", [("alpha", "repo/app:1.0", "cid-alpha")])
+        self.make_stack("beta", [("beta", "repo/app:1.1", "cid-beta")])
+        self.set_image_state("repo/app:1.0", "old-a", "sha256:old-a")
+        self.set_image_state("repo/app:1.1", "old-b", "sha256:old-b")
+        self.set_manifest_failure("repo/app:2.0", "manifest unknown\n")
+
+        status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        report = self.latest_error_report().read_text(encoding="utf-8")
+        sections = {
+            section.split("stack=", 1)[1].split("\n", 1)[0]: section
+            for section in report.split("[Failure ")[1:]
+        }
+        self.assertEqual(sorted(sections), ["alpha", "beta"])
+        self.assertIn("repo/app:1.0 -> repo/app:2.0", sections["alpha"])
+        self.assertNotIn("repo/app:1.1 -> repo/app:2.0", sections["alpha"])
+        self.assertIn("repo/app:1.1 -> repo/app:2.0", sections["beta"])
+        self.assertNotIn("repo/app:1.0 -> repo/app:2.0", sections["beta"])
+    def test_manifest_throttle_in_dry_run_records_nothing(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_manifest_failure("repo/app:2.0", f"{GHCR_THROTTLE}\n")
+
+        with mock.patch("wudup.updater_preflight.time.sleep") as sleep:
+            status, stdout, stderr = self.run_direct(dry_run=True, allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(self.wud_file.read_text(encoding="utf-8"), "repo/app:1.0 tag=2.0\n")
+        self.assertIn(
+            "image: repo/app:1.0",
+            (stack_dir / "docker-compose.yml").read_text(encoding="utf-8"),
+        )
+        self.assertNotRegex(self.calls(), r"compose -f .* pull")
+        self.assertFalse(self.db_path.exists() and self.db_rows("SELECT * FROM update_runs"))
+    def test_manifest_docker_hub_pull_quota_is_not_retried(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_manifest_failure(
+            "repo/app:2.0",
+            "toomanyrequests: You have reached your pull rate limit.\n",
+        )
+
+        with mock.patch("wudup.updater_preflight.time.sleep") as sleep:
+            status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        sleep.assert_not_called()
+        self.assertEqual(self.calls().count("manifest inspect repo/app:2.0\n"), 1)
     def test_tag_override_live_success_rewrites_to_override(self) -> None:
         self.wud_file.write_text("repo/app:1.0 tag=wrong\n", encoding="utf-8")
         stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
