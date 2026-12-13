@@ -205,7 +205,8 @@ def validate_tag_manifests(runner: Any, matches: Sequence[Match]) -> bool:
     delays = tuple(runner.compose.pull_rate_limit_retry_delays)
     pending = list(runner._tag_updates(matches))
     failed: dict[str, str] = {}
-    for attempt in range(len(delays) + 1):
+    attempt = 0
+    while pending:
         throttled = []
         for update in pending:
             try:
@@ -220,16 +221,16 @@ def validate_tag_manifests(runner: Any, matches: Sequence[Match]) -> bool:
                     "Validated remote tag: "
                     f"{update.old_image} -> {update.new_image}"
                 )
-        if not throttled:
-            break
-        delay = delays[attempt]
-        runner.log.warning(
-            "The image registry is rate-limiting tag checks (too many requests) "
-            f"for {len(throttled)} image(s). Waiting {delay:g}s before retry "
-            f"{attempt + 1} of {len(delays)}."
-        )
-        time.sleep(delay)
         pending = throttled
+        if pending:
+            delay = delays[attempt]
+            attempt += 1
+            runner.log.warning(
+                "The image registry is rate-limiting tag checks (too many requests) "
+                f"for {len(pending)} image(s). Waiting {delay:g}s before retry "
+                f"{attempt} of {len(delays)}."
+            )
+            time.sleep(delay)
     _record_tag_manifest_failures(runner, matches, failed)
     return not failed
 
