@@ -27,6 +27,8 @@ from wudup.updater_models import (
     UpdaterOptions,
 )
 
+GHCR_THROTTLE = "toomanyrequests: retry-after: 937.64µs, allowed: 44000/minute"
+
 
 class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
     def make_tag_stream_runner(
@@ -310,6 +312,73 @@ class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
         calls = self.calls()
         self.assertIn("manifest inspect repo/app:2.0", calls)
         self.assertNotRegex(calls, r"compose -f .* pull")
+    def test_manifest_rate_limit_is_retried_before_updating(self) -> None:
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_image_after_pull("repo/app:2.0", "new", "sha256:new")
+        self.set_manifest_failure("repo/app:2.0", f"{GHCR_THROTTLE}\n")
+
+        def throttle_ends(_delay: float) -> None:
+            for path in (self.fake_root / "manifests").glob("*.fail"):
+                path.unlink()
+
+        with mock.patch(
+            "wudup.updater_preflight.time.sleep", side_effect=throttle_ends,
+        ) as sleep:
+            status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 0, stderr + stdout)
+        sleep.assert_called_once_with(15.0)
+        self.assertIn(
+            "image: repo/app:2.0",
+            (stack_dir / "docker-compose.yml").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(self.calls().count("manifest inspect repo/app:2.0\n"), 2)
+        self.assertIn("rate-limiting tag checks", self.latest_run_log().read_text(encoding="utf-8"))
+    def test_manifest_failure_records_preflight_run_and_changes_nothing(self) -> None:
+        self.wud_file.write_text(
+            "repo/app:1.0 tag=2.0\nrepo/other:1.0 tag=2.0\n", encoding="utf-8",
+        )
+        app_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])
+        other_dir = self.make_stack("other", [("other", "repo/other:1.0", "cid-other")])
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_image_state("repo/other:1.0", "old-other", "sha256:old-other")
+        self.set_manifest_failure("repo/app:2.0", f"{GHCR_THROTTLE}\n")
+
+        with mock.patch("wudup.updater_preflight.time.sleep") as sleep:
+            status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1, stderr + stdout)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [15.0, 30.0])
+        self.assertEqual(self.calls().count("manifest inspect repo/app:2.0\n"), 3)
+        self.assertEqual(self.calls().count("manifest inspect repo/other:2.0\n"), 1)
+        self.assertNotRegex(self.calls(), r"compose -f .* pull")
+        for stack_dir, image in ((app_dir, "repo/app:1.0"), (other_dir, "repo/other:1.0")):
+            self.assertIn(
+                f"image: {image}",
+                (stack_dir / "docker-compose.yml").read_text(encoding="utf-8"),
+            )
+        runs = self.db_rows("SELECT * FROM update_runs")
+        self.assertEqual([row["status"] for row in runs], ["failure"])
+        pending = {
+            row["image"]: (row["status"], row["status_reason"])
+            for row in self.db_rows("SELECT * FROM pending_updates")
+        }
+        self.assertEqual(
+            pending,
+            {
+                "repo/app:1.0": ("failed", "tag-manifest-unavailable"),
+                "repo/other:1.0": ("pending", "preflight-skipped"),
+            },
+        )
+        self.assertIn(
+            "reason=tag-manifest-unavailable",
+            self.latest_error_report().read_text(encoding="utf-8"),
+        )
+        log = self.latest_run_log().read_text(encoding="utf-8")
+        self.assertIn("still rate-limiting requests", log)
+        self.assertIn("Completed with preflight failure(s)", log)
     def test_tag_override_live_success_rewrites_to_override(self) -> None:
         self.wud_file.write_text("repo/app:1.0 tag=wrong\n", encoding="utf-8")
         stack_dir = self.make_stack("app", [("app", "repo/app:1.0", "cid-app")])

@@ -461,7 +461,9 @@ class UpdateFromWudRunner(
                 "Target image manifest validation failed.",
                 matches=matches,
             )
-            return 1
+            if opts.dry_run:
+                return 1
+            return self._finish_preflight_failure(parsed, matches, skipped_tags)
         return None
 
     def _prepare_mutation(

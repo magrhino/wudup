@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import functools
+import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from . import compose_rewrite, updater_audit, updater_logging
 from .command import CommandError
-from .compose import ComposeBindMount, ComposeRuntimePortIssue, ComposeStack
+from .compose import (
+    ComposeBindMount,
+    ComposeRuntimePortIssue,
+    ComposeStack,
+    is_short_registry_rate_limit,
+)
 from .container_identity import DockerEndpoint
-from .images import image_tag
+from .images import image_tag, image_with_tag
 from .recreate_settings import RECREATE_SETTINGS_CHANGED, recreate_settings_block
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_matching import (
@@ -23,6 +29,7 @@ from .updater_models import (
     ComposeTagRewriteError,
     Match,
     StackStatus,
+    TagUpdate,
     UpdaterError,
 )
 from .updater_planning import _container_bind_mount_path_issue
@@ -187,27 +194,81 @@ def _keep_protected_orphans(
 
 
 def validate_tag_manifests(runner: Any, matches: Sequence[Match]) -> bool:
-    ok = True
-    for update in runner._tag_updates(matches):
-        try:
-            runner.docker.manifest_inspect(update.new_image)
-        except CommandError as exc:
-            ok = False
-            runner.log.error(
-                "Invalid or unavailable remote tag: "
-                f"{update.old_image} -> {update.new_image}"
-            )
-            for line in exc.result.stderr_lines:
-                runner.log.error(
-                    f"manifest stderr: {updater_logging.sanitize_stream(line)}"
+    """Check that every target tag exists, retrying brief registry throttling.
+
+    Throttled checks are retried together after the same short delays that
+    ``compose pull`` uses, so a burst of ``toomanyrequests`` does not fail
+    the whole run. Tags that still fail are recorded per stack as preflight
+    failures.
+    """
+
+    delays = tuple(runner.compose.pull_rate_limit_retry_delays)
+    pending = list(runner._tag_updates(matches))
+    failed: dict[str, str] = {}
+    for attempt in range(len(delays) + 1):
+        throttled = []
+        for update in pending:
+            try:
+                runner.docker.manifest_inspect(update.new_image)
+            except CommandError as exc:
+                if attempt < len(delays) and is_short_registry_rate_limit(exc.result):
+                    throttled.append(update)
+                    continue
+                failed[update.new_image] = _log_tag_manifest_failure(runner, update, exc)
+            else:
+                runner.log.info(
+                    "Validated remote tag: "
+                    f"{update.old_image} -> {update.new_image}"
                 )
-            runner._log_command_result(exc.result)
-        else:
-            runner.log.info(
-                "Validated remote tag: "
-                f"{update.old_image} -> {update.new_image}"
-            )
-    return ok
+        if not throttled:
+            break
+        delay = delays[attempt]
+        runner.log.warning(
+            "The image registry is rate-limiting tag checks (too many requests) "
+            f"for {len(throttled)} image(s). Waiting {delay:g}s before retry "
+            f"{attempt + 1} of {len(delays)}."
+        )
+        time.sleep(delay)
+        pending = throttled
+    _record_tag_manifest_failures(runner, matches, failed)
+    return not failed
+
+
+def _log_tag_manifest_failure(runner: Any, update: TagUpdate, exc: CommandError) -> str:
+    message = f"Invalid or unavailable remote tag: {update.old_image} -> {update.new_image}"
+    if is_short_registry_rate_limit(exc.result):
+        message += (
+            ". The image registry is still rate-limiting requests (too many "
+            "requests); nothing was changed. Try the update again in a few minutes."
+        )
+    runner.log.error(message)
+    for line in exc.result.stderr_lines:
+        runner.log.error(
+            f"manifest stderr: {updater_logging.sanitize_stream(line)}"
+        )
+    runner._log_command_result(exc.result)
+    return message
+
+
+def _record_tag_manifest_failures(
+    runner: Any,
+    matches: Sequence[Match],
+    failed: dict[str, str],
+) -> None:
+    records = _PreflightIssueRecords()
+    for match in matches:
+        if not match.target.desired_tag:
+            continue
+        message = failed.get(image_with_tag(match.compose_image, match.target.desired_tag))
+        if message is not None:
+            records.add(match.stack, match.service or "", [message])
+    _record_compose_preflight_failures(
+        runner,
+        matches,
+        _stacks_to_update(matches),
+        records,
+        reason="tag-manifest-unavailable",
+    )
 
 
 def validate_tag_update_plan(runner: Any, matches: Sequence[Match]) -> bool:
