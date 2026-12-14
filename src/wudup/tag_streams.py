@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from .command import CommandError
@@ -16,6 +16,7 @@ from .compose_rewrite import (
 from .docker_cli import DockerCli
 from .images import image_repo_ref, image_tag, image_with_tag, tag_value_valid
 from .lsio_updates import is_lsio_repo, parse_lsio_tag
+from .parallel_reads import REGISTRY_CHECK_WORKERS, map_in_order
 from .plan_models import DryRunPlanIssue, PlanInputError
 from .updater_models import (
     ComposeTagRewriteError,
@@ -168,7 +169,7 @@ def plan_tag_stream_changes(
     verified_lines: set[int] = set()
     selected_matches: set[Match] = set()
     used_approvals: set[TagStreamLabelRewriteApproval] = set()
-    manifest_cache: dict[str, bool] = {}
+    manifest_cache = _same_stream_manifests(docker, matches_by_line.values())
 
     for line_no, line_matches in sorted(matches_by_line.items()):
         line_plan = _plan_tag_stream_line(
@@ -484,6 +485,38 @@ def _excluded_lsio_stream(
         or parse_lsio_tag(current_tag).kind == "build"
         or parse_lsio_tag(reported_tag).kind == "build"
     )
+
+
+def _same_stream_manifests(
+    docker: DockerCli,
+    lines: Iterable[Sequence[Match]],
+) -> dict[str, bool]:
+    """Check every line's same-stream tag up front, a few at once.
+
+    Registry lookups take seconds each. Only lines that reach the manifest
+    step in ``_verified_tag_stream_change`` are looked up.
+    """
+
+    images: set[str] = set()
+    for line_matches in lines:
+        reported_tag = line_matches[0].target.desired_tag
+        if not reported_tag:
+            continue
+        candidates = _line_candidates(line_matches, reported_tag)
+        if len({candidate[2] for candidate in candidates}) != 1:
+            continue
+        images.update(
+            image_with_tag(match.compose_image, alternate_tag)
+            for match, _current, alternate_tag in candidates
+        )
+    cache: dict[str, bool] = {}
+    ordered = sorted(images)
+    map_in_order(
+        lambda image: _manifest_exists(docker, image, cache),
+        ordered,
+        max_workers=REGISTRY_CHECK_WORKERS,
+    )
+    return cache
 
 
 def _manifest_exists(

@@ -9,7 +9,7 @@ import re
 import shlex
 import time
 from collections.abc import Callable, Collection, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ruamel.yaml import YAML
@@ -17,6 +17,7 @@ from ruamel.yaml.error import YAMLError
 
 from .command import CommandError, CommandResult, CommandRunner, display_command
 from .config import DEFAULT_COMPOSE_IGNORE_PATHS, format_compose_ignore_paths
+from .parallel_reads import COMPOSE_RENDER_WORKERS, map_in_order
 from .platforms import ImagePlatform, parse_platform
 
 COMPOSE_FILENAMES = frozenset(
@@ -541,72 +542,25 @@ class ComposeCli:
         project_base_path = Path(project_base) if project_base is not None else None
         normalized_ignore_paths = normalize_compose_ignore_paths(ignore_paths)
         required_names = set(required_stack_names)
-        stacks: list[ComposeStack] = []
-        for compose_file in _compose_files_under(
+        compose_files = _compose_files_under(
             docker_base_path,
             ignore_paths=normalized_ignore_paths,
-        ):
-            directory = compose_file.parent
-            file_name = compose_file.name
-            project_directory = _validated_project_directory_for_stack(
-                directory,
-                file_name,
+        )
+        # Renders only read, so run a few at once; stack order stays the same.
+        inspected = map_in_order(
+            lambda compose_file: self._inspect_stack(
+                compose_file,
                 docker_base_path,
                 project_base_path,
-            )
-            required = directory.name in required_names
-            project_name = ""
-            inspection_complete = True
-            try:
-                config = self.config_json(
-                    directory,
-                    file_name,
-                    project_directory=project_directory,
-                )
-                service_images = _service_image_pairs_from_config_json(config.stdout)
-                service_names = tuple(sorted(
-                    service for service in _services_from_config_json(config.stdout)
-                    if isinstance(service, str)
-                ))
-                project_name = _project_name_from_config_json(config.stdout)
-                images = tuple(sorted({item.image for item in service_images}))
-            except (CommandError, ValueError) as exc:
-                inspection_complete = False
-                if required:
-                    raise ComposeDiscoveryError(
-                        "Could not inspect a required Compose stack."
-                    ) from exc
-                try:
-                    images = tuple(
-                        self.config_images(
-                            directory,
-                            file_name,
-                            project_directory=project_directory,
-                        )
-                    )
-                except CommandError:
-                    continue
-                service_images = ()
-                try:
-                    service_names = tuple(sorted(set(self._config_service_names(
-                        directory, file_name, project_directory=project_directory,
-                    ))))
-                except CommandError:
-                    service_names = _service_names_from_compose_yaml(compose_file)
-            stacks.append(
-                ComposeStack(
-                    index=len(stacks) + 1,
-                    directory=directory,
-                    file=file_name,
-                    name=directory.name,
-                    images=images,
-                    service_images=service_images,
-                    project_directory=project_directory,
-                    project_name=project_name,
-                    service_names=service_names,
-                    inspection_complete=inspection_complete,
-                )
-            )
+                required=compose_file.parent.name in required_names,
+            ),
+            compose_files,
+            max_workers=COMPOSE_RENDER_WORKERS,
+        )
+        stacks: list[ComposeStack] = []
+        for stack in inspected:
+            if stack is not None:
+                stacks.append(replace(stack, index=len(stacks) + 1))
         if not stacks:
             raise ComposeDiscoveryError(
                 compose_discovery_message(
@@ -615,6 +569,75 @@ class ComposeCli:
                 )
             )
         return tuple(stacks)
+
+    def _inspect_stack(
+        self,
+        compose_file: Path,
+        docker_base_path: Path,
+        project_base_path: Path | None,
+        *,
+        required: bool,
+    ) -> ComposeStack | None:
+        """Read one Compose file; ``None`` when its images cannot be listed."""
+
+        directory = compose_file.parent
+        file_name = compose_file.name
+        project_directory = _validated_project_directory_for_stack(
+            directory,
+            file_name,
+            docker_base_path,
+            project_base_path,
+        )
+        project_name = ""
+        inspection_complete = True
+        try:
+            config = self.config_json(
+                directory,
+                file_name,
+                project_directory=project_directory,
+            )
+            service_images = _service_image_pairs_from_config_json(config.stdout)
+            service_names = tuple(sorted(
+                service for service in _services_from_config_json(config.stdout)
+                if isinstance(service, str)
+            ))
+            project_name = _project_name_from_config_json(config.stdout)
+            images = tuple(sorted({item.image for item in service_images}))
+        except (CommandError, ValueError) as exc:
+            inspection_complete = False
+            if required:
+                raise ComposeDiscoveryError(
+                    "Could not inspect a required Compose stack."
+                ) from exc
+            try:
+                images = tuple(
+                    self.config_images(
+                        directory,
+                        file_name,
+                        project_directory=project_directory,
+                    )
+                )
+            except CommandError:
+                return None
+            service_images = ()
+            try:
+                service_names = tuple(sorted(set(self._config_service_names(
+                    directory, file_name, project_directory=project_directory,
+                ))))
+            except CommandError:
+                service_names = _service_names_from_compose_yaml(compose_file)
+        return ComposeStack(
+            index=0,
+            directory=directory,
+            file=file_name,
+            name=directory.name,
+            images=images,
+            service_images=service_images,
+            project_directory=project_directory,
+            project_name=project_name,
+            service_names=service_names,
+            inspection_complete=inspection_complete,
+        )
 
     def pull(
         self,
