@@ -536,6 +536,101 @@ describe("pending view preflight safety", () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
 
+  it("sends one replan after every stream choice in the modal", async () => {
+    const { pinia, settings, updates } = setupStores(true);
+    updates.pending = pendingResponse([
+      pendingItem(),
+      pendingItem({
+        line_no: 2,
+        image: "repo/worker:1.0",
+        key: "repo/worker",
+        repo: "repo/worker",
+        source_id: "file:2",
+      }),
+    ]);
+    mockPendingLifecycle(settings, updates);
+    const issueFor = (line_no: number, service: string) => ({
+      severity: "error",
+      code: "tag-stream-change",
+      message: "Choose whether to preserve or switch streams.",
+      line_no,
+      stack: "media",
+      service,
+      hint: "",
+      details: {
+        current_stream: "distroless",
+        reported_stream: "default",
+        reported_tag: "1.1.0",
+        same_stream_tag: "1.1.0-distroless",
+        preserve_label_regex: String.raw`^\d+\.\d+\.\d+-distroless$`,
+      },
+    });
+    const createPlan = vi
+      .spyOn(updates, "createPlan")
+      .mockImplementation(
+        async (_lines, _allow, _overrides, _digestApprovals, _selections, decisions = []) => {
+          const base = planResponse();
+          updates.plan = decisions.length
+            ? planResponse({ selected_line_numbers: [1, 2] })
+            : planResponse({
+                can_apply: false,
+                status: "blocked",
+                issues: [issueFor(1, "app"), issueFor(2, "worker")],
+                summary: { ...base.summary, issue_count: 2 },
+              });
+        },
+      );
+    const wrapper = mountPendingView(pinia);
+    await wrapper.find('input[aria-label="Select stack media"]').setValue(true);
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Review selected ("))
+      ?.trigger("click");
+    await flushPromises();
+    expect(createPlan).toHaveBeenCalledTimes(1);
+
+    const choice = (index: number, label: string) =>
+      wrapper
+        .findAll(".stream-decision")
+        [index]?.findAll("button")
+        .find((button) => button.text().includes(label));
+    const applyButton = () =>
+      wrapper
+        .find('[role="dialog"]')
+        .findAll("button")
+        .find((button) => button.text().startsWith("Apply"));
+
+    await choice(0, "Keep distroless")?.trigger("click");
+    await choice(0, "Switch to default")?.trigger("click");
+    await flushPromises();
+    expect(createPlan).toHaveBeenCalledTimes(1);
+    expect(wrapper.find('[role="dialog"]').text()).toContain("Decision required");
+    expect(choice(0, "Switch to default")?.attributes("disabled")).toBeDefined();
+    const enabledApply = applyButton();
+    expect(enabledApply === undefined || enabledApply.attributes("disabled") !== undefined).toBe(true);
+
+    await choice(1, "Keep distroless")?.trigger("click");
+    await flushPromises();
+    expect(createPlan).toHaveBeenCalledTimes(2);
+    expect(createPlan).toHaveBeenLastCalledWith(
+      [1, 2],
+      true,
+      [],
+      [],
+      [
+        { line_no: 1, selection_id: "selection-1" },
+        { line_no: 2, selection_id: "selection-2" },
+      ],
+      [
+        { line_no: 1, decision: "switch" },
+        { line_no: 2, decision: "preserve" },
+      ],
+      [],
+    );
+    expect(wrapper.find('[role="dialog"]').text()).toContain("Decision selected");
+    expect(applyButton()?.attributes("disabled")).toBeUndefined();
+  });
+
   it("replans a mobile stream decision before enabling apply", async () => {
     const restoreViewport = mockMobileViewport();
     try {
