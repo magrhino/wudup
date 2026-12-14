@@ -558,7 +558,7 @@ describe("pending view apply jobs", () => {
     ],
     [
       new ApiError(403, "mutations are disabled"),
-      "Read-only: set WUD_WEB_MUTATIONS_ENABLED=true on the server, then review the plan again.",
+      "Read-only mode is active. To apply updates, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d. Then review the plan again.",
     ],
     [
       new ApiError(403, "csrf token is invalid"),

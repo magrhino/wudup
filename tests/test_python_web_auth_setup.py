@@ -158,6 +158,31 @@ def test_setup_claim_validation_redacts_submitted_inputs(tmp_path: Path) -> None
     assert not _contains_key(response.json(), "input")
 
 
+def test_setup_claim_without_stored_secret_reports_invalid_link(
+    tmp_path: Path,
+) -> None:
+    client = _client(tmp_path)
+    db_path = tmp_path / "state" / "wud.sqlite"
+    with open_db(db_path) as conn:
+        with conn:
+            conn.execute(
+                "DELETE FROM web_settings WHERE key = 'setup_claim_hash'"
+            )
+
+    response = client.post(
+        "/api/v1/setup/claim",
+        json={
+            "claim": client.app.state.web_setup_claim,
+            "username": "admin",
+            "password": "correct horse battery staple",
+        },
+        headers=_csrf_headers(client),
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == web_auth_module.SETUP_LINK_INVALID_DETAIL
+
+
 def test_invalid_setup_claim_does_not_hash_password(
     tmp_path: Path,
     monkeypatch,
