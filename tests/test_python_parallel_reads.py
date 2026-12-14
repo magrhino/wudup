@@ -14,7 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from wudup import request_scope, web_request_scope
+from wudup import request_scope, web_request_scope, web_scheduler
 from wudup.command import CommandError, CommandResult
 from wudup.compose import ComposeStack
 from wudup.parallel_reads import map_in_order
@@ -66,6 +66,40 @@ def test_main_thread_runs_lookups_one_at_a_time() -> None:
     )
 
     assert threads == [threading.main_thread()] * 3
+
+
+def test_scheduler_thread_runs_lookups_one_at_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Python waits for pool workers at exit, so a stalled lookup started from
+    # the scheduler's daemon thread must not sit in a pool.
+    seen: list[tuple[threading.Thread, list[threading.Thread]]] = []
+
+    def tick(*_args: object, **_kwargs: object) -> None:
+        seen.append(
+            (
+                threading.current_thread(),
+                map_in_order(
+                    lambda _item: threading.current_thread(),
+                    [1, 2, 3],
+                    max_workers=3,
+                ),
+            )
+        )
+
+    monkeypatch.setattr(web_scheduler, "_auto_update_tick", tick)
+    stopped = threading.Event()
+    stopped.set()
+
+    _off_main_thread(
+        lambda: web_scheduler._auto_update_scheduler_loop(
+            None, None, stopped, lambda _settings: None
+        )
+    )
+
+    [(scheduler_thread, lookup_threads)] = seen
+    assert scheduler_thread is not threading.main_thread()
+    assert lookup_threads == [scheduler_thread] * 3
 
 
 def test_first_error_in_input_order_is_raised() -> None:

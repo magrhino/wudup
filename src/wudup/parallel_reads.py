@@ -3,8 +3,8 @@
 Only for work that reads: registry tag checks and Compose renders. Each lookup
 still runs in full; nothing is cached, so results are as fresh as running them
 one after another. Results come back in input order, so callers log and report
-exactly as before. Lookups overlap only off the main thread; see
-``map_in_order``.
+exactly as before. Lookups overlap only off the main thread and off threads
+that asked for one at a time; see ``map_in_order``.
 """
 
 from __future__ import annotations
@@ -21,6 +21,20 @@ _Result = TypeVar("_Result")
 # Kept low so a plan does not trigger registry throttling by itself.
 REGISTRY_CHECK_WORKERS = 4
 COMPOSE_RENDER_WORKERS = 8
+
+_thread_state = threading.local()
+
+
+def run_lookups_one_at_a_time_on_this_thread() -> None:
+    """Make every later ``map_in_order`` call on this thread run in sequence.
+
+    For background daemon threads such as the auto-update scheduler. Python
+    waits for pool workers before it exits, so a stalled lookup started from
+    such a thread would hold up shutdown; run directly on the daemon thread, it
+    cannot.
+    """
+
+    _thread_state.one_at_a_time = True
 
 
 def map_in_order(
@@ -39,13 +53,16 @@ def map_in_order(
     On the main thread the lookups run one after another. That is where the
     CLI updater receives Ctrl+C and stop signals, and an interrupt there must
     end the one running command at once rather than wait for several. WebUI
-    requests and update jobs run on other threads and get the speed-up.
+    requests and update jobs run on other threads and get the speed-up. A
+    thread that called ``run_lookups_one_at_a_time_on_this_thread`` also runs
+    them one after another.
     """
 
     if (
         len(items) <= 1
         or max_workers <= 1
         or threading.current_thread() is threading.main_thread()
+        or getattr(_thread_state, "one_at_a_time", False)
     ):
         return [function(item) for item in items]
     executor = ThreadPoolExecutor(

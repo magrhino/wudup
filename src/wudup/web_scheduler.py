@@ -35,6 +35,7 @@ from .db import (
     utc_timestamp,
 )
 from .digest_provenance import DigestTagProvenance
+from .parallel_reads import run_lookups_one_at_a_time_on_this_thread
 from .plans import (
     DryRunPlan,
     _PlanSelectionScope,
@@ -147,6 +148,8 @@ def _auto_update_scheduler_loop(
     stop_event: Event,
     effective_config_loader: EffectiveConfigLoader,
 ) -> None:
+    # This daemon thread must never hold up shutdown; see the helper.
+    run_lookups_one_at_a_time_on_this_thread()
     try:
         _auto_update_tick(
             app,
