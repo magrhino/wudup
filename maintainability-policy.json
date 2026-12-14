@@ -196,6 +196,13 @@
       "deferred": false,
       "follow_up": null,
       "re_review": "When a change adds state for a flow other than the apply job, or state another view also needs (move it to a store)."
+    },
+    "webui/src/views/pending/usePendingPlanReviewState.ts": {
+      "ceiling": 890,
+      "reason": "Pending plan review composable: the review intent, its replans, operator decisions on plan issues (update-stream choices batched into one replan, label-rewrite approvals) and the Apply gate that must match them. Baseline size 806 lines; the ceiling adds 10% review headroom.",
+      "deferred": false,
+      "follow_up": null,
+      "re_review": "When a change adds state for a flow other than reviewing one plan, or display formatting that belongs in planReviewFormatters.ts."
     }
   },
   "allowances": {

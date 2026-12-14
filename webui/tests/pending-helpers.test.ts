@@ -1681,7 +1681,7 @@ describe("pending helper modules", () => {
     expect(wrapper.text()).toContain("Keep distroless");
     expect(wrapper.text()).toContain("Switch to default");
     expect(wrapper.find("fieldset.stream-choice-group legend").text()).toBe(
-      "Update stream choice for line 9",
+      "Update stream choice for jarvis / task-runner",
     );
     const keep = wrapper
       .findAll("button")
@@ -1690,6 +1690,37 @@ describe("pending helper modules", () => {
     expect(keep?.attributes("type")).toBe("button");
     await keep?.trigger("click");
     expect(wrapper.emitted("choose-tag-stream")?.[0]).toEqual([issue, "preserve"]);
+  });
+
+  it("gives each update-stream choice its own legend", () => {
+    const issue = (line_no: number, service: string) => ({
+      severity: "error",
+      code: "tag-stream-change",
+      message: "Choose an update stream.",
+      line_no,
+      stack: "",
+      service,
+      hint: "",
+      details: { current_stream: "distroless", reported_stream: "default" },
+    });
+    const issues = [
+      issue(1, "repo/app:1.0 (linux/amd64)"),
+      issue(2, "repo/app:1.0 (linux/arm64)"),
+    ];
+    const wrapper = mountPendingModal(
+      PendingPlanReviewModal,
+      pendingPlanReviewModalProps({
+        plan: planResponse({ status: "blocked", issues }),
+        tagStreamDecisionIssues: issues,
+      }),
+    );
+
+    expect(
+      wrapper.findAll("fieldset.stream-choice-group legend").map((legend) => legend.text()),
+    ).toEqual([
+      "Update stream choice for repo/app:1.0 (linux/amd64)",
+      "Update stream choice for repo/app:1.0 (linux/arm64)",
+    ]);
   });
 
   it("formats issues, cleanup diagnostics, and commands without helper props", () => {

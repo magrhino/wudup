@@ -154,6 +154,10 @@ function tagStreamDecisionsComplete(): boolean {
   );
 }
 
+function tagStreamChoiceTarget(issue: PlanIssue): string {
+  return [issue.stack, issue.service].filter(Boolean).join(" / ") || "this update";
+}
+
 function selectedTagStreamUpdate(issue: PlanIssue): PlanTagStreamUpdate | undefined {
   return props.planTagStreamUpdates.find(
     (item) => item.update.line_no === issue.line_no,
@@ -316,7 +320,7 @@ function tagStreamRulePreview(issue: PlanIssue): string {
             {{ issueDetailString(issue, "reported_stream") }}. The same-stream tag was verified.
           </p>
           <fieldset class="stream-choice-group">
-            <legend class="sr-only">Update stream choice for line {{ issue.line_no }}</legend>
+            <legend class="sr-only">Update stream choice for {{ tagStreamChoiceTarget(issue) }}</legend>
             <div class="stream-choice-grid">
               <n-button
                 type="primary"
