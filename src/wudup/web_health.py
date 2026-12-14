@@ -359,7 +359,7 @@ def _web_doctor_checks(
     if settings.public_origin:
         origin_detail = settings.public_origin
     elif local_only:
-        origin_detail = "not needed; the WebUI only accepts localhost addresses"
+        origin_detail = "not needed; browsers can sign in only at a localhost address"
     checks.append(
         _web_doctor_check(
             "PASS" if origin_ok else "WARN",
@@ -378,7 +378,7 @@ def _web_doctor_checks(
             "WebUI secure cookies",
             f"{settings.secure_cookies} mode resolves to {_format_bool(secure_cookie)}"
             if secure_cookie or not local_only
-            else "not needed; the WebUI only accepts localhost addresses",
+            else "not needed; browsers can sign in only at a localhost address",
             code="webui-secure-cookies",
             suggestions=()
             if secure_cookie or local_only

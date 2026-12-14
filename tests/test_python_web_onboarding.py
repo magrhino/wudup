@@ -317,6 +317,33 @@ def test_onboarding_does_not_suggest_loopback_public_origin(
     )
 
 
+def test_onboarding_warns_like_doctor_when_allowed_origin_is_not_loopback(
+    tmp_path: Path,
+) -> None:
+    client = _doctor_client(
+        tmp_path,
+        {
+            "WUD_WEB_ALLOWED_HOSTS": "127.0.0.1",
+            "WUD_WEB_ALLOWED_ORIGINS": "http://192.0.2.44",
+        },
+        client=("127.0.0.1", 50000),
+    )
+    response = client.post(
+        "/api/v1/onboarding/checklist",
+        headers=_csrf_headers_for_origin(
+            client,
+            host="127.0.0.1",
+            origin="http://127.0.0.1",
+        ),
+    )
+    body = response.json()
+    browser_item = next(item for item in body["items"] if item["key"] == "browser-access")
+
+    assert response.status_code == 200
+    assert browser_item["status"] == "WARN"
+    assert "webui-public-origin" in browser_item["check_codes"]
+
+
 def test_onboarding_ignores_untrusted_forwarded_origin_snippet(
     tmp_path: Path,
 ) -> None:
