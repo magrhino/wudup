@@ -1138,6 +1138,35 @@ describe("usePendingPlanReviewState", () => {
     expect(state.tagStreamLabelApprovalApproved(labelIssue)).toBe(false);
   });
 
+  it("names stream issues by stack and service from the pending list", () => {
+    const { state, updates } = setupPendingPlanReview();
+    const pending = pendingResponse([
+      pendingItem(),
+      pendingItem({ line_no: 2, image: "repo/worker:1.0", repo: "repo/worker" }),
+    ]);
+    pending.grouping.groups[0]!.items[1]!.services = ["worker"];
+    updates.pending = pending;
+    const issue = (line_no: number) => ({
+      severity: "error",
+      code: "tag-stream-change",
+      message: "Choose a stream.",
+      line_no,
+      stack: "",
+      service: "",
+      hint: "",
+      details: {},
+    });
+    updates.plan = planResponse({ status: "blocked", issues: [issue(1), issue(2), issue(3)] });
+
+    expect(
+      state.tagStreamDecisionIssues.value.map(({ stack, service }) => [stack, service]),
+    ).toEqual([
+      ["media", "app"],
+      ["media", "worker"],
+      ["", ""],
+    ]);
+  });
+
   it("replans once after every stream choice is made", async () => {
     const { state, updates } = setupPendingPlanReview();
     const issueFor = (line_no: number, service: string) => ({

@@ -283,11 +283,25 @@ export function usePendingPlanReviewState(
     );
     for (const issue of allPlanIssues.value) {
       if (issue.code === "tag-stream-change") {
-        issuesByLine.set(issue.line_no, issue);
+        issuesByLine.set(issue.line_no, withPendingServiceNames(issue));
       }
     }
     return [...issuesByLine.values()];
   });
+  // The server leaves stack and service empty on stream issues; name them from
+  // the pending list so the choice can say which service it is for.
+  function withPendingServiceNames(issue: PlanIssue): PlanIssue {
+    if (issue.stack || issue.service || issue.line_no === null) {
+      return issue;
+    }
+    for (const group of options.stackGroups.value) {
+      const item = group.items.find((candidate) => candidate.line_no === issue.line_no);
+      if (item) {
+        return { ...issue, stack: group.name, service: item.services.join(", ") };
+      }
+    }
+    return issue;
+  }
   // True while the plan on screen was not built with every current stream choice.
   const tagStreamDecisionsPending = computed(() => {
     if (draftTagStreamDecisions.value.length) {
