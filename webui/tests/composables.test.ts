@@ -1165,6 +1165,16 @@ describe("usePendingPlanReviewState", () => {
       ["media", "worker"],
       ["", ""],
     ]);
+
+    // Without stack grouping, the pending image keeps the choices apart.
+    updates.pending!.grouping.groups = [];
+    expect(
+      state.tagStreamDecisionIssues.value.map(({ stack, service }) => [stack, service]),
+    ).toEqual([
+      ["", "repo/app:1.0"],
+      ["", "repo/worker:1.0"],
+      ["", ""],
+    ]);
   });
 
   it("replans once after every stream choice is made", async () => {
