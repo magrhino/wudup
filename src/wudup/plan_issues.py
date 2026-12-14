@@ -22,6 +22,7 @@ from .compose_rewrite import (
 from .config import UpdaterConfig
 from .digest_verifier import DigestVerifier, DockerManifestResolver
 from .docker_cli import DockerCli
+from .parallel_reads import REGISTRY_CHECK_WORKERS, map_in_order
 from .plan_matching import GENERIC_UNMATCHED_MESSAGE
 from .plan_models import DryRunPlanIssue, DryRunPlanSkipped, UnmatchedDiagnostic
 from .recreate_settings import RECREATE_SETTINGS_CHANGED, recreate_settings_block
@@ -158,10 +159,27 @@ def manifest_issues(
     matches: Sequence[Match],
 ) -> list[DryRunPlanIssue]:
     issues: list[DryRunPlanIssue] = []
-    for update in _tag_updates(matches):
+    updates = list(_tag_updates(matches))
+    images = list(dict.fromkeys(update.new_image for update in updates))
+
+    def check(image: str) -> CommandError | None:
         try:
-            docker.check_manifest_available(update.new_image)
+            docker.check_manifest_available(image)
         except CommandError as exc:
+            return exc
+        return None
+
+    # Registry lookups take seconds each, so check a few tags at once.
+    errors = dict(
+        zip(
+            images,
+            map_in_order(check, images, max_workers=REGISTRY_CHECK_WORKERS),
+            strict=True,
+        )
+    )
+    for update in updates:
+        exc = errors[update.new_image]
+        if exc is not None:
             detail = _first_error_line(exc)
             suffix = f": {detail}" if detail else ""
             issues.append(

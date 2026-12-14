@@ -157,6 +157,29 @@ def clear_registry_checks() -> None:
         _registry_checks.clear()
 
 
+def phase_summary(scope: RequestScope | None) -> str:
+    """Describe recorded phases in plain words for a log line, or return "".
+
+    Phase time is added up across lookups, so with lookups running a few at
+    once it can exceed the time the request took.
+    """
+
+    if scope is None:
+        return ""
+    with scope._lock:
+        phases = sorted(
+            (name, phase.seconds, phase.count) for name, phase in scope.phases.items()
+        )
+        reused = scope.reused
+    parts = [
+        f"{name} {seconds:.1f}s in {count} call{'' if count == 1 else 's'}"
+        for name, seconds, count in phases
+    ]
+    if reused:
+        parts.append(f"{reused} lookup{'' if reused == 1 else 's'} reused")
+    return ", ".join(parts)
+
+
 def server_timing_header(scope: RequestScope | None) -> str:
     """Format recorded phases, or return "" when the request did no tracked work."""
 

@@ -1138,6 +1138,143 @@ describe("usePendingPlanReviewState", () => {
     expect(state.tagStreamLabelApprovalApproved(labelIssue)).toBe(false);
   });
 
+  it("names stream issues by stack and service from the pending list", () => {
+    const { state, updates } = setupPendingPlanReview();
+    const pending = pendingResponse([
+      pendingItem(),
+      pendingItem({ line_no: 2, image: "repo/worker:1.0", repo: "repo/worker" }),
+    ]);
+    pending.grouping.groups[0]!.items[1]!.services = ["worker"];
+    updates.pending = pending;
+    const issue = (line_no: number) => ({
+      severity: "error",
+      code: "tag-stream-change",
+      message: "Choose a stream.",
+      line_no,
+      stack: "",
+      service: "",
+      hint: "",
+      details: {},
+    });
+    updates.plan = planResponse({ status: "blocked", issues: [issue(1), issue(2), issue(3)] });
+
+    expect(
+      state.tagStreamDecisionIssues.value.map(({ stack, service }) => [stack, service]),
+    ).toEqual([
+      ["media", "app"],
+      ["media", "worker"],
+      ["", ""],
+    ]);
+
+    // Without stack grouping, the pending image keeps the choices apart.
+    updates.pending!.grouping.groups = [];
+    expect(
+      state.tagStreamDecisionIssues.value.map(({ stack, service }) => [stack, service]),
+    ).toEqual([
+      ["", "repo/app:1.0"],
+      ["", "repo/worker:1.0"],
+      ["", ""],
+    ]);
+
+    // One image can be pending once per platform; the platform tells those apart.
+    const [amd64, arm64] = updates.pending!.items;
+    Object.assign(amd64!, { platform: "linux/amd64" });
+    Object.assign(arm64!, { image: "repo/app:1.0", platform: "linux/arm64" });
+    expect(
+      state.tagStreamDecisionIssues.value.map(({ service }) => service),
+    ).toEqual(["repo/app:1.0 (linux/amd64)", "repo/app:1.0 (linux/arm64)", ""]);
+  });
+
+  it("replans once after every stream choice is made", async () => {
+    const { state, updates } = setupPendingPlanReview();
+    const issueFor = (line_no: number, service: string) => ({
+      severity: "error",
+      code: "tag-stream-change",
+      message: "Choose a stream.",
+      line_no,
+      stack: "media",
+      service,
+      hint: "",
+      details: {},
+    });
+    const first = issueFor(1, "app");
+    const second = issueFor(2, "worker");
+    const selections = [
+      { line_no: 1, selection_id: "selection-media-app" },
+      { line_no: 2, selection_id: "selection-media-worker" },
+    ];
+    updates.plan = planResponse({
+      status: "ready",
+      can_apply: true,
+      issues: [first, second],
+    });
+    state.setUpdateIntent({
+      title: "Review media plan",
+      contextLabel: "media",
+      lineNumbers: [1, 2],
+      selections,
+      allowTagUpdates: true,
+      tagOverrides: [],
+      digestPinLabelRewriteApprovals: [],
+      tagStreamDecisions: [],
+      tagStreamLabelRewriteApprovals: [],
+    });
+    const createPlan = vi
+      .spyOn(updates, "createPlan")
+      .mockImplementation(async () => {
+        updates.plan = planResponse({ status: "ready", can_apply: true });
+      });
+    // Even a plan the server marks ready must not apply without the choices.
+    expect(state.applyDisabled.value).toBe(true);
+
+    await expect(state.chooseTagStream(first, "preserve")).resolves.toBe(true);
+    await expect(state.chooseTagStream(first, "switch")).resolves.toBe(true);
+    expect(createPlan).not.toHaveBeenCalled();
+    expect(state.tagStreamDecisionSelected(first, "switch")).toBe(true);
+    expect(state.tagStreamDecisionSelected(first, "preserve")).toBe(false);
+    expect(state.applyDisabled.value).toBe(true);
+
+    await expect(state.chooseTagStream(second, "preserve")).resolves.toBe(true);
+    expect(createPlan).toHaveBeenCalledTimes(1);
+    expect(createPlan).toHaveBeenCalledWith(
+      [1, 2],
+      true,
+      [],
+      [],
+      selections,
+      [
+        { line_no: 1, decision: "switch" },
+        { line_no: 2, decision: "preserve" },
+      ],
+      [],
+    );
+    expect(state.tagStreamDecisionIssues.value).toEqual([first, second]);
+    expect(state.applyDisabled.value).toBe(false);
+
+    // A changed choice after the replan replans again, once.
+    await state.chooseTagStream(second, "switch");
+    expect(createPlan).toHaveBeenCalledTimes(2);
+    expect(createPlan).toHaveBeenLastCalledWith(
+      [1, 2],
+      true,
+      [],
+      [],
+      selections,
+      [
+        { line_no: 1, decision: "switch" },
+        { line_no: 2, decision: "switch" },
+      ],
+      [],
+    );
+    expect(
+      state.applyPlanPayload({ allowTagUpdates: false, tagOverrides: [] })
+        .tagStreamDecisions,
+    ).toEqual([
+      { line_no: 1, decision: "switch" },
+      { line_no: 2, decision: "switch" },
+    ]);
+  });
+
   it("surfaces digest-pin notice only when the plan contains digest-pin rewrites", () => {
     const { state, updates } = setupPendingPlanReview();
 

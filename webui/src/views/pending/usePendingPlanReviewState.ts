@@ -84,6 +84,10 @@ export function usePendingPlanReviewState(
       : "",
   );
   const retainedTagStreamDecisionIssues = ref<PlanIssue[]>([]);
+  // Stream choices the operator made since the last replan. Each replan
+  // rebuilds the whole plan, so choices wait here until every stream issue has
+  // one, then go to the server together.
+  const draftTagStreamDecisions = ref<TagStreamDecisionRequest[]>([]);
 
   const mutationStateLabel = computed(() =>
     auth.session?.mutations_enabled ? "Mutations enabled" : "Read-only",
@@ -237,7 +241,11 @@ export function usePendingPlanReviewState(
     () => applyVisible.value && !!updates.plan?.can_apply,
   );
   const applyDisabled = computed(
-    () => !applyAvailable.value || updates.loading || !!applyRefusal.value,
+    () =>
+      !applyAvailable.value ||
+      updates.loading ||
+      !!applyRefusal.value ||
+      tagStreamDecisionsPending.value,
   );
   const applyButtonLabel = computed(() => {
     const count =
@@ -275,10 +283,45 @@ export function usePendingPlanReviewState(
     );
     for (const issue of allPlanIssues.value) {
       if (issue.code === "tag-stream-change") {
-        issuesByLine.set(issue.line_no, issue);
+        issuesByLine.set(issue.line_no, withPendingServiceNames(issue));
       }
     }
     return [...issuesByLine.values()];
+  });
+  // The server leaves stack and service empty on stream issues; name them from
+  // the pending list so the choice can say which service it is for.
+  function withPendingServiceNames(issue: PlanIssue): PlanIssue {
+    if (issue.stack || issue.service || issue.line_no === null) {
+      return issue;
+    }
+    for (const group of options.stackGroups.value) {
+      const item = group.items.find((candidate) => candidate.line_no === issue.line_no);
+      if (item) {
+        return { ...issue, stack: group.name, service: item.services.join(", ") };
+      }
+    }
+    // Without stack grouping, the pending image (and platform, since one image
+    // can be pending once per platform) still tells the updates apart.
+    const item = updates.pending?.items.find(
+      (candidate) => candidate.line_no === issue.line_no,
+    );
+    if (!item?.image) {
+      return issue;
+    }
+    const service = item.platform ? `${item.image} (${item.platform})` : item.image;
+    return { ...issue, service };
+  }
+  // True while the plan on screen was not built with every current stream choice.
+  const tagStreamDecisionsPending = computed(() => {
+    if (draftTagStreamDecisions.value.length) {
+      return true;
+    }
+    const decided = new Set(
+      (updateIntent.value?.tagStreamDecisions ?? []).map((item) => item.line_no),
+    );
+    return tagStreamDecisionIssues.value.some(
+      (issue) => issue.line_no !== null && !decided.has(issue.line_no),
+    );
   });
   const tagStreamLabelApprovalIssues = computed(() =>
     allPlanIssues.value.filter(
@@ -511,6 +554,7 @@ export function usePendingPlanReviewState(
 
   function setUpdateIntent(intent: PendingUpdateIntent): void {
     retainedTagStreamDecisionIssues.value = [];
+    draftTagStreamDecisions.value = [];
     // A new review starts fresh, even if it rebuilds the same plan ID.
     refusedPlan.value = null;
     updateIntent.value = {
@@ -523,6 +567,7 @@ export function usePendingPlanReviewState(
 
   function clearUpdateIntent(): void {
     retainedTagStreamDecisionIssues.value = [];
+    draftTagStreamDecisions.value = [];
     refusedPlan.value = null;
     updateIntent.value = null;
   }
@@ -584,15 +629,37 @@ export function usePendingPlanReviewState(
       ),
       issue,
     ];
-    const decisions = new Map(
-      intent.tagStreamDecisions.map((item) => [item.line_no, item]),
+    const planned = new Map(
+      intent.tagStreamDecisions.map((item) => [item.line_no, item.decision]),
     );
-    decisions.set(issue.line_no, { line_no: issue.line_no, decision });
+    const drafts = new Map(
+      draftTagStreamDecisions.value.map((item) => [item.line_no, item.decision]),
+    );
+    if (planned.get(issue.line_no) === decision) {
+      drafts.delete(issue.line_no);
+    } else {
+      drafts.set(issue.line_no, decision);
+    }
+    draftTagStreamDecisions.value = [...drafts].map(([line_no, choice]) => ({
+      line_no,
+      decision: choice,
+    }));
+    const decisions = new Map([...planned, ...drafts]);
+    const allDecided = tagStreamDecisionIssues.value.every(
+      (item) => item.line_no === null || decisions.has(item.line_no),
+    );
+    // Wait for the last choice, then replan once with all of them.
+    if (!drafts.size || !allDecided) {
+      return true;
+    }
     const nextIntent: PendingUpdateIntent = {
       ...intent,
-      tagStreamDecisions: [...decisions.values()],
+      tagStreamDecisions: [...decisions].map(([line_no, choice]) => ({
+        line_no,
+        decision: choice,
+      })),
       tagStreamLabelRewriteApprovals: intent.tagStreamLabelRewriteApprovals.filter(
-        (item) => item.line_no !== issue.line_no,
+        (item) => !drafts.has(item.line_no),
       ),
     };
     await replanIntent(nextIntent);
@@ -600,6 +667,7 @@ export function usePendingPlanReviewState(
       return false;
     }
     updateIntent.value = nextIntent;
+    draftTagStreamDecisions.value = [];
     return true;
   }
 
@@ -632,6 +700,12 @@ export function usePendingPlanReviewState(
     issue: PlanIssue,
     decision: TagStreamDecision,
   ): boolean {
+    const draft = draftTagStreamDecisions.value.find(
+      (item) => item.line_no === issue.line_no,
+    );
+    if (draft) {
+      return draft.decision === decision;
+    }
     return updateIntent.value?.tagStreamDecisions.some(
       (item) => item.line_no === issue.line_no && item.decision === decision,
     ) ?? false;
