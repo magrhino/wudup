@@ -18,6 +18,7 @@ from .compose import (
 )
 from .container_identity import DockerEndpoint
 from .images import image_tag, image_with_tag
+from .parallel_reads import REGISTRY_CHECK_WORKERS, map_in_order
 from .recreate_settings import RECREATE_SETTINGS_CHANGED, recreate_settings_block
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_matching import (
@@ -210,10 +211,15 @@ def validate_tag_manifests(runner: Any, matches: Sequence[Match]) -> bool:
     attempt = 0
     while pending:
         throttled = []
-        for update in pending:
-            try:
-                runner.docker.manifest_inspect(update.new_image)
-            except CommandError as exc:
+        # Registry lookups take seconds each, so check a few tags at once;
+        # results are handled in order so the log reads the same.
+        errors = map_in_order(
+            functools.partial(_tag_manifest_error, runner),
+            pending,
+            max_workers=REGISTRY_CHECK_WORKERS,
+        )
+        for update, exc in zip(pending, errors, strict=True):
+            if exc is not None:
                 if attempt < len(delays) and is_short_registry_rate_limit(exc.result):
                     throttled.append(update)
                     continue
@@ -237,6 +243,14 @@ def validate_tag_manifests(runner: Any, matches: Sequence[Match]) -> bool:
             time.sleep(delay)
     _record_tag_manifest_failures(runner, matches, failed)
     return not failed
+
+
+def _tag_manifest_error(runner: Any, update: TagUpdate) -> CommandError | None:
+    try:
+        runner.docker.manifest_inspect(update.new_image)
+    except CommandError as exc:
+        return exc
+    return None
 
 
 def _log_tag_manifest_failure(runner: Any, update: TagUpdate, exc: CommandError) -> str:
