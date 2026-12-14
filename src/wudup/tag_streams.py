@@ -491,10 +491,12 @@ def _same_stream_manifests(
     docker: DockerCli,
     lines: Iterable[Sequence[Match]],
 ) -> dict[str, bool]:
-    """Check every line's same-stream tag up front, a few at once.
+    """Check each line's first same-stream tag up front, a few at once.
 
     Registry lookups take seconds each. Only lines that reach the manifest
-    step in ``_verified_tag_stream_change`` are looked up.
+    step in ``_verified_tag_stream_change`` are looked up, and only the image
+    that step always checks first; it still stops at a line's first missing
+    image, so a line's other images are looked up only when needed.
     """
 
     images: set[str] = set()
@@ -505,9 +507,11 @@ def _same_stream_manifests(
         candidates = _line_candidates(line_matches, reported_tag)
         if len({candidate[2] for candidate in candidates}) != 1:
             continue
-        images.update(
-            image_with_tag(match.compose_image, alternate_tag)
-            for match, _current, alternate_tag in candidates
+        images.add(
+            min(
+                image_with_tag(match.compose_image, alternate_tag)
+                for match, _current, alternate_tag in candidates
+            )
         )
     cache: dict[str, bool] = {}
     ordered = sorted(images)

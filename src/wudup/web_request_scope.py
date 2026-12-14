@@ -65,10 +65,11 @@ def _log_slow_request(
 ) -> None:
     if seconds < SLOW_REQUEST_LOG_SECONDS:
         return
-    # Path only: a query string can carry operator input.
+    # Path only: a query string can carry operator input. The path arrives
+    # percent-decoded, so quote it to keep a line break from forging a log line.
     summary = request_scope.phase_summary(scope)
     LOGGER.warning(
-        "Slow WebUI request: %s %s took %.1fs%s",
+        "Slow WebUI request: %s %r took %.1fs%s",
         request.method,
         request.url.path,
         seconds,

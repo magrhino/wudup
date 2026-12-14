@@ -3,12 +3,14 @@
 Only for work that reads: registry tag checks and Compose renders. Each lookup
 still runs in full; nothing is cached, so results are as fresh as running them
 one after another. Results come back in input order, so callers log and report
-exactly as before.
+exactly as before. Lookups overlap only off the main thread; see
+``map_in_order``.
 """
 
 from __future__ import annotations
 
 import contextvars
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypeVar
@@ -33,9 +35,18 @@ def map_in_order(
     running finish; lookups not yet started are dropped. Each worker runs in a
     copy of the caller's context, so WebUI request timing and per-request read
     reuse keep working.
+
+    On the main thread the lookups run one after another. That is where the
+    CLI updater receives Ctrl+C and stop signals, and an interrupt there must
+    end the one running command at once rather than wait for several. WebUI
+    requests and update jobs run on other threads and get the speed-up.
     """
 
-    if len(items) <= 1 or max_workers <= 1:
+    if (
+        len(items) <= 1
+        or max_workers <= 1
+        or threading.current_thread() is threading.main_thread()
+    ):
         return [function(item) for item in items]
     executor = ThreadPoolExecutor(
         max_workers=min(max_workers, len(items)),
