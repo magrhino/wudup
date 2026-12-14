@@ -1681,7 +1681,7 @@ describe("pending helper modules", () => {
     expect(wrapper.text()).toContain("Keep distroless");
     expect(wrapper.text()).toContain("Switch to default");
     expect(wrapper.find("fieldset.stream-choice-group legend").text()).toBe(
-      "Update stream choice for line 9",
+      "Update stream choice for jarvis / task-runner",
     );
     const keep = wrapper
       .findAll("button")
