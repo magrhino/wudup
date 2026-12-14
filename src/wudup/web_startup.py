@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from .web_auth import _setup_url, weak_auth_token_warning
 from .web_models import WebSettings
 
-DOCTOR_COMMAND = "docker compose exec wudup doctor"
+DOCTOR_COMMAND = "docker compose run --rm wudup doctor"
 
 
 def run_web_server(app: FastAPI, *, host: str, port: int) -> None:

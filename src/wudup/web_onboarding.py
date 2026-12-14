@@ -12,10 +12,7 @@ from fastapi import HTTPException, Request
 
 from .db import DatabaseError, init_db, open_db, utc_timestamp
 from .doctor import DoctorResult as DoctorDataResult
-from .web_auth import (
-    DEFAULT_ALLOWED_HOSTS,
-    ONBOARDING_FIRST_RUN_AT_KEY,
-)
+from .web_auth import ONBOARDING_FIRST_RUN_AT_KEY
 from .web_database import ReadOnlyDatabaseMissing, connect_readonly_db
 from .web_database import set_web_setting as _set_web_setting
 from .web_database import web_setting as _web_setting
@@ -379,12 +376,12 @@ def _browser_access_onboarding_item(
             docs=_browser_access_docs(),
         )
 
-    if _loopback_only_browser_access(settings):
+    if settings.public_origin:
         status: DoctorCheckStatus = "PASS"
-        detail = "Browser access is limited to loopback hosts for first run."
-    elif settings.public_origin:
-        status = "PASS"
         detail = "Public origin and allowed hosts are configured for browser access."
+    elif _doctor_reports_loopback_only(relevant):
+        status = "PASS"
+        detail = "Browser access is limited to loopback hosts for first run."
     else:
         status = "WARN"
         detail = (
@@ -568,9 +565,13 @@ def _core_update_tour_response_from_value(
     )
 
 
-def _loopback_only_browser_access(settings: WebSettings) -> bool:
-    return (
-        not settings.public_origin
-        and bool(settings.allowed_hosts)
-        and settings.allowed_hosts.issubset(DEFAULT_ALLOWED_HOSTS)
+def _doctor_reports_loopback_only(checks: Sequence[DoctorCheckResponse]) -> bool:
+    """Whether Doctor found that browsers can sign in only at a loopback address.
+
+    Without a public origin, Doctor passes its public-origin check only in that
+    case, so the checklist reuses its result instead of judging access itself.
+    """
+    return any(
+        check.code == "webui-public-origin" and check.status == "PASS"
+        for check in checks
     )

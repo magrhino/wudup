@@ -50,9 +50,11 @@ chmod 644 secrets/wud_api_password
 ```
 
 Edit `.env` and set `HOST_DOCKER_BASE` to the host directory that contains your
-Compose stacks. Keep the other defaults for the first start: browser access
-stays on loopback and the WebUI starts read-only. Then start WUD and WUDup and
-read the one-time setup link from the logs:
+Compose stacks. WUDup looks at most
+[two folders below it](CONFIGURATION.md#stack-folder-limits). Keep the other
+defaults for the first start: browser access stays on loopback and the WebUI
+starts read-only. Then start WUD and WUDup and read the one-time setup link from
+the logs:
 
 ```bash
 docker compose up -d
@@ -62,7 +64,10 @@ docker compose logs -f wudup
 The setup link appears once WUDup finishes starting; press Ctrl+C to stop
 following the logs. Open the printed `/#/setup?claim=...` link, create the
 first admin username and a password with at least 12 characters, then sign in
-at `http://127.0.0.1:7417`. Open **Doctor** in the WebUI to confirm that WUDup can
+at `http://127.0.0.1:7417`. If WUDup runs on a separate server, that address will
+not open from your computer; follow
+[Open the WebUI from another computer](wiki/webui-container.md#open-the-webui-from-another-computer)
+first. Open **Doctor** in the WebUI to confirm that WUDup can
 reach Docker, your stacks, and WUD's API.
 
 What each file does:
@@ -79,8 +84,8 @@ Run every `docker compose` command in these guides from this directory.
 
 ### Next Steps
 
-- Open the WebUI on your LAN or behind a reverse proxy:
-  [Network exposure](wiki/webui-container.md#network-exposure).
+- Open the WebUI from another computer, on your LAN or behind a reverse proxy:
+  [Open the WebUI from another computer](wiki/webui-container.md#open-the-webui-from-another-computer).
 - Apply updates from the browser:
   [Read-only and mutations](wiki/webui-container.md#read-only-and-mutations).
 - Pin a release instead of `latest`: [Image Tags](#image-tags).
