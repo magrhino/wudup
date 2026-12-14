@@ -273,7 +273,7 @@ else:
         for any_rule in rules:
             self.assertNotIn("automerge", any_rule)
 
-    def test_renovate_shortens_release_age_only_for_docker_cli(self) -> None:
+    def test_renovate_shortens_release_age_only_for_docker_cli_and_trivy(self) -> None:
         config = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
         self.assertEqual(config["minimumReleaseAge"], "7 days")
         self.assertEqual(config["schedule"], ["* 9-12 * * 1"])
@@ -284,9 +284,9 @@ else:
         self.assertEqual(len(overrides), 1)
         rule = overrides[0]
         self.assertEqual(rule["matchDatasources"], ["docker"])
-        self.assertEqual(rule["matchPackageNames"], ["docker"])
+        self.assertEqual(rule["matchPackageNames"], ["docker", "aquasec/trivy"])
         self.assertEqual(rule["minimumReleaseAge"], "1 day")
-        # Docker CLI fixes unblock edge and release publishing, so they skip
+        # Docker CLI and Trivy fixes unblock edge and release publishing, so they skip
         # the Monday window and open without waiting for branch checks.
         self.assertEqual(rule["schedule"], ["at any time"])
         self.assertEqual(rule["prCreation"], "immediate")
