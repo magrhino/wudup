@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
-import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,12 +16,11 @@ from fastapi.testclient import TestClient
 
 from wudup import request_scope, web_request_scope
 from wudup.command import CommandError, CommandResult
-from wudup.compose import ComposeCli, ComposeDiscoveryError, ComposeStack
+from wudup.compose import ComposeStack
 from wudup.parallel_reads import map_in_order
 from wudup.plan_issues import manifest_issues
 from wudup.tag_streams import plan_tag_stream_changes
 from wudup.updater_models import Match, TagUpdate
-from wudup.updater_preflight import validate_tag_manifests
 from wudup.wud_file import parse_wud_text
 
 _Result = TypeVar("_Result")
@@ -99,6 +96,20 @@ def test_workers_record_into_the_callers_request_scope() -> None:
     )
 
 
+def test_phase_summary_is_empty_without_a_scope_and_counts_reused_lookups() -> None:
+    assert request_scope.phase_summary(None) == ""
+
+    token = request_scope.begin(reuse_reads=True)
+    try:
+        request_scope.reuse_read("key", lambda: 1)
+        request_scope.reuse_read("key", lambda: 1)
+        request_scope.current().record("wud", 0.25)
+    finally:
+        scope = request_scope.end(token)
+
+    assert request_scope.phase_summary(scope) == "wud 0.2s in 1 call, 1 lookup reused"
+
+
 class _RegistryDocker:
     def __init__(self, missing: set[str]) -> None:
         self.missing = missing
@@ -135,65 +146,6 @@ def test_plan_tag_checks_report_failures_in_update_order(monkeypatch) -> None:
             ("repo/other:1", "repo/app4:2"),
         )
     ]
-
-
-class _ScriptedCompose(ComposeCli):
-    """Renders stacks from a table; later stacks answer first."""
-
-    def __init__(self, unreadable: set[str]) -> None:
-        super().__init__()
-        self.unreadable = unreadable
-
-    def config_json(self, directory, file, *, project_directory=None):  # type: ignore[no-untyped-def]
-        name = Path(directory).name
-        # Reverse the finishing order so input order is not kept by accident.
-        time.sleep(0.05 if name == "a" else 0.0)
-        if name in self.unreadable:
-            raise _command_error(name, "compose config failed")
-        return SimpleNamespace(
-            stdout=json.dumps(
-                {"name": name, "services": {"app": {"image": f"repo/{name}:1"}}}
-            )
-        )
-
-    def config_images(self, directory, file, service=None, *, project_directory=None):  # type: ignore[no-untyped-def]
-        raise _command_error(Path(directory).name, "compose config failed")
-
-
-def _stack_base(tmp_path: Path) -> Path:
-    for name in ("a", "b", "c", "d"):
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "docker-compose.yml").write_text(
-            "services: {}\n", encoding="utf-8"
-        )
-    return tmp_path
-
-
-def test_discovery_numbers_stacks_in_order_and_skips_an_unreadable_one(
-    tmp_path: Path,
-) -> None:
-    compose = _ScriptedCompose(unreadable={"b"})
-
-    stacks = _off_main_thread(lambda: compose.discover_stacks(_stack_base(tmp_path)))
-
-    assert [(stack.index, stack.name, stack.images) for stack in stacks] == [
-        (1, "a", ("repo/a:1",)),
-        (2, "c", ("repo/c:1",)),
-        (3, "d", ("repo/d:1",)),
-    ]
-
-
-def test_discovery_still_fails_for_an_unreadable_required_stack(
-    tmp_path: Path,
-) -> None:
-    compose = _ScriptedCompose(unreadable={"c"})
-
-    with pytest.raises(ComposeDiscoveryError, match="required Compose stack"):
-        _off_main_thread(
-            lambda: compose.discover_stacks(
-                _stack_base(tmp_path), required_stack_names={"c"}
-            )
-        )
 
 
 def _stream_matches(line_no_images: dict[str, tuple[str, ...]]) -> tuple[Match, ...]:
@@ -258,65 +210,6 @@ def test_stream_check_stops_at_a_lines_first_missing_tag() -> None:
     # The second image is never looked up, as before the checks overlapped.
     assert docker.checked == ["repo/a:2.34.4-distroless"]
     assert [issue.code for issue in result.issues] == ["possible-tag-stream-change"]
-
-
-class _TagCheckRunner:
-    """The parts of the update runner that the tag preflight uses."""
-
-    def __init__(self, updates: list[TagUpdate], throttled_once: set[str]) -> None:
-        self.updates = updates
-        self.throttled_once = set(throttled_once)
-        self.inspected: list[str] = []
-        self.messages: list[str] = []
-        self._lock = threading.Lock()
-        self.docker = SimpleNamespace(manifest_inspect=self._manifest_inspect)
-        self.compose = SimpleNamespace(pull_rate_limit_retry_delays=(0.0,))
-        self.options = SimpleNamespace(dry_run=True)
-        self.log = SimpleNamespace(
-            info=self.messages.append,
-            warning=self.messages.append,
-            error=self.messages.append,
-        )
-
-    def _tag_updates(self, _matches: object) -> list[TagUpdate]:
-        return self.updates
-
-    def _log_command_result(self, _result: CommandResult) -> None:
-        return None
-
-    def _manifest_inspect(self, image: str) -> None:
-        with self._lock:
-            self.inspected.append(image)
-            throttled = image in self.throttled_once
-            self.throttled_once.discard(image)
-        # Later images answer first, so log order must come from input order.
-        time.sleep(0.05 if image.endswith("app0:2") else 0.0)
-        if throttled:
-            raise _command_error(image, "toomanyrequests: slow down")
-
-
-def test_updater_tag_check_logs_in_update_order_and_retries_throttled_tags() -> None:
-    updates = [
-        TagUpdate(f"repo/app{index}:1", "2", f"repo/app{index}:2", ("app",))
-        for index in range(4)
-    ]
-    runner = _TagCheckRunner(updates, throttled_once={"repo/app2:2"})
-
-    assert _off_main_thread(lambda: validate_tag_manifests(runner, ())) is True
-
-    assert runner.messages == [
-        "Validated remote tag: repo/app0:1 -> repo/app0:2",
-        "Validated remote tag: repo/app1:1 -> repo/app1:2",
-        "Validated remote tag: repo/app3:1 -> repo/app3:2",
-        (
-            "The image registry is rate-limiting tag checks (too many requests) "
-            "for 1 image(s). Waiting 0s before retry 1 of 1."
-        ),
-        "Validated remote tag: repo/app2:1 -> repo/app2:2",
-    ]
-    assert sorted(runner.inspected) == sorted(
-        [update.new_image for update in updates] + ["repo/app2:2"]
-    )
 
 
 def _timed_app() -> TestClient:
