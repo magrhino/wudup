@@ -1175,6 +1175,14 @@ describe("usePendingPlanReviewState", () => {
       ["", "repo/worker:1.0"],
       ["", ""],
     ]);
+
+    // One image can be pending once per platform; the platform tells those apart.
+    const [amd64, arm64] = updates.pending!.items;
+    Object.assign(amd64!, { platform: "linux/amd64" });
+    Object.assign(arm64!, { image: "repo/app:1.0", platform: "linux/arm64" });
+    expect(
+      state.tagStreamDecisionIssues.value.map(({ service }) => service),
+    ).toEqual(["repo/app:1.0 (linux/amd64)", "repo/app:1.0 (linux/arm64)", ""]);
   });
 
   it("replans once after every stream choice is made", async () => {

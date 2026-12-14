@@ -300,11 +300,16 @@ export function usePendingPlanReviewState(
         return { ...issue, stack: group.name, service: item.services.join(", ") };
       }
     }
-    // Without stack grouping, the pending image still tells the updates apart.
-    const image = updates.pending?.items.find(
+    // Without stack grouping, the pending image (and platform, since one image
+    // can be pending once per platform) still tells the updates apart.
+    const item = updates.pending?.items.find(
       (candidate) => candidate.line_no === issue.line_no,
-    )?.image;
-    return image ? { ...issue, service: image } : issue;
+    );
+    if (!item?.image) {
+      return issue;
+    }
+    const service = item.platform ? `${item.image} (${item.platform})` : item.image;
+    return { ...issue, service };
   }
   // True while the plan on screen was not built with every current stream choice.
   const tagStreamDecisionsPending = computed(() => {
