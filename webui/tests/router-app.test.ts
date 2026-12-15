@@ -200,6 +200,16 @@ describe("router auth guard", () => {
     setActivePinia(createPinia());
   });
 
+  it("names the browser tab after the current page", async () => {
+    const { pinia } = createAppStores();
+    setActivePinia(pinia);
+    const router = await createReadyRouter("/retags");
+    expect(document.title).toBe("Retags - WUDup");
+
+    await router.push("/settings");
+    expect(document.title).toBe("Settings - WUDup");
+  });
+
   it("routes setup-required users to setup", async () => {
     const auth = useAuthStore();
     auth.session = unauthenticatedSession(true);

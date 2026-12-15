@@ -377,6 +377,30 @@ test("navigation bar keeps its height when a page is shorter than the screen", a
   }
 });
 
+test("changing pages updates the browser title and moves focus to the new heading", async ({
+  page,
+}) => {
+  await page.goto(demoRoute("/#/"));
+  await expect(page).toHaveTitle("Dashboard - WUDup");
+  await page.getByRole("link", { name: "Open pending updates" }).focus();
+  await page.keyboard.press("Enter");
+
+  const heading = page.getByRole("heading", { name: "Pending updates", level: 1 });
+  await expect(page).toHaveTitle("Pending updates - WUDup");
+  await expect(page.getByText("8 pending updates")).toBeVisible();
+  await expect(heading).toBeFocused();
+});
+
+test("retag table shows every column in a 1440px window", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(demoRoute("/#/retags"));
+  const table = page.locator(".n-data-table .n-scrollbar-container").first();
+  await expect(page.getByLabel("Target tag for media/wudup")).toBeVisible();
+  expect(
+    await table.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBeLessThanOrEqual(0);
+});
+
 test("closing a plan review returns focus to the button that opened it", async ({
   page,
 }) => {

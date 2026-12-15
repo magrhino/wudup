@@ -274,6 +274,15 @@ code.pending-table-value {
   color: inherit;
 }
 
+/* Wrap long tags so one value cannot widen its column past the window. */
+.retag-table-cell .n-tag {
+  height: auto;
+  min-height: var(--n-height);
+  padding-block: 2px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
 .retag-service-cell strong {
   color: var(--color-ink);
 }

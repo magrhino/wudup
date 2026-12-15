@@ -12,19 +12,19 @@ export const routes: RouteRecordRaw[] = [
     path: "/login",
     name: "login",
     component: () => import("../views/LoginView.vue"),
-    meta: { requiresAuth: false },
+    meta: { requiresAuth: false, title: "Sign in" },
   },
   {
     path: "/setup",
     name: "setup",
     component: () => import("../views/SetupView.vue"),
-    meta: { requiresAuth: false },
+    meta: { requiresAuth: false, title: "Create admin" },
   },
   {
     path: "/reset-admin",
     name: "reset-admin",
     component: () => import("../views/ResetAdminView.vue"),
-    meta: { requiresAuth: false },
+    meta: { requiresAuth: false, title: "Reset admin" },
   },
   {
     path: "/",
@@ -137,6 +137,12 @@ export function createWudRouter(history: RouterHistory = createWebHashHistory())
       return { name: "dashboard" };
     }
     return true;
+  });
+
+  router.afterEach((to, _from, failure) => {
+    if (!failure) {
+      document.title = to.meta.title ? `${String(to.meta.title)} - WUDup` : "WUDup";
+    }
   });
 
   return router;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { RouterView, useRoute, useRouter } from "vue-router";
+import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { RouterView, START_LOCATION, useRoute, useRouter } from "vue-router";
 import { Monitor, Moon, Sun } from "@lucide/vue";
 
 import AppSelfUpdatePanel from "./components/app/AppSelfUpdatePanel.vue";
@@ -48,6 +48,19 @@ const themeButtonAriaLabel = computed(
     ].toLowerCase()}.`,
 );
 
+const topbar = ref<InstanceType<typeof AppTopbar> | null>(null);
+
+// A route change replaces the page without a page load, so the browser neither
+// announces it nor keeps focus on a link that goes away. Start the new page at its
+// heading; a view that moves focus itself does so later, when it mounts.
+const stopFocusingTitle = router.afterEach((to, from, failure) => {
+  if (failure || from === START_LOCATION || to.path === from.path) {
+    return;
+  }
+  void nextTick(() => topbar.value?.focusTitle());
+});
+onBeforeUnmount(stopFocusingTitle);
+
 async function refreshCurrentView(): Promise<void> {
   await routeRefreshRegistry.refresh();
 }
@@ -76,6 +89,7 @@ async function handleLogout(): Promise<void> {
         <main class="main-panel">
           <AppTopbar
             v-if="showShell"
+            ref="topbar"
             :title="String(route.meta.title ?? route.name ?? 'Dashboard')"
             :theme-button-title="themeButtonTitle"
             :theme-button-aria-label="themeButtonAriaLabel"
