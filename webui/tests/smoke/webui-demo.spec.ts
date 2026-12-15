@@ -362,6 +362,21 @@ test("static demo mobile layout stays within the viewport", async ({ page }) => 
   await expectNoHorizontalOverflow(page, 320);
 });
 
+test("navigation bar keeps its height when a page is shorter than the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  for (const path of ["/#/audit", "/#/runs", "/#/containers"]) {
+    await page.goto(demoRoute(path));
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const bar = await page.locator(".sidebar").boundingBox();
+    const main = await page.locator(".main-panel").boundingBox();
+    // One row of touch targets plus the bar's padding.
+    expect(bar?.height).toBeLessThanOrEqual(touchTargetSizePx + 24);
+    expect(main?.y).toBe(bar?.height);
+  }
+});
+
 test("closing a plan review returns focus to the button that opened it", async ({
   page,
 }) => {

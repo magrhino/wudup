@@ -134,6 +134,8 @@ async function handleLogout(): Promise<void> {
 @media (--wud-app-shell) {
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
+    /* Keep spare height in the page, not in the navigation bar above it. */
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .main-panel {
