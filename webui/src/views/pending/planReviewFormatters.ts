@@ -65,9 +65,7 @@ export function issueHiddenByCleanupPreview(
 }
 
 export function issueLabel(issue: PlanIssue): string {
-  const target =
-    [issue.stack, issue.service].filter(Boolean).join(" / ")
-    || (issue.line_no ? `Pending entry #${issue.line_no}` : "");
+  const target = [issue.stack, issue.service].filter(Boolean).join(" / ");
   return target ? `${target}: ${issue.message}` : issue.message;
 }
 

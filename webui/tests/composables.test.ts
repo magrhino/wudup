@@ -35,6 +35,7 @@ import {
 } from "../src/views/pending/usePendingApplyJob";
 import {
   assistantDetailList,
+  issueLabel,
   tagStreamLabelApprovalIssueKey,
 } from "../src/views/pending/planReviewFormatters";
 import { usePendingPlanReviewState } from "../src/views/pending/usePendingPlanReviewState";
@@ -1183,6 +1184,30 @@ describe("usePendingPlanReviewState", () => {
     expect(
       state.tagStreamDecisionIssues.value.map(({ service }) => service),
     ).toEqual(["repo/app:1.0 (linux/amd64)", "repo/app:1.0 (linux/arm64)", ""]);
+  });
+
+  it("names an update that matched no service by its pending image", () => {
+    const { state, updates } = setupPendingPlanReview();
+    const pending = pendingResponse([pendingItem({ image: "repo/gone:1.0", repo: "repo/gone" })]);
+    pending.grouping.groups = [];
+    updates.pending = pending;
+    updates.plan = planResponse({
+      status: "blocked",
+      issues: [{
+        severity: "error",
+        code: "unmatched",
+        message: "No service matched.",
+        line_no: 1,
+        stack: "",
+        service: "",
+        hint: "",
+        details: {},
+      }],
+    });
+
+    expect(state.visiblePlanIssues.value.map(issueLabel)).toEqual([
+      "repo/gone:1.0: No service matched.",
+    ]);
   });
 
   it("replans once after every stream choice is made", async () => {

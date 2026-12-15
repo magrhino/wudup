@@ -1729,7 +1729,7 @@ describe("pending helper modules", () => {
     ]);
   });
 
-  it("names an issue by its service, or by its pending entry when it has none", () => {
+  it("names an issue by its service and never by its line number", () => {
     const issue = {
       severity: "error",
       code: "compose-file-missing",
@@ -1742,7 +1742,7 @@ describe("pending helper modules", () => {
     };
 
     expect(issueLabel(issue)).toBe("media / app: Not safe.");
-    expect(issueLabel({ ...issue, stack: "", service: "" })).toBe("Pending entry #4: Not safe.");
+    expect(issueLabel({ ...issue, stack: "", service: "" })).toBe("Not safe.");
   });
 
   it("formats issues, cleanup diagnostics, and commands without helper props", () => {

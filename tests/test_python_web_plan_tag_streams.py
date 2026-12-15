@@ -271,8 +271,38 @@ def test_unverified_same_stream_tag_warns_without_blocking(tmp_path: Path) -> No
         if item["code"] == "possible-tag-stream-change"
     )
     assert "could not be verified" in warning["message"]
+    assert (warning["stack"], warning["service"]) == ("jarvis", "task-runner")
     assert "same_stream_tag" not in warning["details"]
     assert body["stacks"][0]["tag_stream_updates"] == []
+
+
+def test_mixed_stream_issue_names_the_services_to_review(tmp_path: Path) -> None:
+    [target] = parse_wud_text("repo/app:1.0.0-slim tag=1.1.0\n").targets
+    images = {"app": "repo/app:1.0.0-slim", "worker": "repo/app:1.0.0-alpine"}
+    stack = ComposeStack(
+        index=1,
+        directory=tmp_path,
+        file="docker-compose.yml",
+        name="media",
+        images=tuple(images.values()),
+        service_images=(),
+    )
+    matches = [
+        Match(
+            stack=stack,
+            target=target,
+            resolved=image,
+            compose_image=image,
+            service=service,
+        )
+        for service, image in images.items()
+    ]
+
+    result = plan_tag_stream_changes(mock.Mock(), matches)
+
+    [issue] = result.issues
+    assert issue.code == "tag-stream-change-ambiguous"
+    assert (issue.stack, issue.service) == ("media", "app, worker")
 
 
 def test_custom_stream_label_requires_exact_stale_bound_approval(
