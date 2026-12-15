@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from .web_models import WebSettings
@@ -14,7 +15,14 @@ def mount_static_spa_if_present(app: FastAPI, settings: WebSettings) -> None:
     static_dir = settings.static_dir
     if static_dir is None or not static_spa_available(settings):
         return
-    app.mount("/", StaticFiles(directory=static_dir, html=True), name="webui")
+    # Compress the built files here rather than app-wide: API responses can carry
+    # secrets next to request data, and job progress must stream unbuffered.
+    files = GZipMiddleware(
+        StaticFiles(directory=static_dir, html=True),
+        minimum_size=1024,
+        compresslevel=6,
+    )
+    app.mount("/", files, name="webui")
 
 
 def static_spa_available(settings: WebSettings) -> bool:
