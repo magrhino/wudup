@@ -1662,6 +1662,7 @@ describe("pending helper modules", () => {
       service: "task-runner",
       hint: "",
       details: {
+        image: "n8nio/runners:2.34.3-distroless",
         current_stream: "distroless",
         reported_stream: "default",
         reported_tag: "2.34.4",
@@ -1678,6 +1679,10 @@ describe("pending helper modules", () => {
     );
 
     expect(wrapper.text()).toContain("Update stream change");
+    expect(wrapper.find(".stream-decision-target").text()).toContain("jarvis / task-runner");
+    expect(wrapper.find(".stream-decision-target").text()).toContain(
+      "n8nio/runners:2.34.3-distroless",
+    );
     expect(wrapper.text()).toContain("Keep distroless");
     expect(wrapper.text()).toContain("Switch to default");
     expect(wrapper.find("fieldset.stream-choice-group legend").text()).toBe(

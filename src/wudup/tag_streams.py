@@ -261,6 +261,11 @@ def _plan_tag_stream_line(
     if decision is None:
         preserve_regex = tag_stream_include_regex(change.alternate_tag)
         switch_regex = tag_stream_include_regex(change.reported_tag)
+        services = ", ".join(
+            dict.fromkeys(
+                f"{match.stack.name} / {match.service}" for match in change.matches
+            )
+        )
         return _TagStreamLinePlan(
             verified=True,
             issues=(
@@ -268,12 +273,13 @@ def _plan_tag_stream_line(
                     severity="error",
                     code="tag-stream-change",
                     message=(
-                        "WUD proposed changing the update stream from "
+                        f"WUD proposed changing the update stream for {services} from "
                         f"{change.current.stream} to {change.reported.stream}. "
                         "Choose whether to preserve or switch streams."
                     ),
                     line_no=line_no,
                     details={
+                        "image": change.matches[0].compose_image,
                         "current_tag": image_tag(change.matches[0].compose_image),
                         "reported_tag": change.reported_tag,
                         "current_stream": change.current.stream,

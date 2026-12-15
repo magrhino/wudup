@@ -69,6 +69,8 @@ def test_verified_distroless_change_requires_explicit_decision(tmp_path: Path) -
     assert issue["details"]["same_stream_tag"] == "2.34.4-distroless"
     assert issue["details"]["current_stream"] == "distroless"
     assert issue["details"]["reported_stream"] == "default"
+    assert issue["details"]["image"].startswith("n8nio/runners:")
+    assert "update stream for jarvis / task-runner from" in issue["message"]
 
     preserved = _plan(
         client,

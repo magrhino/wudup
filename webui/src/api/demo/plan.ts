@@ -387,13 +387,15 @@ export function readOnlyPlanFromPending(
           severity: "error",
           code: "tag-stream-change",
           message:
-            `WUD proposed changing the update stream from ${item.tag_stream?.current_stream} `
+            `WUD proposed changing the update stream for ${group.name} / ${item.services.join(", ")} `
+            + `from ${item.tag_stream?.current_stream} `
             + `to ${item.tag_stream?.reported_stream}. Choose whether to preserve or switch streams.`,
           line_no: item.line_no,
           stack: group.name,
           service: item.services[0] ?? "",
           hint: "",
           details: {
+            image: item.image,
             current_tag: item.current_tag,
             reported_tag: item.desired_tag,
             current_stream: item.tag_stream?.current_stream ?? "",
