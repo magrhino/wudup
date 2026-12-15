@@ -13,11 +13,20 @@ from tests.web_test_helpers import (
     _insert_run,
     _install_wud_api,
     _store_web_setting,
+    _web_env,
     _wud_api_container,
 )
 
-from wudup import web_pending, web_settings, web_wud_api, web_wud_cache
+from wudup import (
+    web_config,
+    web_diagnostics,
+    web_pending,
+    web_settings,
+    web_wud_api,
+    web_wud_cache,
+)
 from wudup.db import open_db
+from wudup.plan_models import DryRunPlanIssue
 from wudup.web_models import (
     WudApiObservationCounts,
     WudApiObservationDiagnostic,
@@ -556,3 +565,26 @@ def test_diagnostics_support_bundle_reports_last_run_metadata_errors(
     assert body["diagnostics_warnings"] == [
         "last run status unavailable: invalid metadata JSON in database"
     ]
+
+
+@pytest.mark.parametrize(
+    ("stack", "service", "expected"),
+    [
+        ("media", "app", "media / app: Not safe."),
+        ("media", "", "media: Not safe."),
+        ("", "", "Not safe."),
+    ],
+)
+def test_apply_preflight_detail_names_what_the_issue_is_about(
+    tmp_path: Path, stack: str, service: str, expected: str
+) -> None:
+    settings = web_config.load_web_settings(_web_env(tmp_path))
+    issue = DryRunPlanIssue(
+        severity="error",
+        code="example",
+        message="Not safe.",
+        stack=stack,
+        service=service,
+    )
+
+    assert web_diagnostics._apply_preflight_issue_detail(settings, [issue]) == expected

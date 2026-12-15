@@ -19,6 +19,7 @@ import {
   securityScanMaintainerReport,
   securityScanSummaryDisplay,
 } from "../src/utils/securityScans";
+import { issueLabel } from "../src/views/pending/planReviewFormatters";
 import { safetyCues } from "../src/views/pending/safetyCues";
 import { createPendingColumns } from "../src/views/pending/tableColumns";
 import {
@@ -1662,6 +1663,7 @@ describe("pending helper modules", () => {
       service: "task-runner",
       hint: "",
       details: {
+        image: "n8nio/runners:2.34.3-distroless",
         current_stream: "distroless",
         reported_stream: "default",
         reported_tag: "2.34.4",
@@ -1678,6 +1680,10 @@ describe("pending helper modules", () => {
     );
 
     expect(wrapper.text()).toContain("Update stream change");
+    expect(wrapper.find(".stream-decision-target").text()).toContain("jarvis / task-runner");
+    expect(wrapper.find(".stream-decision-target").text()).toContain(
+      "n8nio/runners:2.34.3-distroless",
+    );
     expect(wrapper.text()).toContain("Keep distroless");
     expect(wrapper.text()).toContain("Switch to default");
     expect(wrapper.find("fieldset.stream-choice-group legend").text()).toBe(
@@ -1723,6 +1729,22 @@ describe("pending helper modules", () => {
     ]);
   });
 
+  it("names an issue by its service and never by its line number", () => {
+    const issue = {
+      severity: "error",
+      code: "compose-file-missing",
+      message: "Not safe.",
+      line_no: 4,
+      stack: "media",
+      service: "app",
+      hint: "",
+      details: {},
+    };
+
+    expect(issueLabel(issue)).toBe("media / app: Not safe.");
+    expect(issueLabel({ ...issue, stack: "", service: "" })).toBe("Not safe.");
+  });
+
   it("formats issues, cleanup diagnostics, and commands without helper props", () => {
     const issue = {
       severity: "error",
@@ -1756,7 +1778,7 @@ describe("pending helper modules", () => {
       }),
     );
 
-    expect(wrapper.text()).toContain("line 4 / media / app: Compose file is missing.");
+    expect(wrapper.text()).toContain("media / app: Compose file is missing.");
     expect(wrapper.text()).toContain("Restore the Compose file.");
     expect(wrapper.text()).toContain("No Compose match");
     expect(wrapper.text()).toContain("No discovered Compose service matched this line.");

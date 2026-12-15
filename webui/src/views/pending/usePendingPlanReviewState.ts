@@ -289,8 +289,9 @@ export function usePendingPlanReviewState(
     }
     return [...issuesByLine.values()];
   });
-  // The server leaves stack and service empty on stream issues; name them from
-  // the pending list so the choice can say which service it is for.
+  // Some issues arrive without a stack or service, such as an update that matched
+  // no service. Name those from the pending list so the review can say which
+  // update each one is about.
   function withPendingServiceNames(issue: PlanIssue): PlanIssue {
     if (issue.stack || issue.service || issue.line_no === null) {
       return issue;
@@ -339,7 +340,7 @@ export function usePendingPlanReviewState(
           tagStreamLabelApprovalFromIssue(issue) === null) &&
         (issue.code !== "compose-digest-pin-label-rewrite-unapproved" ||
           digestPinLabelApprovalFromIssue(issue) === null),
-    ),
+    ).map(withPendingServiceNames),
   );
   const planTagStreamUpdates = computed(() =>
     updates.plan?.stacks.flatMap((stack) =>

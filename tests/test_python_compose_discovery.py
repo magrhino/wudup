@@ -88,5 +88,12 @@ def test_discovery_still_fails_for_an_unreadable_required_stack(
     compose = _ScriptedCompose(unreadable={"c"})
     base = _stack_base(tmp_path)
 
-    with pytest.raises(ComposeDiscoveryError, match="required Compose stack"):
+    with pytest.raises(ComposeDiscoveryError) as failure:
         _discover_off_main_thread(compose, base, required_stack_names={"c"})
+
+    # A folder can hold several Compose files, so the command names the bad one.
+    [compose_file] = (base / "c").iterdir()
+    assert str(failure.value) == (
+        "Could not read the Compose stack c. Run "
+        f"docker compose -f {compose_file.name} config in its folder to see why."
+    )

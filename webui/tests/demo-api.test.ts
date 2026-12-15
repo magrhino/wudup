@@ -371,6 +371,7 @@ describe("demo web API", () => {
           code: "tag-stream-change",
           line_no: 6,
           details: expect.objectContaining({
+            image: "n8nio/runners:2.33.5-distroless",
             same_stream_tag: "2.34.4-distroless",
           }),
         }),

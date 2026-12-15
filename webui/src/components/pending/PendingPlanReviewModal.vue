@@ -313,6 +313,10 @@ function tagStreamRulePreview(issue: PlanIssue): string {
           :key="`stream-${issue.line_no}`"
           class="stream-decision"
         >
+          <div class="stream-decision-target">
+            <strong>{{ tagStreamChoiceTarget(issue) }}</strong>
+            <code v-if="issueDetailString(issue, 'image')">{{ issueDetailString(issue, "image") }}</code>
+          </div>
           <p>
             WUD proposed
             <code>{{ issueDetailString(issue, "reported_tag") }}</code>, which changes
@@ -830,6 +834,17 @@ function tagStreamRulePreview(issue: PlanIssue): string {
 .stream-decision {
   display: grid;
   gap: 10px;
+}
+
+.stream-decision-target {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.stream-decision-target code {
+  color: var(--color-code-text);
+  font-size: 0.82rem;
 }
 
 .stream-decision p {

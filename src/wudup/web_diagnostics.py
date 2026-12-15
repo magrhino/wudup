@@ -534,6 +534,14 @@ def _apply_preflight_issue_detail(
         return ""
     first = issues[0]
     detail = str(getattr(first, "message", "") or getattr(first, "reason", ""))
+    # A review can cover many services, so say which one this is about.
+    target = " / ".join(
+        name
+        for name in (getattr(first, "stack", ""), getattr(first, "service", ""))
+        if name
+    )
+    if target:
+        detail = f"{target}: {detail}"
     hint = str(getattr(first, "hint", "") or "")
     if hint:
         detail = f"{detail} {hint}".strip()

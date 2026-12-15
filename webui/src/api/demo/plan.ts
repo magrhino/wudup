@@ -394,6 +394,7 @@ export function readOnlyPlanFromPending(
           service: item.services[0] ?? "",
           hint: "",
           details: {
+            image: item.image,
             current_tag: item.current_tag,
             reported_tag: item.desired_tag,
             current_stream: item.tag_stream?.current_stream ?? "",
