@@ -608,7 +608,7 @@ class ComposeCli:
             if required:
                 raise ComposeDiscoveryError(
                     f"Could not read the Compose stack {directory.name}. Run "
-                    "docker compose config in its folder to see why."
+                    f"docker compose -f {file_name} config in its folder to see why."
                 ) from exc
             try:
                 images = tuple(
