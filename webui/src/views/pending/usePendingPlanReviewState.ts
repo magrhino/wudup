@@ -289,8 +289,8 @@ export function usePendingPlanReviewState(
     }
     return [...issuesByLine.values()];
   });
-  // The server leaves stack and service empty on stream issues; name them from
-  // the pending list so the choice can say which service it is for.
+  // The server names stream issues itself. For one that arrives without a name,
+  // use the pending list so the choice can still say which service it is for.
   function withPendingServiceNames(issue: PlanIssue): PlanIssue {
     if (issue.stack || issue.service || issue.line_no === null) {
       return issue;

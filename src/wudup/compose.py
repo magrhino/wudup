@@ -607,7 +607,8 @@ class ComposeCli:
             inspection_complete = False
             if required:
                 raise ComposeDiscoveryError(
-                    "Could not inspect a required Compose stack."
+                    f"Could not read the Compose stack {directory.name}. Run "
+                    "docker compose config in its folder to see why."
                 ) from exc
             try:
                 images = tuple(

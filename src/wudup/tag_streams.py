@@ -261,11 +261,7 @@ def _plan_tag_stream_line(
     if decision is None:
         preserve_regex = tag_stream_include_regex(change.alternate_tag)
         switch_regex = tag_stream_include_regex(change.reported_tag)
-        services = ", ".join(
-            dict.fromkeys(
-                f"{match.stack.name} / {match.service}" for match in change.matches
-            )
-        )
+        stack, service = _matched_names(change.matches)
         return _TagStreamLinePlan(
             verified=True,
             issues=(
@@ -273,11 +269,13 @@ def _plan_tag_stream_line(
                     severity="error",
                     code="tag-stream-change",
                     message=(
-                        f"WUD proposed changing the update stream for {services} from "
+                        "WUD proposed changing the update stream from "
                         f"{change.current.stream} to {change.reported.stream}. "
                         "Choose whether to preserve or switch streams."
                     ),
                     line_no=line_no,
+                    stack=stack,
+                    service=service,
                     details={
                         "image": change.matches[0].compose_image,
                         "current_tag": image_tag(change.matches[0].compose_image),
@@ -310,6 +308,7 @@ def _verified_tag_stream_change(
     candidates = _line_candidates(line_matches, reported_tag)
     if not candidates:
         return None, ()
+    stack, service = _matched_names([candidate[0] for candidate in candidates])
     if len({candidate[2] for candidate in candidates}) != 1:
         return None, (
             DryRunPlanIssue(
@@ -320,6 +319,8 @@ def _verified_tag_stream_change(
                     "review their Compose images separately."
                 ),
                 line_no=line_no,
+                stack=stack,
+                service=service,
             ),
         )
     _match, current, alternate_tag = candidates[0]
@@ -343,6 +344,8 @@ def _verified_tag_stream_change(
                     f"{reported.stream}. A same-stream target could not be verified."
                 ),
                 line_no=line_no,
+                stack=stack,
+                service=service,
                 details={
                     "current_stream": current.stream,
                     "reported_stream": reported.stream,
@@ -454,6 +457,22 @@ def _plan_decided_tag_stream_change(
         updates=tuple(updates),
         used_approvals=tuple(used_approvals),
         selected_matches=tuple(line_matches),
+    )
+
+
+def _matched_names(matches: Sequence[Match]) -> tuple[str, str]:
+    """Return the stack and service text that names an issue's matches.
+
+    One pending update can match several stacks; each service then carries its
+    own stack name and the stack is left empty.
+    """
+
+    stacks = {match.stack.name for match in matches}
+    if len(stacks) == 1:
+        services = dict.fromkeys(match.service for match in matches)
+        return stacks.pop(), ", ".join(services)
+    return "", ", ".join(
+        dict.fromkeys(f"{match.stack.name} / {match.service}" for match in matches)
     )
 
 

@@ -19,6 +19,7 @@ import {
   securityScanMaintainerReport,
   securityScanSummaryDisplay,
 } from "../src/utils/securityScans";
+import { issueLabel } from "../src/views/pending/planReviewFormatters";
 import { safetyCues } from "../src/views/pending/safetyCues";
 import { createPendingColumns } from "../src/views/pending/tableColumns";
 import {
@@ -1728,6 +1729,22 @@ describe("pending helper modules", () => {
     ]);
   });
 
+  it("names an issue by its service, or by its pending entry when it has none", () => {
+    const issue = {
+      severity: "error",
+      code: "compose-file-missing",
+      message: "Not safe.",
+      line_no: 4,
+      stack: "media",
+      service: "app",
+      hint: "",
+      details: {},
+    };
+
+    expect(issueLabel(issue)).toBe("media / app: Not safe.");
+    expect(issueLabel({ ...issue, stack: "", service: "" })).toBe("Pending entry #4: Not safe.");
+  });
+
   it("formats issues, cleanup diagnostics, and commands without helper props", () => {
     const issue = {
       severity: "error",
@@ -1761,7 +1778,7 @@ describe("pending helper modules", () => {
       }),
     );
 
-    expect(wrapper.text()).toContain("line 4 / media / app: Compose file is missing.");
+    expect(wrapper.text()).toContain("media / app: Compose file is missing.");
     expect(wrapper.text()).toContain("Restore the Compose file.");
     expect(wrapper.text()).toContain("No Compose match");
     expect(wrapper.text()).toContain("No discovered Compose service matched this line.");

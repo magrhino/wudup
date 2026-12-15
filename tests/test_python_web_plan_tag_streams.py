@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -15,6 +16,7 @@ from tests.web_test_helpers import (
     _write_fake_manifest,
 )
 
+from wudup import tag_streams
 from wudup.compose import ComposeStack, ServiceImage
 from wudup.tag_streams import (
     pending_tag_stream_hint,
@@ -70,7 +72,13 @@ def test_verified_distroless_change_requires_explicit_decision(tmp_path: Path) -
     assert issue["details"]["current_stream"] == "distroless"
     assert issue["details"]["reported_stream"] == "default"
     assert issue["details"]["image"].startswith("n8nio/runners:")
-    assert "update stream for jarvis / task-runner from" in issue["message"]
+    assert (issue["stack"], issue["service"]) == ("jarvis", "task-runner")
+    readiness = next(
+        check
+        for check in unresolved_body["apply_preflight"]["checks"]
+        if check["code"] == "selected-services-matched"
+    )
+    assert readiness["detail"].startswith("jarvis / task-runner: WUD proposed")
 
     preserved = _plan(
         client,
@@ -682,3 +690,14 @@ def test_retag_alpine_channel_keeps_major_and_allows_patch_tags(tag: str) -> Non
         assert re.fullmatch(pattern, candidate) is not None
     for candidate in ("3.0-alpine", "2.7.12", "2.7.12-alpine-rc1", "2.7.12-alpine3.22"):
         assert re.fullmatch(pattern, candidate) is None
+
+
+def test_stream_issue_names_every_stack_it_covers() -> None:
+    def match(stack_name: str, service: str) -> SimpleNamespace:
+        return SimpleNamespace(stack=SimpleNamespace(name=stack_name), service=service)
+
+    one_stack = [match("media", "app"), match("media", "worker")]
+    two_stacks = [match("media", "app"), match("jarvis", "app")]
+
+    assert tag_streams._matched_names(one_stack) == ("media", "app, worker")
+    assert tag_streams._matched_names(two_stacks) == ("", "media / app, jarvis / app")
