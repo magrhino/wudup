@@ -1,18 +1,9 @@
 <script setup lang="ts">
 import { Bell, RotateCcw, Save, Send, Trash2 } from "@lucide/vue";
-import { NAlert, NButton, NFlex, NInput, NModal, NSelect, NSwitch } from "naive-ui";
-import type { Directive } from "vue";
+import { NAlert, NButton, NFlex, NInput, NModal, NSwitch } from "naive-ui";
 
-import { vSettingsSelectLoadingState } from "./settingsDom";
+import { AppSelect } from "../../components/AppSelect";
 import { useManagedNotifications } from "./useManagedNotifications";
-
-const vSelectTriggerDescription: Directive<HTMLElement, string> = {
-  mounted(element, { value }) {
-    element
-      .querySelector<HTMLElement>(".n-base-selection-label")
-      ?.setAttribute("aria-describedby", value);
-  },
-};
 
 // Bound from script: vue-tsc 3.3.14 mis-parses `//` inside a static template
 // attribute and breaks type checking for the rest of the template
@@ -143,11 +134,8 @@ const {
                   {{ managedSourceLabel(releaseNotificationDeliveryModeEntry) }}
                 </span>
               </div>
-              <div
-                v-settings-select-loading-state
-                class="settings-preference-controls"
-              >
-                <n-select
+              <div class="settings-preference-controls">
+                <app-select
                   v-model:value="releaseNotificationDeliveryModeValue"
                   :options="releaseNotificationDeliveryModeOptions"
                   :disabled="
@@ -181,7 +169,7 @@ const {
                   show-password-on="click"
                   :disabled="notificationControlsDisabled || !discordWebhookEditable"
                   :placeholder="discordWebhookPlaceholder"
-                  aria-label="Discord webhook URL"
+                  :input-props="{ 'aria-label': 'Discord webhook URL' }"
                 />
                 <n-flex
                   class="settings-button-group"
@@ -249,11 +237,8 @@ const {
                   {{ managedSourceLabel(releaseNotificationVerbosityEntry) }}
                 </span>
               </div>
-              <div
-                v-settings-select-loading-state
-                class="settings-preference-controls"
-              >
-                <n-select
+              <div class="settings-preference-controls">
+                <app-select
                   v-model:value="releaseNotificationVerbosityValue"
                   :options="releaseNotificationVerbosityOptions"
                   :disabled="
@@ -287,18 +272,13 @@ const {
                   Per container sends one detailed notification for each update.
                 </span>
               </div>
-              <div
-                v-settings-select-loading-state
-                class="settings-preference-controls"
-              >
-                <n-select
-                  v-select-trigger-description="
-                    'release-notification-summary-help release-notification-per-container-help'
-                  "
+              <div class="settings-preference-controls">
+                <app-select
                   v-model:value="releaseNotificationModeValue"
                   :options="releaseNotificationModeOptions"
                   :disabled="notificationControlsDisabled || !releaseNotificationModeEditable"
                   aria-label="Release notification message grouping"
+                  aria-describedby="release-notification-summary-help release-notification-per-container-help"
                 />
                 <n-alert
                   v-if="releaseNotificationModeEntry?.disabled_reason"
@@ -318,11 +298,8 @@ const {
                   {{ managedSourceLabel(releaseNotificationResendPolicyEntry) }}
                 </span>
               </div>
-              <div
-                v-settings-select-loading-state
-                class="settings-preference-controls"
-              >
-                <n-select
+              <div class="settings-preference-controls">
+                <app-select
                   v-model:value="releaseNotificationResendPolicyValue"
                   :options="releaseNotificationResendPolicyOptions"
                   :disabled="
@@ -356,8 +333,10 @@ const {
                     notificationControlsDisabled ||
                     !releaseNotificationCooldownEditable
                   "
-                  inputmode="numeric"
-                  aria-label="Release notification cooldown seconds"
+                  :input-props="{
+                    'aria-label': 'Release notification cooldown seconds',
+                    inputmode: 'numeric',
+                  }"
                 />
                 <n-alert
                   v-if="releaseNotificationCooldownEntry?.disabled_reason"
@@ -406,6 +385,7 @@ const {
       v-model:show="testWebhookDialogVisible"
       preset="dialog"
       title="Send test webhook"
+      aria-label="Send test webhook"
       positive-text="Send test"
       negative-text="Cancel"
       :positive-button-props="{

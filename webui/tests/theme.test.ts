@@ -40,6 +40,21 @@ function contrastRatio(first: string, second: string): number {
   );
 }
 
+function blend(foreground: string, background: string, opacity: number): string {
+  const channel = (hex: string, index: number) =>
+    Number.parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16);
+  return `#${[0, 1, 2]
+    .map((index) =>
+      Math.round(
+        channel(foreground, index) * opacity +
+          channel(background, index) * (1 - opacity),
+      )
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+}
+
 function mockMatchMedia(prefersDark: boolean): void {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     matches: query === "(prefers-color-scheme: dark)" && prefersDark,
@@ -119,6 +134,46 @@ describe("webui theme tokens", () => {
       ),
     ).toBeGreaterThanOrEqual(4.5);
   });
+
+  it.each(["light", "dark"] as const)(
+    "keeps tinted buttons and tags at WCAG AA contrast in the %s theme",
+    (mode) => {
+      const { color } = themeDesignTokens[mode];
+      // The strongest tint Naive UI puts under secondary button text: pressed in
+      // light, hover in dark.
+      const tintOpacity = mode === "light" ? 0.28 : 0.2;
+      for (const [text, tint] of [
+        [color.operationalTealOnTint, color.operationalTeal],
+        [color.actionBlueOnTint, color.actionBlue],
+      ]) {
+        for (const background of [color.surface, color.panelTint, color.bodyBg]) {
+          expect(
+            contrastRatio(text, blend(tint, background, tintOpacity)),
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(themeOverridesByMode[mode].Tag?.textColorSuccess).toBe(
+        color.operationalTealOnTint,
+      );
+      expect(themeOverridesByMode[mode].Tag?.textColorInfo).toBe(
+        color.actionBlueOnTint,
+      );
+    },
+  );
+
+  it.each(["light", "dark"] as const)(
+    "keeps checkbox outlines and focus rings visible in the %s theme",
+    (mode) => {
+      const { color } = themeDesignTokens[mode];
+      for (const background of [color.surface, color.panelTint, color.bodyBg]) {
+        expect(contrastRatio(color.controlBorder, background)).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(color.actionBlue, background)).toBeGreaterThanOrEqual(3);
+      }
+      expect(themeOverridesByMode[mode].Checkbox?.border).toBe(
+        `1px solid ${color.controlBorder}`,
+      );
+    },
+  );
 
   it("detects the initial effective theme from stored preference or system", () => {
     window.localStorage.setItem(themeStorageKey, "dark");

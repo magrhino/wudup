@@ -270,6 +270,10 @@ code.pending-table-value {
   line-height: 1.35;
 }
 
+.retag-table-cell .n-tag__content {
+  color: inherit;
+}
+
 .retag-service-cell strong {
   color: var(--color-ink);
 }

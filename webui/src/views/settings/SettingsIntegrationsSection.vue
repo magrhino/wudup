@@ -217,6 +217,7 @@ onBeforeUnmount(clearToken);
       v-model:show="confirmVisible"
       preset="dialog"
       :title="confirmTitle"
+      :aria-label="confirmTitle"
       :positive-text="confirmAction === 'revoke' ? 'Revoke token' : 'Generate token'"
       negative-text="Cancel"
       :positive-button-props="{

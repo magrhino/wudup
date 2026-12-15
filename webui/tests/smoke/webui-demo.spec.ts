@@ -307,9 +307,10 @@ test("static demo mobile layout stays within the viewport", async ({ page }) => 
   ).toBeVisible();
   await expect(page.getByText("Retag digest pins", { exact: true })).toBeVisible();
   await expect(
-    page
-      .locator('.n-select[aria-label="Release notification message grouping"]')
-      .locator(".n-base-selection-label"),
+    page.getByRole("combobox", {
+      name: "Release notification message grouping",
+      exact: true,
+    }),
   ).toHaveAttribute(
     "aria-describedby",
     "release-notification-summary-help release-notification-per-container-help",
@@ -332,6 +333,7 @@ test("static demo mobile layout stays within the viewport", async ({ page }) => 
   await expectNoHorizontalOverflow(page, 390);
 
   for (const width of [
+    320,
     responsiveBreakpoints.compact + 1,
     responsiveBreakpoints.dataCards,
   ]) {
@@ -340,4 +342,35 @@ test("static demo mobile layout stays within the viewport", async ({ page }) => 
     await expect(page.locator(".retag-card").first()).toBeVisible();
     await expectNoHorizontalOverflow(page, width);
   }
+
+  for (const width of [
+    responsiveBreakpoints.dataCards + 1,
+    responsiveBreakpoints.appShell + 1,
+    1024,
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(demoRoute("/#/retags"));
+    await expect(page.locator(".retag-table-cell").first()).toBeVisible();
+    await expectNoHorizontalOverflow(page, width);
+  }
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(demoRoute("/#/settings"));
+  await expect(
+    page.getByRole("button", { name: "Download support bundle" }),
+  ).toBeVisible();
+  await expectNoHorizontalOverflow(page, 320);
+});
+
+test("closing a plan review returns focus to the button that opened it", async ({
+  page,
+}) => {
+  await page.goto(demoRoute("/#/pending"));
+  const review = page.getByRole("button", { name: "Review home plan" });
+  await review.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(review).toBeFocused();
 });

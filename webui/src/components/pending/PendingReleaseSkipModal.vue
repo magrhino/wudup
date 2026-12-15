@@ -100,6 +100,7 @@ function confirm(): boolean {
     :show="show"
     preset="dialog"
     :title="title"
+    :aria-label="title"
     :positive-text="`Skip ${choiceLabel}`"
     negative-text="Cancel"
     :positive-button-props="{ type: 'primary', loading }"
@@ -146,13 +147,18 @@ function confirm(): boolean {
         </template>
       </p>
 
-      <n-form-item label="What broke?" :show-feedback="false">
+      <n-form-item
+        label="What broke?"
+        :label-props="{ for: 'release-skip-reason' }"
+        :show-feedback="false"
+      >
         <n-input
           v-model:value="reason"
           type="textarea"
           :autosize="{ minRows: 2, maxRows: 4 }"
           maxlength="1024"
           placeholder="Optional. Shown again when the next release arrives."
+          :input-props="{ id: 'release-skip-reason' }"
           :disabled="loading"
         />
       </n-form-item>

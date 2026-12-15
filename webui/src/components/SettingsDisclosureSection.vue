@@ -116,7 +116,7 @@ const props = defineProps<{
 }
 
 .settings-disclosure-summary:focus-visible {
-  outline: 2px solid var(--color-border-hover);
+  outline: 2px solid var(--color-action-blue);
   outline-offset: 4px;
   border-radius: 7px;
 }

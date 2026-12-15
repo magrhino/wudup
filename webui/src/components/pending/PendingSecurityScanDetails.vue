@@ -2,8 +2,9 @@
 import { computed, ref, watch } from "vue";
 import { useClipboard } from "@vueuse/core";
 import { Copy } from "@lucide/vue";
-import { NButton, NPagination, NSelect, NTag } from "naive-ui";
+import { NButton, NPagination, NTag } from "naive-ui";
 
+import { AppSelect } from "../AppSelect";
 import type { SecurityScanFinding, SecurityScanInfo } from "../../api/client";
 import { securityScanMaintainerReport } from "../../utils/securityScans";
 import { pluralize } from "../../views/pending/utils";
@@ -404,7 +405,7 @@ async function copyReport(): Promise<void> {
     </p>
 
     <div v-if="scan.findings.length && showFindingControls" class="security-finding-controls">
-      <n-select
+      <app-select
         v-if="severityItems.length > 1"
         v-model:value="selectedSeverity"
         class="security-finding-filter"

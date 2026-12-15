@@ -7,6 +7,7 @@ import {
   type PlanSelectionRequest,
   type TagOverrideRequest,
 } from "../../api/client";
+import { useReturnFocus } from "../../composables/useReturnFocus";
 import { APPLY_UNCONFIRMED_MESSAGE, useUpdatesStore } from "../../stores/updates";
 import { readOnlyMessage } from "../../utils/readOnly";
 import { uniqueSorted } from "./pendingDisplay";
@@ -49,6 +50,7 @@ export type UsePendingPlanActionsOptions = {
 export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
   const updates = useUpdatesStore();
   const showPreflightModal = ref(false);
+  const { rememberFocus, returnFocus } = useReturnFocus();
   // Why a rebuilt plan covers fewer updates than the one first reviewed.
   const rebuildNotice = ref("");
 
@@ -126,6 +128,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
       blockedMetadataCount,
     };
     options.setUpdateIntent(intent);
+    rememberFocus();
     try {
       await updates.createPlan(
         intent.lineNumbers,
@@ -146,6 +149,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
 
   function closePreflightModal(): void {
     clearPreflight();
+    void returnFocus();
   }
 
   async function rebuildRefusedPlan(): Promise<void> {

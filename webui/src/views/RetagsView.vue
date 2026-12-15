@@ -6,10 +6,10 @@ import {
   NAlert,
   NButton,
   NInput,
-  NSelect,
   NSwitch,
 } from "naive-ui";
 
+import { AppSelect } from "../components/AppSelect";
 import type {
   RetagRuntimeState,
   RetagTargetChoice,
@@ -22,6 +22,7 @@ import RetagPlanReviewModal from "../components/retags/RetagPlanReviewModal.vue"
 import RetagSummaryPanel from "../components/retags/RetagSummaryPanel.vue";
 import RetagTargetsMobileList from "../components/retags/RetagTargetsMobileList.vue";
 import RetagTargetsTable from "../components/retags/RetagTargetsTable.vue";
+import { useReturnFocus } from "../composables/useReturnFocus";
 import { useDataCardsBreakpoint } from "../responsive";
 import { useAuthStore } from "../stores/auth";
 import { useRetagsStore } from "../stores/retags";
@@ -82,6 +83,7 @@ const statusFilter = ref<RetagFilter>("all");
 const runtimeFilter = ref<RetagRuntimeFilter>("all");
 const applyJobPanelRef = ref<PendingApplyJobPanelRef | null>(null);
 const showRetagApplyJobPanel = ref(false);
+const { rememberFocus, returnFocus } = useReturnFocus();
 const showRetagConfirmModal = ref(false);
 const showRetagPreviewModal = ref(false);
 const retagApplyError = ref("");
@@ -454,8 +456,21 @@ async function previewRetagChanges(): Promise<void> {
   if (previewDisabled.value) {
     return;
   }
+  rememberFocus();
   showRetagPreviewModal.value = true;
   await retags.createRetagPlan().catch(() => undefined);
+}
+
+function closeRetagPreview(): void {
+  showRetagPreviewModal.value = false;
+  void returnFocus();
+}
+
+function updateRetagConfirmVisible(show: boolean): void {
+  showRetagConfirmModal.value = show;
+  if (!show) {
+    void returnFocus();
+  }
 }
 
 async function onGithubLatestFallbackUpdate(enabled: boolean): Promise<void> {
@@ -477,6 +492,7 @@ function openRetagApplyConfirm(): void {
     return;
   }
   retagApplyError.value = "";
+  rememberFocus();
   showRetagConfirmModal.value = true;
 }
 
@@ -619,7 +635,7 @@ onMounted(() => {
     />
 
     <RetagConfirmModal
-      v-model:show="showRetagConfirmModal"
+      :show="showRetagConfirmModal"
       :plan="retags.retagPlan"
       :impact-label="retagConfirmImpactLabel"
       :mutation-notice="retagMutationNotice"
@@ -628,6 +644,7 @@ onMounted(() => {
       :apply-disabled="applyDisabled"
       :loading="retags.loading"
       :apply-job-active="applyJobActive"
+      @update:show="updateRetagConfirmVisible"
       @confirm="confirmRetagApply"
       @rebuild-preview="rebuildRetagPreview"
     />
@@ -644,7 +661,7 @@ onMounted(() => {
       :apply-disabled="applyDisabled"
       :loading="retags.loading"
       :apply-job-active="applyJobActive"
-      @close="showRetagPreviewModal = false"
+      @close="closeRetagPreview"
       @apply="openRetagApplyConfirmFromPreview"
     />
 
@@ -685,13 +702,13 @@ onMounted(() => {
             <Search :size="16" aria-hidden="true" />
           </template>
         </n-input>
-        <n-select
+        <app-select
           v-model:value="statusFilter"
           class="filter-control"
           :options="filterOptions"
           aria-label="Retag status filter"
         />
-        <n-select
+        <app-select
           v-model:value="runtimeFilter"
           class="filter-control"
           :options="runtimeFilterOptions"
@@ -817,11 +834,13 @@ onMounted(() => {
 <style scoped>
 .retag-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
 
 .retag-controls :deep(.n-input) {
+  flex: 1 1 240px;
   max-width: 520px;
 }
 

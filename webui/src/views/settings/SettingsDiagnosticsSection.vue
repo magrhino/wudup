@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Copy, Download, FileJson } from "@lucide/vue";
-import { NAlert, NButton, NButtonGroup } from "naive-ui";
+import { NAlert, NButton, NFlex } from "naive-ui";
 
 import { useSettingsDiagnostics } from "./useSettingsDiagnostics";
 
@@ -44,7 +44,7 @@ const {
       {{ diagnosticsError }}
     </n-alert>
     <div class="settings-action-row">
-      <n-button-group>
+      <n-flex :size="8">
         <n-button
           secondary
           type="primary"
@@ -67,7 +67,7 @@ const {
           </template>
           Copy
         </n-button>
-      </n-button-group>
+      </n-flex>
     </div>
   </section>
 </template>

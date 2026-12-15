@@ -438,6 +438,7 @@ export const naiveStubs: Record<string, Component> = {
   NSelect: {
     props: {
       disabled: Boolean,
+      menuProps: Object,
       multiple: Boolean,
       options: Array,
       value: [String, Number, Array],
@@ -449,6 +450,10 @@ export const naiveStubs: Record<string, Component> = {
           "select",
           {
             ...attrs,
+            // AppSelect names the real control itself, which a stub does not render.
+            "aria-label":
+              (props.menuProps as Record<string, unknown> | undefined)?.["aria-label"],
+            nodeProps: undefined,
             disabled: props.disabled,
             multiple: props.multiple,
             value: props.value ?? (props.multiple ? [] : ""),
