@@ -130,7 +130,16 @@ onMounted(() => {
       <div class="section-heading">
         <div>
           <h2>{{ pendingCount === undefined ? "Pending updates" : pluralize(pendingCount, "pending update") }}</h2>
-          <p class="dashboard-help">Review changes nothing. The plan checks readiness before apply.</p>
+          <p v-if="connection.status?.mutations_enabled === false" class="dashboard-help">
+            Read-only mode: you can review updates but not apply them.
+            <a
+              href="https://github.com/magrhino/wudup/blob/main/docs/wiki/webui-container.md#read-only-and-mutations"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-link"
+            >Turn on updates</a>
+          </p>
+          <p v-else class="dashboard-help">Review changes nothing. The plan checks readiness before apply.</p>
         </div>
         <RouterLink to="/pending" class="text-link">Open pending updates</RouterLink>
       </div>

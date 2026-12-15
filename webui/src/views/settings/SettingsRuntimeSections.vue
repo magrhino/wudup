@@ -44,7 +44,7 @@ const runtimeScopedEntryCount = computed(
 const configuredSecretCount = computed(
   () => secrets.value.filter((secret) => secret.configured).length,
 );
-const missingSecretCount = computed(
+const unsetSecretCount = computed(
   () => secrets.value.length - configuredSecretCount.value,
 );
 const pathRows = computed(() => settingRows(pathEntries.value));
@@ -186,7 +186,7 @@ const redactedSecretRows = computed(() => secretRows(secrets.value));
     ariaLabel="Secret settings"
     :header-tags="[
       { label: `${configuredSecretCount} configured` },
-      ...(missingSecretCount ? [{ label: `${missingSecretCount} missing` }] : []),
+      ...(unsetSecretCount ? [{ label: `${unsetSecretCount} not set` }] : []),
     ]"
     :table-headers="['Secret', 'Value', 'Status']"
     :entries="redactedSecretRows"

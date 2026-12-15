@@ -21,7 +21,7 @@ import { ExternalLink } from "@lucide/vue";
         <ExternalLink :size="15" />
       </a>
       <a
-        href="https://github.com/magrhino/wudup/blob/main/docs/examples/settings.env.example"
+        href="https://github.com/magrhino/wudup/blob/main/docs/examples/webui.env.example"
         target="_blank"
         rel="noopener noreferrer"
         class="text-link"

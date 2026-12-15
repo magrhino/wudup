@@ -3,6 +3,7 @@ import { computed, type ComputedRef, type Ref } from "vue";
 import type { PendingItem } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
 import { useUpdatesStore } from "../../stores/updates";
+import { readOnlyMessage } from "../../utils/readOnly";
 import { pluralize } from "./utils";
 
 type UsePendingRescanOptions = {
@@ -20,7 +21,7 @@ export function usePendingRescan(options: UsePendingRescanOptions) {
       return "";
     }
     if (auth.session?.mutations_enabled === false) {
-      return "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to rescan WUD.";
+      return readOnlyMessage("rescan WUD");
     }
     const status = updates.pending.wud_api;
     if (!status) {
@@ -40,7 +41,7 @@ export function usePendingRescan(options: UsePendingRescanOptions) {
   // Visible text, not a tooltip: disabled buttons cannot be focused or tapped to reveal a title.
   const wudRescanBlockedNote = computed(() => {
     if (auth.session?.mutations_enabled === false) {
-      return "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to rescan WUD, scan images, or apply updates.";
+      return readOnlyMessage("rescan WUD, scan images, or apply updates");
     }
     return wudRescanUnavailableMessage.value ? `Rescan unavailable: ${wudRescanUnavailableMessage.value}` : "";
   });

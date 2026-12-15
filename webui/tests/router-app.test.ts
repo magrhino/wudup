@@ -240,6 +240,24 @@ describe("router auth guard", () => {
     expect(router.currentRoute.value.query.claim).toBe("recovery");
   });
 
+  it("tells a first admin without a setup link where to find one", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const auth = useAuthStore();
+    auth.session = unauthenticatedSession(true);
+    auth.setupStatus = setupStatusResponse({
+      setup_required: true,
+      claim_required: true,
+    });
+    vi.spyOn(auth, "loadSetupStatus").mockResolvedValue();
+    const router = await createReadyRouter("/setup");
+    const wrapper = mountWithApp(SetupView, { pinia, router });
+    await nextTick();
+
+    expect(wrapper.text()).toContain("Open the newest setup link in the WUDup logs");
+    expect(wrapper.text()).toContain("docker compose logs wudup");
+  });
+
   it("routes first admin setup success to Settings onboarding", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);

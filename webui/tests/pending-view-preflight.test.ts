@@ -76,7 +76,7 @@ describe("pending view preflight safety", () => {
         can_apply: false,
         apply_preflight: failedApplyPreflight(
           "mutations-enabled",
-          "Set WUD_WEB_MUTATIONS_ENABLED=true on the server to apply updates.",
+          "To apply updates, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d.",
         ),
       });
     });
@@ -111,7 +111,7 @@ describe("pending view preflight safety", () => {
     );
     const modal = wrapper.find(".preflight-modal");
     expect(modal.text().split("1 failed check must be fixed before applying.")).toHaveLength(2);
-    expect(modal.text().split("Set WUD_WEB_MUTATIONS_ENABLED=true on the server to apply updates.")).toHaveLength(2);
+    expect(modal.text().split("To apply updates, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d.")).toHaveLength(2);
     expect(modal.find(".apply-readiness").text()).toContain("Read-only mode is active.");
     const summary = modal.find('[aria-label="Update review decision summary"]');
     // The services card already lists each image change, so the scope summary does not repeat it.
@@ -131,8 +131,8 @@ describe("pending view preflight safety", () => {
 
   it.each([
     { mutationsEnabled: true, code: "docker-reachable", detail: "Docker is unavailable. Check the Docker connection.", expected: "Docker is unavailable. Check the Docker connection." },
-    { mutationsEnabled: false, code: "mutations-enabled", detail: "", expected: "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to apply updates." },
-    { mutationsEnabled: false, code: "docker-reachable", detail: "Docker is unavailable.", expected: "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to apply updates." },
+    { mutationsEnabled: false, code: "mutations-enabled", detail: "", expected: "Read-only mode is active. To apply updates, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d." },
+    { mutationsEnabled: false, code: "docker-reachable", detail: "Docker is unavailable.", expected: "Read-only mode is active. To apply updates, set WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d." },
     { mutationsEnabled: true, code: "docker-reachable", detail: "", expected: "Fix the failed apply readiness check before applying updates." },
   ])("keeps one explanation and fallback guidance for $code ($mutationsEnabled, $detail)", async ({ mutationsEnabled, code, detail, expected }) => {
     const { pinia, settings, updates } = setupStores(mutationsEnabled);

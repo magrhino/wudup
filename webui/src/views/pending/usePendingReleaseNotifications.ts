@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import type { ReleaseNotificationSource } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
 import { useUpdatesStore } from "../../stores/updates";
+import { readOnlyMessage } from "../../utils/readOnly";
 
 export function usePendingReleaseNotifications() {
   const updates = useUpdatesStore();
@@ -57,7 +58,7 @@ export function usePendingReleaseNotifications() {
       return "Configure a Discord webhook in Settings or set DISCORD_WEBHOOK in the WebUI runtime.";
     }
     if (auth.session?.mutations_enabled === false) {
-      return "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to send notifications.";
+      return readOnlyMessage("send notifications");
     }
     if (!response.sendable_count) {
       if (response.skipped_count) {

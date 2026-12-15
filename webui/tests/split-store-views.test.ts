@@ -151,6 +151,21 @@ describe("DashboardView split-store coverage", () => {
     expect(wrapper.text()).toContain("Active exclusions");
   });
 
+  it.each([
+    { mutations_enabled: false, shown: true },
+    { mutations_enabled: true, shown: false },
+  ])("says when updates are read-only ($mutations_enabled)", async ({ mutations_enabled, shown }) => {
+    const { pinia, router, connection, settings, updates, runs } =
+      await setupRoute();
+    stubDashboardLoaders(connection, settings, updates, runs);
+    connection.status = statusResponse({ mutations_enabled });
+
+    const wrapper = mountWithApp(DashboardView, { pinia, router });
+    await flushPromises();
+
+    expect(wrapper.text().includes("Read-only mode: you can review updates but not apply them.")).toBe(shown);
+  });
+
   it("does not call a nonempty queue clear when its details are missing", async () => {
     const { pinia, router, connection, settings, updates, runs } =
       await setupRoute();

@@ -14,6 +14,7 @@ import type {
 } from "../../api/client";
 import { useAuthStore } from "../../stores/auth";
 import { useUpdatesStore } from "../../stores/updates";
+import { enableChangesHint, readOnlyMessage } from "../../utils/readOnly";
 import { pendingMetadataStatus } from "./pendingDisplay";
 import {
   cleanupIssueKeys,
@@ -378,7 +379,7 @@ export function usePendingPlanReviewState(
       )) {
         return "";
       }
-      return "Read-only mode is active. Set WUD_WEB_MUTATIONS_ENABLED=true on the server to apply updates.";
+      return readOnlyMessage("apply updates");
     }
     if (!updates.plan.apply_preflight.ok) {
       const failed = updates.plan.apply_preflight.checks.find(
@@ -527,7 +528,7 @@ export function usePendingPlanReviewState(
       return "";
     }
     if (check.code === "mutations-enabled" && check.status === "FAIL") {
-      return `Read-only mode is active. ${check.detail || "Set WUD_WEB_MUTATIONS_ENABLED=true on the server to apply updates."}`;
+      return `Read-only mode is active. ${check.detail || enableChangesHint("apply updates")}`;
     }
     if (
       check.code === "selected-services-matched" &&

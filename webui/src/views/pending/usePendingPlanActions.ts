@@ -8,6 +8,7 @@ import {
   type TagOverrideRequest,
 } from "../../api/client";
 import { APPLY_UNCONFIRMED_MESSAGE, useUpdatesStore } from "../../stores/updates";
+import { readOnlyMessage } from "../../utils/readOnly";
 import { uniqueSorted } from "./pendingDisplay";
 import type { ApplyJobPlanSnapshot } from "./usePendingApplyJob";
 import type {
@@ -301,7 +302,7 @@ function refusalReason({ status, message }: ApiError): string {
   }
   if (status === 403) {
     return message === "mutations are disabled"
-      ? "Read-only: set WUD_WEB_MUTATIONS_ENABLED=true on the server, then review the plan again."
+      ? `${readOnlyMessage("apply updates")} Then review the plan again.`
       : "WUDup could not verify this browser session. Reload the page, then review the plan again.";
   }
   if (status === 409) {

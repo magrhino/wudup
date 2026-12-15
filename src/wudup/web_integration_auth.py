@@ -62,7 +62,8 @@ READONLY_TOKEN_FINGERPRINT_KEY = "readonly_token.fingerprint"
 READ_METHODS = frozenset({"GET", "HEAD"})
 ENV_MANAGED_REASON = (
     f"Set by {WUD_WEB_READONLY_TOKEN_ENV} or {WUD_WEB_READONLY_TOKEN_FILE_ENV} "
-    "in container config. Change it there and restart WUDup."
+    "in container config. Change it there, then run "
+    "docker compose up -d --force-recreate wudup."
 )
 DORMANT_STORED_REASON = (
     "A token generated earlier in the WebUI is still stored and works again if "
@@ -74,9 +75,9 @@ DORMANT_STORED_CLI_REASON = (
     "`wudup web readonly-token revoke`."
 )
 MUTATIONS_DISABLED_REASON = (
-    "WebUI changes are turned off. Set WUD_WEB_MUTATIONS_ENABLED=true to "
-    f"generate a token here, or set {WUD_WEB_READONLY_TOKEN_FILE_ENV} in "
-    "container config."
+    "WebUI changes are turned off. To generate a token here, set "
+    "WUD_WEB_MUTATIONS_ENABLED=true in .env and run docker compose up -d. Or set "
+    f"{WUD_WEB_READONLY_TOKEN_FILE_ENV} in container config."
 )
 
 
