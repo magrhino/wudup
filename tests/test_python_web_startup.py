@@ -216,6 +216,40 @@ def test_static_files_are_compressed_but_api_responses_are_not(tmp_path: Path) -
 
 
 @pytest.mark.parametrize(
+    "accept_encoding,compressed",
+    [
+        ("gzip, deflate, br", True),
+        ("br;q=1.0, gzip; q=0.5", True),
+        ("gzip;q=0, identity", False),
+        ("deflate, gzip; q=0.000", False),
+        ("gzip;q=invalid", False),
+        ("br", False),
+    ],
+)
+def test_static_files_honor_gzip_quality(
+    tmp_path: Path, accept_encoding: str, compressed: bool
+) -> None:
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<!doctype html><div>spa</div>")
+    script = "export const value = 'wudup';\n" * 500
+    (static_dir / "app.js").write_text(script)
+    client = _client(
+        tmp_path,
+        {
+            "WUD_WEB_DEV_NO_AUTH": "true",
+            "WUD_WEB_STATIC_DIR": str(static_dir),
+        },
+    )
+
+    response = client.get("/app.js", headers={"Accept-Encoding": accept_encoding})
+
+    assert ("content-encoding" in response.headers) is compressed
+    assert "Accept-Encoding" in response.headers["vary"]
+    assert response.text == script
+
+
+@pytest.mark.parametrize(
     "host,family", [
         ("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6),
         ("::", socket.AF_INET6), ("192.0.2.10", socket.AF_INET),
