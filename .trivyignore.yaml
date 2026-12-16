@@ -21,3 +21,47 @@ vulnerabilities:
       uses x/net 0.60.0, and so does Compose main. Remove once the docker CLI
       image ships a compose build with the fix.
     expired_at: 2027-01-09
+  # Go security release of 2026-12-08 (Go 1.27.5, x/net 0.64.0). The newest
+  # upstream releases, docker-compose 5.8.1 (docker:29.10.2-cli) and Trivy
+  # 0.77.0, are still built with Go 1.27.4 and older x/net. Remove each path
+  # below once the Dockerfile pins an image whose binary has the fixes.
+  - id: CVE-2026-97044
+    paths: &go-1-27-4-binaries
+      - usr/local/libexec/docker/cli-plugins/docker-compose
+      - usr/local/bin/trivy
+    statement: >-
+      Denial of service only: excessive CPU use when a client converts an
+      overlong Unicode hostname. Fixed in Go 1.27.5 and x/net 0.64.0; remove
+      once docker-compose and Trivy releases ship with both.
+    expired_at: 2027-01-09
+  - id: CVE-2026-97047
+    paths: *go-1-27-4-binaries
+    statement: >-
+      Denial of service only: excessive CPU use in Go HTTP servers and reverse
+      proxies that send very many trailers. WUDup runs docker-compose and Trivy
+      as commands, not as servers. Fixed in Go 1.27.5 and x/net 0.64.0; remove
+      once docker-compose and Trivy releases ship with both.
+    expired_at: 2027-01-09
+  - id: CVE-2026-97048
+    paths: *go-1-27-4-binaries
+    statement: >-
+      Denial of service only: excessive memory use when parsing crafted
+      multipart or form headers. Fixed in Go 1.27.5; remove once docker-compose
+      and Trivy releases are built with it.
+    expired_at: 2027-01-09
+  - id: CVE-2026-97049
+    paths: *go-1-27-4-binaries
+    statement: >-
+      Denial of service only: excessive memory use when parsing crafted
+      multipart Content-Disposition headers. Fixed in Go 1.27.5; remove once
+      docker-compose and Trivy releases are built with it.
+    expired_at: 2027-01-09
+  - id: CVE-2026-97053
+    paths: *go-1-27-4-binaries
+    statement: >-
+      Information disclosure to an HTTPS proxy: needs a client configured with
+      an https:// proxy that sends both HTTP and HTTPS requests to the same
+      host. WUDup sets no proxy, so only an operator who adds an https:// proxy
+      to the container is exposed, and only to that proxy. Fixed in Go 1.27.5;
+      remove once docker-compose and Trivy releases are built with it.
+    expired_at: 2027-01-09
