@@ -62,6 +62,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
   }
 
   async function startSelectedUpdate(): Promise<void> {
+    rememberFocus();
     await startUpdateFlow({
       title: "Review selected plan",
       contextLabel: options.selectedUpdateContext.value,
@@ -70,6 +71,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
   }
 
   async function startStackUpdate(group: PendingStackGroup): Promise<void> {
+    rememberFocus();
     const fullGroup =
       options.stackGroups.value.find(
         (candidate) =>
@@ -128,7 +130,6 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
       blockedMetadataCount,
     };
     options.setUpdateIntent(intent);
-    rememberFocus();
     try {
       await updates.createPlan(
         intent.lineNumbers,
@@ -140,10 +141,13 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
     } catch {
       showPreflightModal.value = false;
       options.clearUpdateIntent();
+      void returnFocus();
       return;
     }
     if (updates.plan) {
       showPreflightModal.value = true;
+    } else {
+      void returnFocus();
     }
   }
 
@@ -169,7 +173,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
     try {
       await updates.loadPending({ freshAfterCurrent: true });
     } catch {
-      clearPreflight();
+      closePreflightModal();
       return;
     }
     const found = new Set<string>();
@@ -187,7 +191,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
       ? `WUD no longer reports a pending update for ${summarizeNames(missing)}, so the rebuilt plan leaves ${missing.length === 1 ? "it" : "them"} out.`
       : "";
     if (!selections.length) {
-      clearPreflight();
+      closePreflightModal();
       rebuildNotice.value = notice;
       return;
     }
@@ -198,7 +202,7 @@ export function usePendingPlanActions(options: UsePendingPlanActionsOptions) {
     });
     if (!updates.plan) {
       // Planning failed or nothing could be planned; the page shows why.
-      clearPreflight();
+      closePreflightModal();
       return;
     }
     rebuildNotice.value = notice;

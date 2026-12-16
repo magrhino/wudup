@@ -8,6 +8,7 @@ import { nextTick } from "vue";
 export function useReturnFocus() {
   let origin: HTMLElement | null = null;
 
+  /** Call this only when the operator opens the dialog, not when it reloads. */
   function rememberFocus(): void {
     const active = document.activeElement;
     origin =
@@ -18,8 +19,17 @@ export function useReturnFocus() {
     const target = origin;
     origin = null;
     await nextTick();
-    if (target?.isConnected) {
+    if (!target) {
+      return;
+    }
+    if (target.isConnected) {
       target.focus({ preventScroll: true });
+    }
+    if (document.activeElement !== target) {
+      // The control was removed or is now disabled, so start from the page heading.
+      document
+        .querySelector<HTMLElement>("main h1")
+        ?.focus({ preventScroll: true });
     }
   }
 
