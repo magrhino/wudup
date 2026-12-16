@@ -71,8 +71,8 @@ const AccessibleSelect = defineComponent({
 
       setAttributes(control, {
         role: "combobox",
-        "aria-label": attrs["aria-label"],
-        "aria-describedby": attrs["aria-describedby"],
+        "aria-label": attrs["aria-label"] as string | undefined,
+        "aria-describedby": attrs["aria-describedby"] as string | undefined,
         "aria-haspopup": "listbox",
         "aria-expanded": open.value,
         "aria-controls": open.value ? listboxId : undefined,
@@ -151,10 +151,10 @@ function isSet(flag: unknown): boolean {
 
 function setAttributes(
   element: HTMLElement,
-  attributes: Record<string, unknown>,
+  attributes: Record<string, string | boolean | undefined>,
 ): void {
   for (const [name, value] of Object.entries(attributes)) {
-    if (value === undefined || value === null) {
+    if (value === undefined) {
       element.removeAttribute(name);
     } else {
       element.setAttribute(name, String(value));

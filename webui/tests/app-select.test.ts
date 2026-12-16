@@ -111,6 +111,46 @@ describe("AppSelect", () => {
     expect(active.getAttribute("aria-label")).toBe("Update mode");
   });
 
+  it("marks group headings and disabled options", async () => {
+    const select = mountSelect({
+      options: [
+        { type: "group", label: "Modes", key: "modes", children: options },
+        { label: "Paused", value: "paused", disabled: true },
+      ],
+    });
+    select.focus();
+    select.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+
+    const listbox = document.getElementById(select.getAttribute("aria-controls")!)!;
+    expect(listbox.querySelector("[role='presentation']")?.textContent).toBe("Modes");
+    const rendered = [...listbox.querySelectorAll("[role='option']")];
+    expect(rendered.map((option) => option.getAttribute("aria-disabled"))).toEqual([
+      null,
+      null,
+      "true",
+    ]);
+  });
+
+  it("reports every selected option of a multiple select", async () => {
+    const select = mountSelect({ multiple: true, value: ["manual", "auto"] });
+    select.focus();
+    select.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+
+    const listbox = document.getElementById(select.getAttribute("aria-controls")!)!;
+    expect(listbox.getAttribute("aria-multiselectable")).toBe("true");
+    expect(listbox.querySelectorAll("[aria-selected='true']")).toHaveLength(2);
+  });
+
+  it("announces the loading label while options load", () => {
+    const select = mountSelect({ loading: true });
+
+    expect(
+      select.querySelector("[aria-label='loading']")?.hasAttribute("aria-hidden"),
+    ).toBe(false);
+  });
+
   it("reports a disabled select", () => {
     expect(mountSelect({ disabled: true }).getAttribute("aria-disabled")).toBe("true");
   });

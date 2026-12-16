@@ -13,6 +13,7 @@ import { createPinia, setActivePinia, type Pinia } from "pinia";
 import type { Router } from "vue-router";
 
 type MountOptions = {
+  attachTo?: HTMLElement;
   pinia?: Pinia;
   router?: Router;
 };
@@ -596,6 +597,7 @@ export function mountWithApp(component: Component, options: MountOptions = {}): 
 
   const plugins = options.router ? [pinia, options.router] : [pinia];
   return mount(component, {
+    attachTo: options.attachTo,
     global: {
       plugins,
       stubs: {
