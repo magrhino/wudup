@@ -10,10 +10,10 @@ import {
   NForm,
   NFormItem,
   NModal,
-  NSelect,
   NTag,
 } from "naive-ui";
 
+import { AppSelect } from "../components/AppSelect";
 import type {
   TagExclusionRuleRecord,
   TagExclusionScope,
@@ -235,8 +235,9 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
       </div>
       <n-form class="management-form" @submit.prevent="openSaveConfirm">
         <n-form-item label="Scope">
-          <n-select
+          <app-select
             v-model:value="exclusionForm.scope"
+            aria-label="Scope"
             :options="scopeOptions"
             :disabled="settings.loading"
           />
@@ -246,8 +247,9 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
           required
           feedback="Required. Use the repository name without a tag."
         >
-          <n-select
+          <app-select
             :value="exclusionForm.imageRepo"
+            aria-label="Image repo"
             filterable
             tag
             clearable
@@ -263,8 +265,9 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
           required
           feedback="Required for service-scoped exclusions. Use stack/service."
         >
-          <n-select
+          <app-select
             :value="exclusionForm.serviceKey"
+            aria-label="Service key"
             filterable
             tag
             clearable
@@ -279,8 +282,9 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
           required
           feedback="Required. Match the tag to exclude."
         >
-          <n-select
+          <app-select
             :value="exclusionForm.tag"
+            aria-label="Tag"
             filterable
             tag
             clearable
@@ -291,8 +295,9 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
           />
         </n-form-item>
         <n-form-item label="Status">
-          <n-select
+          <app-select
             v-model:value="exclusionForm.status"
+            aria-label="Status"
             :options="statusOptions"
             :disabled="settings.loading"
           />
@@ -322,7 +327,7 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
           <p class="eyebrow">SQLite state</p>
           <h2>{{ settings.tagExclusions.length }} tag exclusions</h2>
         </div>
-        <n-select
+        <app-select
           v-model:value="statusFilter"
           class="filter-control"
           :options="statusFilterOptions"
@@ -453,6 +458,7 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
       v-model:show="showSaveConfirm"
       preset="dialog"
       title="Save tag exclusion"
+      aria-label="Save tag exclusion"
       positive-text="Save rule"
       negative-text="Cancel"
       :positive-button-props="{ type: 'primary', loading: settings.loading }"
@@ -490,6 +496,7 @@ useRouteRefresh(() => settings.loadTagExclusions(statusFilter.value));
       v-model:show="showStatusConfirm"
       preset="dialog"
       title="Update tag exclusion"
+      aria-label="Update tag exclusion"
       positive-text="Update status"
       negative-text="Cancel"
       :positive-button-props="{ type: nextStatus === 'active' ? 'primary' : 'warning', loading: settings.loading }"

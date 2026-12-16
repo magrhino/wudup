@@ -299,6 +299,8 @@ const emit = defineEmits<{
   .retag-card :deep(.n-radio-group) {
     display: flex;
     width: 100%;
+    /* Naive sets its control height inline and sizes the labels from it. */
+    --n-height: var(--size-touch-target) !important;
   }
 
   .retag-card :deep(.n-radio-button) {

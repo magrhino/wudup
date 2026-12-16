@@ -33,6 +33,7 @@ Rules for files under `webui/`. Root `AGENTS.md` controls repo-wide safety, rele
 - Do not recreate a monolithic WebUI store or duplicate state across stores.
 - Keep components mostly presentational; route backend calls through the typed API client and owning store.
 - Keep auth/session state out of localStorage; only transient apply-job recovery may use session storage.
+- Use `AppSelect` (`src/components/AppSelect.ts`) instead of `NSelect`, and always pass `aria-label`. Name `n-input` through `input-props`, and give `preset="dialog"` modals an `aria-label`; Naive UI puts plain attributes on wrappers that never take focus.
 - Keep public demo mode fixture-backed, sanitized, and mutation-free.
 - Do not add mutation UX without matching backend CSRF/origin, read-only-mode, and audit behavior.
 - Never add dev auth bypass, fake Docker, SQLite mutation, or real backend mutation paths to the static demo.

@@ -411,7 +411,7 @@ function snapshotLineScope(
 
 .apply-job-panel:focus-visible,
 .apply-job-now:focus-visible {
-  outline: 2px solid var(--color-border-hover);
+  outline: 2px solid var(--color-action-blue);
   outline-offset: 3px;
 }
 

@@ -11,10 +11,10 @@ import {
   NFormItem,
   NInput,
   NModal,
-  NSelect,
   NTag,
 } from "naive-ui";
 
+import { AppSelect } from "../components/AppSelect";
 import type { SnoozeKind, SnoozeRecord, SnoozeState } from "../api/client";
 import { useRouteRefresh } from "../components/app/routeRefresh";
 import { useUpdateTargetOptions } from "../composables/useUpdateTargetOptions";
@@ -204,7 +204,7 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
       </div>
       <n-form class="management-form" @submit.prevent="openCreateConfirm">
         <n-form-item label="Snooze type" required>
-          <n-select
+          <app-select
             v-model:value="snoozeKind"
             :options="kindOptions"
             :disabled="settings.loading"
@@ -216,8 +216,9 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
           required
           feedback="Service to hold back. Use stack/service."
         >
-          <n-select
+          <app-select
             :value="snoozeForm.serviceKey"
+            aria-label="Service key"
             filterable
             tag
             clearable
@@ -233,8 +234,9 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
           required
           feedback="The held service is released once this service updates successfully."
         >
-          <n-select
+          <app-select
             :value="snoozeForm.waitForServiceKey"
+            aria-label="Wait for service"
             filterable
             tag
             clearable
@@ -247,19 +249,22 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
         <n-form-item
           v-else
           label="Snoozed until"
+          :label-props="{ for: 'snooze-until' }"
           required
           feedback="Use an ISO timestamp, or choose 1h, 1d, or 7d."
         >
           <n-input
             v-model:value="snoozeForm.snoozedUntil"
             placeholder="YYYY-MM-DDTHH:MM:SSZ"
+            :input-props="{ id: 'snooze-until' }"
             :disabled="settings.loading"
           />
         </n-form-item>
-        <n-form-item label="Reason">
+        <n-form-item label="Reason" :label-props="{ for: 'snooze-reason' }">
           <n-input
             v-model:value="snoozeForm.reason"
             placeholder="maintenance"
+            :input-props="{ id: 'snooze-reason' }"
             :disabled="settings.loading"
           />
         </n-form-item>
@@ -315,7 +320,7 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
           <p class="eyebrow">SQLite state</p>
           <h2>{{ settings.snoozes.length }} snoozes</h2>
         </div>
-        <n-select
+        <app-select
           v-model:value="snoozeState"
           class="filter-control"
           :options="stateOptions"
@@ -420,6 +425,7 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
       v-model:show="showCreateConfirm"
       preset="dialog"
       title="Create snooze"
+      aria-label="Create snooze"
       positive-text="Create snooze"
       negative-text="Cancel"
       :positive-button-props="{ type: 'primary', loading: settings.loading }"
@@ -456,6 +462,7 @@ useRouteRefresh(() => settings.loadSnoozes(snoozeState.value));
       v-model:show="showDeleteConfirm"
       preset="dialog"
       :title="deleteIsReleaseSkip ? 'Delete release skip' : 'Delete snooze'"
+      :aria-label="deleteIsReleaseSkip ? 'Delete release skip' : 'Delete snooze'"
       :positive-text="deleteIsReleaseSkip ? 'Delete skip' : 'Delete'"
       negative-text="Cancel"
       :positive-button-props="{ type: 'error', loading: settings.loading }"

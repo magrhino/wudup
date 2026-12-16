@@ -227,6 +227,13 @@
   font-style: normal;
 }
 
+/* Row text color stops at tags and buttons, which set their own. */
+.list-row .n-tag__content,
+.list-row .n-button__icon,
+.list-row .n-button__content {
+  color: inherit;
+}
+
 .clear-queue-state {
   align-content: center;
   gap: 8px;
@@ -328,7 +335,7 @@
   margin: 0;
 }
 
-.mobile-card dl div {
+.mobile-card dl > div {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
   gap: 8px;

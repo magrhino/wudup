@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Component } from "vue";
+import { ref, type Component } from "vue";
 import { LogOut, RefreshCw } from "@lucide/vue";
 import { NButton, NFlex } from "naive-ui";
 
@@ -15,12 +15,18 @@ defineEmits<{
   refresh: [];
   logout: [];
 }>();
+
+const titleRef = ref<HTMLElement | null>(null);
+
+defineExpose({
+  focusTitle: () => titleRef.value?.focus({ preventScroll: true }),
+});
 </script>
 
 <template>
   <header class="topbar">
     <div>
-      <h1>{{ title }}</h1>
+      <h1 ref="titleRef" tabindex="-1">{{ title }}</h1>
     </div>
     <n-flex class="topbar-actions" align="center" :size="8">
       <n-button
@@ -70,6 +76,15 @@ defineEmits<{
   font-size: var(--text-title-size);
   font-weight: 700;
   line-height: 1.2;
+}
+
+.topbar h1:focus {
+  outline: none;
+}
+
+.topbar h1:focus-visible {
+  outline: 2px solid var(--color-action-blue);
+  outline-offset: 4px;
 }
 
 @media (--wud-app-shell) {

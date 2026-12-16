@@ -87,6 +87,22 @@ body .n-switch:focus-within {
   outline-offset: 2px;
 }
 
+/* Naive paints secondary buttons with their own color over a tint of it, and sets
+   the color inline, so the readable shade has to override it here. */
+body .n-button--secondary.n-button--primary-type {
+  --n-text-color: var(--color-operational-teal-on-tint) !important;
+  --n-text-color-hover: var(--color-operational-teal-on-tint) !important;
+  --n-text-color-focus: var(--color-operational-teal-on-tint) !important;
+  --n-text-color-pressed: var(--color-operational-teal-on-tint) !important;
+}
+
+body .n-button--secondary.n-button--info-type {
+  --n-text-color: var(--color-action-blue-on-tint) !important;
+  --n-text-color-hover: var(--color-action-blue-on-tint) !important;
+  --n-text-color-focus: var(--color-action-blue-on-tint) !important;
+  --n-text-color-pressed: var(--color-action-blue-on-tint) !important;
+}
+
 .empty-state {
   display: grid;
   place-items: center;

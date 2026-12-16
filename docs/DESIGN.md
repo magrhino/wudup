@@ -14,10 +14,13 @@ colors:
   dark-border: "#31444b"
   border-subtle: "#e6ecef"
   border-hover: "#86b7dd"
+  control-border: "#78898f"
   panel-tint: "#f9fbfc"
   table-head: "#f0f5f6"
   action-blue: "#0f6fbd"
+  action-blue-on-tint: "#0b4e84"
   operational-teal: "#137a63"
+  operational-teal-on-tint: "#0c5748"
   warning: "#663c00"
   warning-bg: "#fff1d6"
   error: "#b42318"
@@ -160,6 +163,7 @@ The palette is a restrained product palette: cool neutrals carry the surface, da
 ### Primary
 - **Operational Teal**: Icon and state accent for update-related affordances. Use it sparingly for positive operational cues and never as page decoration.
 - **Action Blue**: Link and command color. Use for navigational text links, hover borders, and explicit user actions that need to stand apart from passive data.
+- **On-tint Teal and Blue**: Text on a tint of the same hue, such as secondary buttons and success or info tags. The base accents fall below 4.5:1 there.
 
 ### Semantic
 - **Warning**: Amber/brown foreground and pale amber background for cautionary diagnostic, readiness, and policy states.
@@ -176,7 +180,8 @@ The palette is a restrained product palette: cool neutrals carry the surface, da
 - **Muted Slate**: Secondary text, table headings, metadata, empty-state text, and definition labels.
 - **Panel Border**: Primary 1px panel and table border.
 - **Subtle Divider**: Inner row borders and low-emphasis card borders.
-- **Hover Border**: Interactive row and shortcut hover border.
+- **Hover Border**: Interactive row and shortcut hover border. Too pale for focus rings; those use Action Blue.
+- **Control Border**: Unchecked checkbox outline, at least 3:1 on every panel surface.
 - **Soft Panel Tint**: Shortcut and plan-action background.
 - **Table Header Tint**: Management table header background.
 - **Log Charcoal**: Log viewer background.

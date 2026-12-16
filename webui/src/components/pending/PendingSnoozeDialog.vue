@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { NAlert, NFormItem, NInput, NModal, NSelect } from "naive-ui";
+import { NAlert, NFormItem, NInput, NModal } from "naive-ui";
 
+import { AppSelect } from "../AppSelect";
 import { ApiTimeoutError } from "../../api/client";
 import { useSettingsStore } from "../../stores/settings";
 import { errorMessage } from "../../stores/storeState";
@@ -150,6 +151,7 @@ async function confirmSnooze(): Promise<boolean> {
     :show="target !== null"
     preset="dialog"
     title="Snooze update"
+    aria-label="Snooze update"
     positive-text="Snooze"
     negative-text="Cancel"
     :closable="!saving"
@@ -177,7 +179,7 @@ async function confirmSnooze(): Promise<boolean> {
         <code :title="groupedItemTarget(target.item)">{{ changeLabels.target }}</code>
       </p>
       <n-form-item label="Snooze for" :show-feedback="false">
-        <n-select
+        <app-select
           v-model:value="durationHours"
           :options="durationOptions"
           :disabled="saving"
@@ -196,7 +198,7 @@ async function confirmSnooze(): Promise<boolean> {
           :disabled="saving"
           :maxlength="reasonMaxLength"
           placeholder="Optional"
-          aria-label="Snooze reason"
+          :input-props="{ 'aria-label': 'Snooze reason' }"
         />
       </n-form-item>
       <p class="pending-snooze-note">

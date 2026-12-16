@@ -12,11 +12,11 @@ import {
   NInput,
   NInputNumber,
   NModal,
-  NSelect,
   NSwitch,
   NTag,
 } from "naive-ui";
 
+import { AppSelect } from "../components/AppSelect";
 import { useRouteRefresh } from "../components/app/routeRefresh";
 import type {
   AutoUpdateDay,
@@ -245,8 +245,9 @@ useRouteRefresh(() => settings.loadServicePolicies());
           required
           feedback="Required to save a policy. Use stack/service."
         >
-          <n-select
+          <app-select
             :value="policyForm.serviceKey"
+            aria-label="Service key"
             filterable
             tag
             clearable
@@ -257,29 +258,37 @@ useRouteRefresh(() => settings.loadServicePolicies());
           />
         </n-form-item>
         <n-form-item label="Update mode">
-          <n-select
+          <app-select
             v-model:value="policyForm.updateMode"
+            aria-label="Update mode"
             :options="updateModeOptions"
             :disabled="settings.loading"
           />
         </n-form-item>
         <n-form-item label="Auto update">
-          <n-switch v-model:value="policyForm.autoUpdate" :disabled="settings.loading" />
+          <n-switch
+            v-model:value="policyForm.autoUpdate"
+            :disabled="settings.loading"
+            aria-label="Auto update"
+          />
         </n-form-item>
         <n-form-item
           :label="`Update time (${timezoneLabel})`"
+          :label-props="{ for: 'policy-update-time' }"
           :feedback="scheduleFeedback"
         >
           <n-input
             v-model:value="policyForm.autoUpdateTime"
             placeholder="09:30"
+            :input-props="{ id: 'policy-update-time' }"
             :maxlength="5"
             :disabled="settings.loading"
           />
         </n-form-item>
         <n-form-item label="Update days">
-          <n-select
+          <app-select
             v-model:value="policyForm.autoUpdateDays"
+            aria-label="Update days"
             multiple
             :options="weekdayOptions"
             :disabled="settings.loading"
@@ -287,6 +296,7 @@ useRouteRefresh(() => settings.loadServicePolicies());
         </n-form-item>
         <n-form-item
           label="Default snooze seconds"
+          :label-props="{ for: 'policy-snooze-seconds' }"
           feedback="Optional. Leave empty for no default snooze."
         >
           <n-input-number
@@ -294,6 +304,7 @@ useRouteRefresh(() => settings.loadServicePolicies());
             clearable
             :min="0"
             :show-button="false"
+            :input-props="{ id: 'policy-snooze-seconds' }"
             :disabled="settings.loading"
           />
         </n-form-item>
@@ -434,6 +445,7 @@ useRouteRefresh(() => settings.loadServicePolicies());
       v-model:show="showSaveConfirm"
       preset="dialog"
       title="Save service policy"
+      aria-label="Save service policy"
       positive-text="Save policy"
       negative-text="Cancel"
       :positive-button-props="{ type: 'primary', loading: settings.loading }"
@@ -467,6 +479,7 @@ useRouteRefresh(() => settings.loadServicePolicies());
       v-model:show="showDeleteConfirm"
       preset="dialog"
       title="Delete service policy"
+      aria-label="Delete service policy"
       positive-text="Delete"
       negative-text="Cancel"
       :positive-button-props="{ type: 'error', loading: settings.loading }"

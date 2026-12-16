@@ -111,9 +111,9 @@ function createAppStores(mutationsEnabled = false): AppStores {
   };
 }
 
-async function mountAppAt(stores: AppStores, path = "/") {
+async function mountAppAt(stores: AppStores, path = "/", attachTo?: HTMLElement) {
   const router = await createReadyRouter(path);
-  const wrapper = mountWithApp(App, { pinia: stores.pinia, router });
+  const wrapper = mountWithApp(App, { pinia: stores.pinia, router, attachTo });
   return { router, wrapper };
 }
 
@@ -198,6 +198,35 @@ function primePinnedSelfUpdate(stores: AppStores): void {
 describe("router auth guard", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+  });
+
+  it("names the browser tab after the current page", async () => {
+    const { pinia } = createAppStores();
+    setActivePinia(pinia);
+    const router = await createReadyRouter("/retags");
+    expect(document.title).toBe("Retags - WUDup");
+
+    await router.push("/settings");
+    expect(document.title).toBe("Settings - WUDup");
+  });
+
+  it("moves focus to the heading on a page change, not on load or a query change", async () => {
+    const stores = createAppStores();
+    stubAppShellLoads(stores);
+    const { router, wrapper } = await mountAppAt(stores, "/runs", document.body);
+    await flushPromises();
+    const heading = wrapper.get("h1").element;
+    expect(document.activeElement).not.toBe(heading);
+
+    await router.push({ path: "/runs", query: { tab: "audit" } });
+    await flushPromises();
+    expect(document.activeElement).not.toBe(heading);
+
+    await router.push("/snoozes");
+    await flushPromises();
+    expect(heading.textContent).toBe("Snoozes");
+    expect(document.activeElement).toBe(heading);
+    wrapper.unmount();
   });
 
   it("routes setup-required users to setup", async () => {

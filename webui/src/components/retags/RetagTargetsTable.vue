@@ -59,11 +59,13 @@ const emit = defineEmits<{
   "target-tag-update": [item: RetagTargetItem, tag: string];
 }>();
 
+// Minimum widths add up to the 1140px the table gets in a 1440px window, so every
+// column, including the target tag field, shows without scrolling there.
 const columns = computed<DataTableColumns<RetagTargetItem>>(() => [
   {
     title: "Service",
     key: "service_key",
-    minWidth: 190,
+    minWidth: 160,
     render: (row) =>
       h("div", { class: "retag-table-cell retag-service-cell" }, [
         h("strong", row.service_key),
@@ -86,7 +88,7 @@ const columns = computed<DataTableColumns<RetagTargetItem>>(() => [
   {
     title: "Choice",
     key: "choices",
-    minWidth: 190,
+    minWidth: 165,
     render: (row) => {
       const disabledReason = retagChoiceDisabledReason(
         row,
@@ -184,7 +186,7 @@ const columns = computed<DataTableColumns<RetagTargetItem>>(() => [
   {
     title: "Current image",
     key: "image",
-    minWidth: 230,
+    minWidth: 175,
     render: (row) =>
       h("div", { class: "retag-table-cell" }, [
         h("code", { class: "pending-table-value", title: row.image }, row.image),
@@ -194,7 +196,7 @@ const columns = computed<DataTableColumns<RetagTargetItem>>(() => [
   {
     title: "Tracking",
     key: "tracking_tag",
-    minWidth: 160,
+    minWidth: 140,
     render: (row) =>
       h("div", { class: "retag-table-cell" }, [
         h(
@@ -208,7 +210,7 @@ const columns = computed<DataTableColumns<RetagTargetItem>>(() => [
   {
     title: "Candidate",
     key: "proposed_tag",
-    minWidth: 220,
+    minWidth: 175,
     render: (row) => {
       const candidateText = candidateLabel(row);
       return h("div", { class: "retag-table-cell" }, [
@@ -246,7 +248,7 @@ const columns = computed<DataTableColumns<RetagTargetItem>>(() => [
   {
     title: "Target tag",
     key: "target_tag",
-    minWidth: 180,
+    minWidth: 145,
     render: (row) => {
       const error =
         retagChoice(row, props.choices, props.targetTags) === "switch-to-concrete"
@@ -279,7 +281,7 @@ const columns = computed<DataTableColumns<RetagTargetItem>>(() => [
   {
     title: "Evidence",
     key: "digest_provenance",
-    minWidth: 230,
+    minWidth: 180,
     render: (row) => {
       const display = digestProvenanceDisplay(row.digest_provenance);
       return h("div", { class: "retag-table-cell" }, [

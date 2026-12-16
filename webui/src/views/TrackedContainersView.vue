@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { AlertTriangle, CircleCheck, RefreshCw, Search } from "@lucide/vue";
-import { NAlert, NButton, NCheckbox, NInput, NSelect, NTag } from "naive-ui";
+import { NAlert, NButton, NCheckbox, NInput, NTag } from "naive-ui";
 import { RouterLink, useRoute } from "vue-router";
 
+import { AppSelect } from "../components/AppSelect";
 import type { TrackedContainerItem } from "../api/client";
 import { useRouteRefresh } from "../components/app/routeRefresh";
 import { prefersReducedMotion } from "../responsive";
@@ -363,7 +364,7 @@ async function apply(): Promise<void> {
         <n-input v-model:value="search" clearable placeholder="Search stack, service, image, or tag" :input-props="{ 'aria-label': 'Search tracked containers' }">
           <template #prefix><Search :size="16" aria-hidden="true" /></template>
         </n-input>
-        <n-select v-model:value="filter" :options="filterOptions" aria-label="Tracking filter" />
+        <app-select v-model:value="filter" :options="filterOptions" aria-label="Tracking filter" />
       </div>
 
       <div v-if="tracking.loading && !tracking.inventory" class="tracked-empty" aria-live="polite">Loading Compose services and WUD observations…</div>

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { RotateCcw, Save } from "@lucide/vue";
-import { NAlert, NButton, NFlex, NInput, NSelect } from "naive-ui";
+import { NAlert, NButton, NFlex, NInput } from "naive-ui";
 
-import { vSettingsSelectLoadingState } from "./settingsDom";
+import { AppSelect } from "../../components/AppSelect";
 import { useManagedPreferences } from "./useManagedPreferences";
 
 defineProps<{
@@ -91,10 +91,7 @@ const {
             <p>Display defaults and first-run interface state.</p>
           </div>
           <div class="settings-preference-list">
-            <div
-              v-settings-select-loading-state
-              class="settings-preference-row"
-            >
+            <div class="settings-preference-row">
               <div>
                 <strong class="wrap-anywhere">Theme preference</strong>
                 <span class="wrap-anywhere">
@@ -102,17 +99,14 @@ const {
                   {{ managedSourceLabel(themePreferenceEntry) }}
                 </span>
               </div>
-              <n-select
+              <app-select
                 v-model:value="themePreferenceValue"
                 :options="themePreferenceOptions"
                 :disabled="preferenceControlsDisabled"
                 aria-label="Theme preference"
               />
             </div>
-            <div
-              v-settings-select-loading-state
-              class="settings-preference-row"
-            >
+            <div class="settings-preference-row">
               <div>
                 <strong class="wrap-anywhere">Sidebar counts</strong>
                 <span class="wrap-anywhere">
@@ -124,7 +118,7 @@ const {
                   {{ managedSourceLabel(sidebarBadgesEntry) }}
                 </span>
               </div>
-              <n-select
+              <app-select
                 v-model:value="sidebarBadgesValue"
                 :options="sidebarBadgesOptions"
                 :disabled="preferenceControlsDisabled"
@@ -155,7 +149,7 @@ const {
                   :autosize="{ minRows: 2, maxRows: 4 }"
                   :disabled="preferenceControlsDisabled || !composeIgnorePathsEditable"
                   placeholder="old, archive/disabled"
-                  aria-label="Compose ignore paths"
+                  :input-props="{ 'aria-label': 'Compose ignore paths' }"
                 />
                 <n-alert
                   v-if="composeIgnorePathsEntry?.disabled_reason"
@@ -179,11 +173,8 @@ const {
                   {{ managedSourceLabel(digestPinUpdatesEntry) }}
                 </span>
               </div>
-              <div
-                v-settings-select-loading-state
-                class="settings-preference-controls"
-              >
-                <n-select
+              <div class="settings-preference-controls">
+                <app-select
                   v-model:value="digestPinUpdatesValue"
                   :options="digestPinUpdatesOptions"
                   :disabled="preferenceControlsDisabled || !digestPinUpdatesEditable"
@@ -211,11 +202,8 @@ const {
                   {{ managedSourceLabel(retagDigestPinsEntry) }}
                 </span>
               </div>
-              <div
-                v-settings-select-loading-state
-                class="settings-preference-controls"
-              >
-                <n-select
+              <div class="settings-preference-controls">
+                <app-select
                   v-model:value="retagDigestPinsValue"
                   :options="retagDigestPinsOptions"
                   :disabled="preferenceControlsDisabled || !retagDigestPinsEditable"
@@ -240,11 +228,8 @@ const {
                   {{ managedSourceLabel(onboardingChecklistEntry) }}
                 </span>
               </div>
-              <div
-                v-settings-select-loading-state
-                class="settings-preference-controls"
-              >
-                <n-select
+              <div class="settings-preference-controls">
+                <app-select
                   v-model:value="onboardingChecklistValue"
                   :options="onboardingChecklistOptions"
                   :disabled="preferenceControlsDisabled"

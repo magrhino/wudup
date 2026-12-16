@@ -183,6 +183,72 @@ def test_static_spa_mount_serves_index_when_configured(tmp_path: Path) -> None:
     assert "spa" in response.text
 
 
+def test_static_files_are_compressed_but_api_responses_are_not(tmp_path: Path) -> None:
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<!doctype html><div>spa</div>")
+    script = "export const value = 'wudup';\n" * 500
+    (static_dir / "app.js").write_text(script)
+    client = _client(
+        tmp_path,
+        {
+            "WUD_WEB_DEV_NO_AUTH": "true",
+            "WUD_WEB_STATIC_DIR": str(static_dir),
+        },
+    )
+    gzip = {"Accept-Encoding": "gzip"}
+
+    compressed = client.get("/app.js", headers=gzip)
+    plain = client.get("/app.js", headers={"Accept-Encoding": "identity"})
+    unchanged = client.get(
+        "/app.js", headers={**gzip, "If-None-Match": compressed.headers["etag"]}
+    )
+    api = client.get("/api/v1/settings", headers=gzip)
+
+    assert compressed.headers["content-encoding"] == "gzip"
+    assert "Accept-Encoding" in compressed.headers["vary"]
+    assert compressed.text == plain.text == script
+    assert "content-encoding" not in plain.headers
+    assert unchanged.status_code == 304
+    assert api.status_code == 200
+    assert len(api.content) > 1024
+    assert "content-encoding" not in api.headers
+
+
+@pytest.mark.parametrize(
+    "accept_encoding,compressed",
+    [
+        ("gzip, deflate, br", True),
+        ("br;q=1.0, gzip; q=0.5", True),
+        ("gzip;q=0, identity", False),
+        ("deflate, gzip; q=0.000", False),
+        ("gzip;q=invalid", False),
+        ("br", False),
+    ],
+)
+def test_static_files_honor_gzip_quality(
+    tmp_path: Path, accept_encoding: str, compressed: bool
+) -> None:
+    static_dir = tmp_path / "static"
+    static_dir.mkdir()
+    (static_dir / "index.html").write_text("<!doctype html><div>spa</div>")
+    script = "export const value = 'wudup';\n" * 500
+    (static_dir / "app.js").write_text(script)
+    client = _client(
+        tmp_path,
+        {
+            "WUD_WEB_DEV_NO_AUTH": "true",
+            "WUD_WEB_STATIC_DIR": str(static_dir),
+        },
+    )
+
+    response = client.get("/app.js", headers={"Accept-Encoding": accept_encoding})
+
+    assert ("content-encoding" in response.headers) is compressed
+    assert "Accept-Encoding" in response.headers["vary"]
+    assert response.text == script
+
+
 @pytest.mark.parametrize(
     "host,family", [
         ("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6),

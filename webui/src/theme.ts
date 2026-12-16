@@ -46,14 +46,17 @@ type ThemeTokens = {
     borderSubtle: string;
     borderDashed: string;
     borderHover: string;
+    controlBorder: string;
     panelTint: string;
     tableHead: string;
     actionBlue: string;
     actionBlueHover: string;
     actionBluePressed: string;
+    actionBlueOnTint: string;
     operationalTeal: string;
     operationalTealHover: string;
     operationalTealPressed: string;
+    operationalTealOnTint: string;
     warningFg: string;
     warningBg: string;
     warningHover: string;
@@ -90,14 +93,17 @@ const lightDesignTokens: ThemeTokens = {
     borderSubtle: "#e6ecef",
     borderDashed: "#cbd8dd",
     borderHover: "#86b7dd",
+    controlBorder: "#78898f",
     panelTint: "#f9fbfc",
     tableHead: "#f0f5f6",
     actionBlue: "#0f6fbd",
     actionBlueHover: "#0d5f9f",
     actionBluePressed: "#0b4e84",
+    actionBlueOnTint: "#0b4e84",
     operationalTeal: "#137a63",
     operationalTealHover: "#106a58",
     operationalTealPressed: "#0c5748",
+    operationalTealOnTint: "#0c5748",
     warningFg: "#663c00",
     warningBg: "#fff1d6",
     warningHover: "#824d00",
@@ -134,14 +140,17 @@ const darkDesignTokens: ThemeTokens = {
     borderSubtle: "#26383f",
     borderDashed: "#3a5159",
     borderHover: "#5d9dc9",
+    controlBorder: "#647a82",
     panelTint: "#111c20",
     tableHead: "#1c2b31",
     actionBlue: "#72bdf0",
     actionBlueHover: "#8fcdf6",
     actionBluePressed: "#4fa6df",
+    actionBlueOnTint: "#72bdf0",
     operationalTeal: "#58c5a6",
     operationalTealHover: "#73d7bb",
     operationalTealPressed: "#39ab8d",
+    operationalTealOnTint: "#58c5a6",
     warningFg: "#ffe0a3",
     warningBg: "#38280e",
     warningHover: "#fff0c7",
@@ -189,9 +198,11 @@ function cssVariablesFor(tokens: ThemeTokens): Record<string, string> {
     "--color-action-blue": tokens.color.actionBlue,
     "--color-action-blue-hover": tokens.color.actionBlueHover,
     "--color-action-blue-pressed": tokens.color.actionBluePressed,
+    "--color-action-blue-on-tint": tokens.color.actionBlueOnTint,
     "--color-operational-teal": tokens.color.operationalTeal,
     "--color-operational-teal-hover": tokens.color.operationalTealHover,
     "--color-operational-teal-pressed": tokens.color.operationalTealPressed,
+    "--color-operational-teal-on-tint": tokens.color.operationalTealOnTint,
     "--color-warning-fg": tokens.color.warningFg,
     "--color-warning-bg": tokens.color.warningBg,
     "--color-warning-hover": tokens.color.warningHover,
@@ -257,7 +268,13 @@ function themeOverridesFor(tokens: ThemeTokens): GlobalThemeOverrides {
       borderRadius: "7px",
       borderRadiusSmall: "7px",
     },
+    Checkbox: {
+      border: `1px solid ${tokens.color.controlBorder}`,
+    },
     Tag: {
+      // Info and success tags sit on a tint of their own hue.
+      textColorInfo: tokens.color.actionBlueOnTint,
+      textColorSuccess: tokens.color.operationalTealOnTint,
       // Naive Tag color* slots are backgrounds; text/border slots use foreground tokens.
       borderWarning: `1px solid ${tokens.color.warningFg}`,
       colorBorderedWarning: tokens.color.warningBg,

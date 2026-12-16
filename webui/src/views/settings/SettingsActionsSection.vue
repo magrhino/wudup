@@ -133,6 +133,7 @@ const {
       v-model:show="restartDialogVisible"
       preset="dialog"
       title="Restart WebUI container"
+      aria-label="Restart WebUI container"
       positive-text="Restart container"
       negative-text="Cancel"
       :positive-button-props="{

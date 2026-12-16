@@ -307,9 +307,10 @@ test("static demo mobile layout stays within the viewport", async ({ page }) => 
   ).toBeVisible();
   await expect(page.getByText("Retag digest pins", { exact: true })).toBeVisible();
   await expect(
-    page
-      .locator('.n-select[aria-label="Release notification message grouping"]')
-      .locator(".n-base-selection-label"),
+    page.getByRole("combobox", {
+      name: "Release notification message grouping",
+      exact: true,
+    }),
   ).toHaveAttribute(
     "aria-describedby",
     "release-notification-summary-help release-notification-per-container-help",
@@ -332,6 +333,7 @@ test("static demo mobile layout stays within the viewport", async ({ page }) => 
   await expectNoHorizontalOverflow(page, 390);
 
   for (const width of [
+    320,
     responsiveBreakpoints.compact + 1,
     responsiveBreakpoints.dataCards,
   ]) {
@@ -340,4 +342,74 @@ test("static demo mobile layout stays within the viewport", async ({ page }) => 
     await expect(page.locator(".retag-card").first()).toBeVisible();
     await expectNoHorizontalOverflow(page, width);
   }
+
+  for (const width of [
+    responsiveBreakpoints.dataCards + 1,
+    responsiveBreakpoints.appShell + 1,
+    1024,
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(demoRoute("/#/retags"));
+    await expect(page.locator(".retag-table-cell").first()).toBeVisible();
+    await expectNoHorizontalOverflow(page, width);
+  }
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(demoRoute("/#/settings"));
+  await expect(
+    page.getByRole("button", { name: "Download support bundle" }),
+  ).toBeVisible();
+  await expectNoHorizontalOverflow(page, 320);
+});
+
+test("navigation bar keeps its height when a page is shorter than the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  for (const path of ["/#/audit", "/#/runs", "/#/containers"]) {
+    await page.goto(demoRoute(path));
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const bar = await page.locator(".sidebar").boundingBox();
+    const main = await page.locator(".main-panel").boundingBox();
+    // One row of touch targets plus the bar's padding.
+    expect(bar?.height).toBeLessThanOrEqual(touchTargetSizePx + 24);
+    expect(main?.y).toBe(bar?.height);
+  }
+});
+
+test("changing pages updates the browser title and moves focus to the new heading", async ({
+  page,
+}) => {
+  await page.goto(demoRoute("/#/"));
+  await expect(page).toHaveTitle("Dashboard - WUDup");
+  await page.getByRole("link", { name: "Open pending updates" }).focus();
+  await page.keyboard.press("Enter");
+
+  const heading = page.getByRole("heading", { name: "Pending updates", level: 1 });
+  await expect(page).toHaveTitle("Pending updates - WUDup");
+  await expect(page.getByText("8 pending updates")).toBeVisible();
+  await expect(heading).toBeFocused();
+});
+
+test("retag table shows every column in a 1440px window", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(demoRoute("/#/retags"));
+  const table = page.locator(".n-data-table .n-scrollbar-container").first();
+  await expect(page.getByLabel("Target tag for media/wudup")).toBeVisible();
+  expect(
+    await table.evaluate((element) => element.scrollWidth - element.clientWidth),
+  ).toBeLessThanOrEqual(0);
+});
+
+test("closing a plan review returns focus to the button that opened it", async ({
+  page,
+}) => {
+  await page.goto(demoRoute("/#/pending"));
+  const review = page.getByRole("button", { name: "Review home plan" });
+  await review.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(review).toBeFocused();
 });

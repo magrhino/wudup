@@ -42,6 +42,7 @@ defineEmits<{
     :show="show"
     preset="dialog"
     title="Update WUDup"
+    aria-label="Update WUDup"
     :positive-text="actionLabel"
     negative-text="Cancel"
     :positive-button-props="{

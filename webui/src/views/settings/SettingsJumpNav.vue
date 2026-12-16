@@ -131,7 +131,7 @@ import { SETTINGS_NAV_GROUPS } from "./settingsDisplay";
 }
 
 .settings-map-link:focus-visible {
-  outline: 2px solid var(--color-border-hover);
+  outline: 2px solid var(--color-action-blue);
   outline-offset: 2px;
 }
 
