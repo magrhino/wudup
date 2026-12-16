@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises } from "@vue/test-utils";
-import { computed, ref } from "vue";
+import { computed, effectScope, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PlanSelectionRequest } from "../src/api/types";
@@ -145,6 +145,21 @@ describe("focus around a plan review", () => {
     expect(document.activeElement).toBe(button("review"));
   });
 
+  it("closes the review and returns focus when the rebuilt plan fails", async () => {
+    const { actions, createPlan, rebuild, review, updates } = setup();
+    await review();
+    createPlan.mockImplementation(async () => {
+      dropFocus();
+      updates.plan = null;
+      throw new Error("plan failed");
+    });
+
+    await rebuild();
+
+    expect(actions.showPreflightModal.value).toBe(false);
+    expect(document.activeElement).toBe(button("review"));
+  });
+
   it("moves to the page heading when the rebuild removes the review button", async () => {
     const { actions, items, loadPending, rebuild, review } = setup();
     await review();
@@ -169,6 +184,35 @@ describe("focus around a plan review", () => {
     await flushPromises();
 
     expect(document.activeElement).toBe(document.querySelector("h1"));
+  });
+
+  it("leaves focus alone when the plan fails after the operator left the page", async () => {
+    const scope = effectScope();
+    const { createPlan, review } = scope.run(setup)!;
+    createPlan.mockImplementation(async () => {
+      scope.stop();
+      button("review").remove();
+      button("rebuild").focus();
+      throw new Error("plan failed");
+    });
+
+    await review();
+
+    expect(document.activeElement).toBe(button("rebuild"));
+  });
+
+  it("leaves focus alone when the page closes while focus is returning", async () => {
+    const scope = effectScope();
+    const { rememberFocus, returnFocus } = scope.run(useReturnFocus)!;
+    button("review").focus();
+    rememberFocus();
+    button("rebuild").focus();
+
+    const returning = returnFocus();
+    scope.stop();
+    await returning;
+
+    expect(document.activeElement).toBe(button("rebuild"));
   });
 
   it("leaves focus alone when nothing was remembered", async () => {

@@ -1,4 +1,4 @@
-import { nextTick } from "vue";
+import { nextTick, onScopeDispose } from "vue";
 
 /**
  * Returns focus to the control that opened a dialog. Use it when that control is
@@ -7,6 +7,14 @@ import { nextTick } from "vue";
  */
 export function useReturnFocus() {
   let origin: HTMLElement | null = null;
+  let disposed = false;
+
+  // A request can finish after the operator has left the page. Focus then belongs
+  // to the new page, so leave it alone.
+  onScopeDispose(() => {
+    disposed = true;
+    origin = null;
+  }, true);
 
   /** Call this only when the operator opens the dialog, not when it reloads. */
   function rememberFocus(): void {
@@ -19,7 +27,7 @@ export function useReturnFocus() {
     const target = origin;
     origin = null;
     await nextTick();
-    if (!target) {
+    if (!target || disposed) {
       return;
     }
     if (target.isConnected) {
