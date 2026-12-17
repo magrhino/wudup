@@ -80,7 +80,7 @@ def fetcher(cve_record=None, exploited=(), tags=None):
     def fetch(url: str) -> Any:
         if url == fix.KEV_URL:
             return {"vulnerabilities": listed}
-        if "hub.docker.com" in url:
+        if url.startswith("https://hub.docker.com/"):
             return {"results": (tags or {})["docker" if "library/docker" in url else "trivy"]}
         return cve_record or record()
 
@@ -463,6 +463,20 @@ def test_claude_job_has_no_tools_and_no_github_token() -> None:
     assert secrets.pop("justify") == {"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
     assert secrets.pop("publish") == {"IMAGE_SCAN_FIX_APP_PRIVATE_KEY"}
     assert not any(secrets.values())
+
+
+def test_every_job_runs_only_code_from_main() -> None:
+    for name, job in workflow()[0]["jobs"].items():
+        refs = [step["with"]["ref"] for step in job["steps"] if "actions/checkout@" in step.get("uses", "")]
+        assert refs == ["${{ github.sha }}"], name
+        assert "workflow_run.head_repository.full_name == github.repository" in job["if"], name
+
+
+def test_claude_install_runs_only_its_own_script() -> None:
+    steps = {step["name"]: step for step in workflow()[0]["jobs"]["justify"]["steps"]}
+    script = steps["Install Claude Code"]["run"]
+    assert "npm install --global --ignore-scripts " in script
+    assert "@anthropic-ai/claude-code/install.cjs" in script
 
 
 def test_claude_failure_still_reaches_the_step_that_explains_it() -> None:

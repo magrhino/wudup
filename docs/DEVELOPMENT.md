@@ -483,7 +483,8 @@ gh workflow run release.yml --ref main -f release_tag=v1.2.3 -f force_republish=
 When the `scheduled image scan` or `edge` workflow fails on `main`, the
 `image scan fix` workflow looks for a fix and proposes it. It never merges.
 
-1. It scans the current `main` again. If the images pass, it stops.
+1. It scans `main` again, at its newest commit when the failed run finished. If
+   the images pass, it stops.
 2. It looks for newer Docker CLI and Trivy images (same major version, or a
    rebuilt digest) and scans with them. Updates that clear findings are used. A
    helpful image less than a day old is left for a later run, unless another

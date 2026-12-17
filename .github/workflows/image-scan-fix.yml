@@ -30,6 +30,9 @@ concurrency:
     }}
   cancel-in-progress: false
 
+# Every job checks out github.sha, which is always a commit of main: the newest
+# one when the failed scan finished, or the one a manual run started from. Each
+# job also refuses runs from forks.
 permissions: {}
 
 env:
@@ -59,7 +62,6 @@ jobs:
       contents: read
       pull-requests: read # skip a fix that was already proposed
     outputs:
-      sha: ${{ steps.commit.outputs.sha }}
       outcome: ${{ steps.plan.outputs.outcome }}
 
     steps:
@@ -71,15 +73,8 @@ jobs:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
-
-      - name: Record the commit
-        id: commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          printf 'sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -153,7 +148,14 @@ jobs:
     name: assess the remaining CVEs with Claude
     needs:
       - assess
-    if: ${{ needs.assess.outputs.outcome == 'exceptions' }}
+    if: >-
+      ${{
+        (
+          github.event_name == 'workflow_dispatch' ||
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) &&
+        needs.assess.outputs.outcome == 'exceptions'
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Holds only the Claude token; its branch rule limits it to main.
@@ -169,10 +171,10 @@ jobs:
         with:
           egress-policy: audit
 
-      - name: Check out the scanned commit
+      - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.assess.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Read the plan
@@ -187,7 +189,10 @@ jobs:
           CLAUDE_CODE_VERSION: 2.1.292
         run: |
           set -euo pipefail
-          npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          npm install --global --ignore-scripts "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          # Its own install script puts the program in place; no other package runs one.
+          node "$(npm root --global)/@anthropic-ai/claude-code/install.cjs"
+          claude --version
 
       - name: Ask Claude for an assessment
         id: ask
@@ -253,6 +258,10 @@ jobs:
       ${{
         !cancelled() &&
         (
+          github.event_name == 'workflow_dispatch' ||
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) &&
+        (
           needs.assess.outputs.outcome == 'update' ||
           (needs.assess.outputs.outcome == 'exceptions' && needs.justify.outputs.outcome == 'ok')
         )
@@ -268,10 +277,10 @@ jobs:
         with:
           egress-policy: audit
 
-      - name: Check out the scanned commit
+      - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.assess.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Read the plan and answers
@@ -287,7 +296,7 @@ jobs:
       - name: Apply the fix
         shell: bash
         env:
-          COMMIT: ${{ needs.assess.outputs.sha }}
+          COMMIT: ${{ github.sha }}
           OUTCOME: ${{ needs.assess.outputs.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -331,7 +340,16 @@ jobs:
     needs:
       - assess
       - verify
-    if: ${{ !cancelled() && needs.verify.result == 'success' && vars.IMAGE_SCAN_FIX_MODE == 'open' }}
+    if: >-
+      ${{
+        !cancelled() &&
+        (
+          github.event_name == 'workflow_dispatch' ||
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) &&
+        needs.verify.result == 'success' &&
+        vars.IMAGE_SCAN_FIX_MODE == 'open'
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Holds only the GitHub App key; its branch rule limits it to main.
@@ -345,10 +363,10 @@ jobs:
         with:
           egress-policy: audit
 
-      - name: Check out the scanned commit
+      - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.assess.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Read the verified fix
@@ -388,6 +406,10 @@ jobs:
       ${{
         !cancelled() &&
         (
+          github.event_name == 'workflow_dispatch' ||
+          github.event.workflow_run.head_repository.full_name == github.repository
+        ) &&
+        (
           needs.assess.outputs.outcome == 'needs-human' ||
           needs.justify.outputs.outcome == 'needs-human' ||
           contains(needs.*.result, 'failure') ||
@@ -409,7 +431,7 @@ jobs:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Read what is known
