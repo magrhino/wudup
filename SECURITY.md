@@ -353,6 +353,35 @@ date, so a finding that is still unpatched fails the next scheduled scan
 (GitHub notifies on the failure) and blocks publishing again; renewing it needs
 a new review. Remove an entry as soon as the fix ships.
 
+### Automated Scan Fixes
+
+When a scan of `main` fails, the `image scan fix` workflow may propose a pull
+request. A maintainer reviews and merges it; the workflow cannot approve or
+merge, and `.trivyignore.yaml` needs code-owner approval.
+
+It tries newer Docker CLI and Trivy images first. It may propose an exception
+only when no update within the current major version clears the finding (newer
+majors are named for the reviewer) and all of these hold:
+
+- The finding is rated HIGH, has a CVE number, and is only in the bundled
+  `docker-compose` or `trivy` program.
+- CISA's exploited-vulnerabilities list does not include it, and CISA has
+  assessed it without finding exploitation. Nothing else in its CVE record
+  reports an exploit.
+- The CVE record has CVSS data that shows no way to change data. Exceptions that
+  can expose information are marked for a decision at the top of the pull
+  request.
+- It has no earlier entry in `.trivyignore.yaml`, so an expired exception is
+  always renewed by a maintainer.
+- At most 10 CVEs are left, and Claude's own assessment agrees with the record.
+
+Entries last 30 days. Everything else becomes an issue for a maintainer. Claude
+runs without tools or GitHub access and only returns text; a separate job, the
+only one that can push, accepts nothing except the two image pins and new
+entries of this form.
+
+### Scan Records And Limits
+
 Scan findings, target digests, and scanner errors are recorded in the release
 workflow log. Lower-severity findings do not block publication under this
 policy. Scanner coverage depends on supported package metadata and vulnerability

@@ -10,6 +10,9 @@
 /entrypoint.sh @magrhino
 /.trivyignore.yaml @magrhino
 /scripts/check_trivyignore.py @magrhino
+/.github/scripts/image-scan-fix-prompt.md @magrhino
+/scripts/image_scan_fix.py @magrhino
+/scripts/image_scan_fix_github.py @magrhino
 
 /bin/ @magrhino
 /wud/ @magrhino
