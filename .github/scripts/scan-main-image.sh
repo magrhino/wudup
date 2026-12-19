@@ -39,7 +39,7 @@ for variant in default trivy; do
       continue
     fi
     printf 'Scanning %s\n' "$name"
-    if scan_image_archive "$scanner_image" "$scan_dir" image.tar "$platform"; then
+    if scan_image_archive "$scanner_image" "$scan_dir" image.tar "$platform" "$name"; then
       passed+=("$name")
     else
       failed+=("$name: failed the image security policy or could not be scanned")

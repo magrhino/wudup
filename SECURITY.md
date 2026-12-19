@@ -127,7 +127,7 @@ the build, credentials, or published artifacts.
 | Finding | Required disposition |
 |---|---|
 | SAST high or critical security severity | Block merge and release until fixed or dismissed with the evidence below. |
-| SCA high or critical advisory severity | Block merge of the dependency change and release of affected artifacts until fixed, removed, or covered by an approved, applicable `not_affected` VEX record. |
+| SCA high or critical advisory severity | Block merge of the dependency change and release of affected artifacts until fixed, removed, or covered by an approved, applicable `not_affected` VEX record. For published images, the [release image policy](#release-image-policy) decides which findings block. |
 | zizmor high severity, medium or higher confidence | Block merge and release until fixed or dismissed with evidence. |
 | Medium or low security severity | Record an owner, impact assessment, and remediation target; normally non-blocking unless the conditions below apply. |
 | Unknown severity or conflicting assessments | Triage before release; absence of a score is not evidence of safety. Use the higher reported severity until a maintainer records a supported reassessment. |
@@ -322,9 +322,15 @@ The blocking policy is:
 
 - Scan all detectable OS and language-library dependencies in each final image,
   including Python packages and embedded Go dependencies in shipped binaries.
-- Block on any HIGH or CRITICAL vulnerability, including findings with no fix
-  available, unless a time-boxed entry in `.trivyignore.yaml` covers it (see
-  below). No other ignore list or automatic exception is applied.
+- Block on any CRITICAL vulnerability, with or without a fix.
+- Block on a HIGH vulnerability that has a fix available, for example in an
+  Alpine package or Python dependency.
+- Only report a HIGH vulnerability that has no fix yet, or that is in the
+  bundled `docker`, `docker-compose`, or `trivy` program. WUDup copies these
+  programs unchanged from upstream images and can only pin a newer image, which
+  Renovate proposes one day after it is published.
+- A time-boxed entry in `.trivyignore.yaml` can cover a finding that blocks (see
+  below). No other ignore list is applied.
 - Block on an end-of-life OS, scanner failure, database download failure, or
   missing platform digest. All four images must pass before any production tag
   is moved. Fix the reported dependency or scan failure and retry the release.
@@ -341,9 +347,14 @@ disclosed CVE usually fails that run before it blocks the next edge or release
 publish. A push to `main` soon after new data lands can still hit it in edge
 first, because GitHub may start scheduled runs hours late.
 
-A finding with no shipped fix yet (for example, an upstream binary still built
-with a vulnerable Go release) can be ignored temporarily in `.trivyignore.yaml`
-so releases can continue. `scripts/check_trivyignore.py` runs in the Python
+Every HIGH and CRITICAL finding is listed in the scan log and the run summary,
+marked `blocks`, `report only`, or `excepted`. Report-only findings do not notify
+anyone, so review them before a release. Active exploitation still blocks a
+release, as described in [SAST And SCA Thresholds](#sast-and-sca-thresholds).
+
+A finding that blocks but cannot be fixed yet (for example, a CRITICAL one in an
+upstream program) can be ignored temporarily in `.trivyignore.yaml` so releases
+can continue. `scripts/check_trivyignore.py` runs in the Python
 test suite on every pull request and in release validation, and requires each
 entry to have an ID, a statement explaining why shipping is acceptable and what
 fix will replace it, and an unquoted `expired_at` date at most 90 days ahead.
