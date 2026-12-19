@@ -23,9 +23,6 @@ elif [[ "$*" == *" image --input "* ]]; then
   for arg in "$@"; do
     [[ "$arg" != *:/scan ]] || [[ -f "${arg%:/scan}/trivyignore.yaml" ]] || exit 3
   done
-  for arg in "$@"; do
-    [[ "$arg" != *:/scan || "$*" != *"--output /scan/report.json"* ]] || cp "$FAKE_BUILT" "${arg%:/scan}/report.json"
-  done
   [[ "$(cat "$FAKE_BUILT")" != "${FAIL_SCAN:-none}" ]] || exit 1
 fi
 FAKE_DOCKER
@@ -80,18 +77,6 @@ fi
 grep -Fq 'trivy (linux/arm64): failed the image security policy' "$TEST_TMP/out"
 grep -Fq 'trivy (linux/arm64): failed the image security policy' "$GITHUB_STEP_SUMMARY"
 [[ "$(grep -c ': passed$' "$GITHUB_STEP_SUMMARY")" == 3 ]]
-
-# Reports are kept per image, even for failed scans, without changing the policy.
-reset
-if SCAN_REPORT_DIR="$TEST_TMP/reports" FAIL_SCAN="trivy linux/arm64" FAIL_BUILD="default linux/amd64" \
-  bash .github/scripts/scan-main-image.sh > "$TEST_TMP/out" 2>&1; then
-  printf 'failed scan with reports unexpectedly succeeded\n' >&2
-  exit 1
-fi
-[[ "$(count '--exit-code 1 --exit-on-eol 1 --timeout 10m --no-progress --format json --output /scan/report.json$')" == 3 ]]
-[[ "$(cat "$TEST_TMP/reports/trivy-linux-arm64.json")" == "trivy linux/arm64" ]]
-[[ "$(cat "$TEST_TMP/reports/default-linux-arm64.json")" == "default linux/arm64" ]]
-[[ ! -e "$TEST_TMP/reports/default-linux-amd64.json" ]]
 
 # A build failure is reported as a failure, not skipped silently.
 reset

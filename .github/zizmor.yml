@@ -2,8 +2,6 @@ rules:
   dangerous-triggers:
     ignore:
       - dependency-automerge.yml:3
-      # Reacts only to this repository's runs of main; never uses pull request code.
-      - image-scan-fix.yml:11
   unpinned-uses:
     config:
       policies:
