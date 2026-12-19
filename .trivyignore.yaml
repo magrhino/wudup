@@ -56,6 +56,15 @@ vulnerabilities:
       multipart Content-Disposition headers. Fixed in Go 1.27.5; remove once
       docker-compose and Trivy releases are built with it.
     expired_at: 2027-01-09
+  - id: CVE-2026-97050
+    paths: *go-1-27-4-binaries
+    statement: >-
+      Denial of service only: excessive CPU or memory use when decoding crafted
+      JSON. docker-compose and Trivy run as short-lived commands, so a crafted
+      registry response or scanned image can only slow or stop that command.
+      Fixed in Go 1.27.5; remove once docker-compose and Trivy releases are
+      built with it.
+    expired_at: 2027-01-09
   - id: CVE-2026-97053
     paths: *go-1-27-4-binaries
     statement: >-
