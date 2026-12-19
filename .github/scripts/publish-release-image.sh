@@ -204,7 +204,7 @@ stage_and_verify() {
     # socket are exposed to the scanner. Reuse only its database cache.
     docker image save --platform "$platform" --output "$scan_dir/image.tar" "$immutable_ref"
     printf 'Scanning %s (%s): %s\n' "$variant" "$platform" "$immutable_ref"
-    if ! scan_image_archive "$scanner_image" "$scan_dir" image.tar "$platform"; then
+    if ! scan_image_archive "$scanner_image" "$scan_dir" image.tar "$platform" "$variant ($platform)"; then
       printf 'Release blocked: %s (%s) failed the image security policy or could not be scanned. Review the scan output, fix the image or scanner failure, and retry.\n' \
         "$variant" "$platform" >&2
       exit 1

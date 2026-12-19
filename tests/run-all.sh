@@ -84,6 +84,7 @@ EOF
     tests/test-publish-release-image.sh \
     tests/test-edge-catch-up.sh \
     tests/test-prune-edge-images.sh \
+    tests/test-image-scan-policy.sh \
     tests/test-scan-main-image.sh \
     tests/test-makefile-python-env.sh \
     .github/scripts/publish-release-image.sh \
@@ -108,6 +109,7 @@ EOF
     tests/test-publish-release-image.sh \
     tests/test-edge-catch-up.sh \
     tests/test-prune-edge-images.sh \
+    tests/test-image-scan-policy.sh \
     tests/test-scan-main-image.sh \
     tests/test-makefile-python-env.sh \
     .github/scripts/publish-release-image.sh \

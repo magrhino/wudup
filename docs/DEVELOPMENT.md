@@ -452,10 +452,12 @@ publishes Docker images for Linux amd64 and arm64 to `ghcr.io/magrhino/wudup`,
 scans both the default and `-trivy` variants by immutable platform digest,
 validates the multi-arch manifests, and then creates or publishes the GitHub
 Release. All four scans must pass the [release image policy](../SECURITY.md#release-image-policy)
-before any production image tag is promoted. HIGH/CRITICAL findings (including
-unfixed vulnerabilities), end-of-life operating systems, and scan errors block
-the release, except findings covered by a dated entry in `.trivyignore.yaml`
-(at most 90 days, checked by `scripts/check_trivyignore.py`). The pinned scanner checks OS and language packages in the final
+before any production image tag is promoted. CRITICAL findings, HIGH findings
+with a fix available, end-of-life operating systems, and scan errors block the
+release, except findings covered by a dated entry in `.trivyignore.yaml` (at most
+90 days, checked by `scripts/check_trivyignore.py`). HIGH findings with no fix
+yet, or in the bundled `docker`, `docker-compose`, and `trivy` programs, are only
+listed in the run summary. The pinned scanner checks OS and language packages in the final
 images; the former four-package upgrade check is no longer the release gate.
 The public GitHub Release is published only after the GHCR image
 tags are available. The release gate includes Python, shell, WebUI, WebUI smoke,

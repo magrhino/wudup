@@ -20,10 +20,15 @@ if [[ "$*" == "buildx build "* ]]; then
   : > "$dest"
 elif [[ "$*" == *" image --input "* ]]; then
   # The dated ignore file must be in the directory mounted at /scan.
+  finding=""
+  if [[ "$(cat "$FAKE_BUILT")" == "${FAIL_SCAN:-none}" ]]; then
+    finding=',"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-1","Severity":"CRITICAL","PkgName":"busybox"}]'
+  fi
   for arg in "$@"; do
-    [[ "$arg" != *:/scan ]] || [[ -f "${arg%:/scan}/trivyignore.yaml" ]] || exit 3
+    [[ "$arg" == *:/scan ]] || continue
+    [[ -f "${arg%:/scan}/trivyignore.yaml" ]] || exit 3
+    printf '{"SchemaVersion":2,"Results":[{"Target":"image (alpine)"%s}]}\n' "$finding" > "${arg%:/scan}/report.json"
   done
-  [[ "$(cat "$FAKE_BUILT")" != "${FAIL_SCAN:-none}" ]] || exit 1
 fi
 FAKE_DOCKER
 chmod +x "$TEST_TMP/docker"
@@ -53,7 +58,7 @@ reset
 bash .github/scripts/scan-main-image.sh > "$TEST_TMP/out" 2>&1
 [[ "$(count '^buildx build ')" == 4 ]]
 [[ "$(count '--target wudup-trivy')" == 2 ]]
-[[ "$(count '--scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed=false --ignorefile /scan/trivyignore.yaml --show-suppressed --exit-code 1 --exit-on-eol 1')" == 4 ]]
+[[ "$(count '--scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed=false --ignorefile /scan/trivyignore.yaml --show-suppressed --format json --output /scan/report.json --exit-code 0 --exit-on-eol 1')" == 4 ]]
 [[ "$(count "$scanner_image image --input /scan/image.tar")" == 4 ]]
 for platform in linux/amd64 linux/arm64; do
   [[ "$(count "^buildx build --platform $platform ")" == 2 ]]
@@ -76,6 +81,7 @@ fi
 [[ "$(count '--scanners vuln')" == 4 ]]
 grep -Fq 'trivy (linux/arm64): failed the image security policy' "$TEST_TMP/out"
 grep -Fq 'trivy (linux/arm64): failed the image security policy' "$GITHUB_STEP_SUMMARY"
+grep -Fq 'blocks: CRITICAL CVE-2026-1' "$GITHUB_STEP_SUMMARY"
 [[ "$(grep -c ': passed$' "$GITHUB_STEP_SUMMARY")" == 3 ]]
 
 # A build failure is reported as a failure, not skipped silently.
