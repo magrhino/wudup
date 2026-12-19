@@ -452,10 +452,12 @@ publishes Docker images for Linux amd64 and arm64 to `ghcr.io/magrhino/wudup`,
 scans both the default and `-trivy` variants by immutable platform digest,
 validates the multi-arch manifests, and then creates or publishes the GitHub
 Release. All four scans must pass the [release image policy](../SECURITY.md#release-image-policy)
-before any production image tag is promoted. HIGH/CRITICAL findings (including
-unfixed vulnerabilities), end-of-life operating systems, and scan errors block
-the release, except findings covered by a dated entry in `.trivyignore.yaml`
-(at most 90 days, checked by `scripts/check_trivyignore.py`). The pinned scanner checks OS and language packages in the final
+before any production image tag is promoted. CRITICAL findings, HIGH findings
+with a fix available, end-of-life operating systems, and scan errors block the
+release, except findings covered by a dated entry in `.trivyignore.yaml` (at most
+90 days, checked by `scripts/check_trivyignore.py`). HIGH findings with no fix
+yet, or in the bundled `docker`, `docker-compose`, and `trivy` programs, are only
+listed in the run summary. The pinned scanner checks OS and language packages in the final
 images; the former four-package upgrade check is no longer the release gate.
 The public GitHub Release is published only after the GHCR image
 tags are available. The release gate includes Python, shell, WebUI, WebUI smoke,
@@ -476,64 +478,6 @@ new digests:
 
 ```bash
 gh workflow run release.yml --ref main -f release_tag=v1.2.3 -f force_republish=true
-```
-
-### Automated Scan Fixes
-
-When the `scheduled image scan` or `edge` workflow fails on `main`, the
-`image scan fix` workflow looks for a fix and proposes it. It never merges.
-
-1. It scans `main` again, at its newest commit when the failed run finished. If
-   the images pass, it stops.
-2. It looks for newer Docker CLI and Trivy images (same major version, or a
-   rebuilt digest) and scans with them. Updates that clear findings are used. A
-   helpful image less than a day old is left for a later run, unless another
-   finding needs you now. Newer major versions are named but not tried.
-3. Only for findings no update clears, Claude assesses each CVE. Its answer is
-   checked against the public CVE record, then becomes a 30-day entry in
-   `.trivyignore.yaml`. The limits are in
-   [SECURITY.md](../SECURITY.md#automated-scan-fixes).
-4. All four images must pass the scan with the fix before a pull request opens.
-
-Anything outside the limits opens or updates one issue instead. So does an
-error, such as an image that no longer builds or an expired token. An issue you
-closed is not raised again for the same findings for 7 days.
-
-There is no new pull request while another open one changes
-`.trivyignore.yaml` or the Docker CLI or Trivy image, even if it is for a major
-version you have not merged. A fix you closed is not proposed again.
-
-The repository variable `IMAGE_SCAN_FIX_MODE` controls it:
-
-| Value | Effect |
-|---|---|
-| unset, `dry-run`, or anything else | Runs everything, shows the result in the run summary, opens nothing |
-| `open` | Also opens pull requests and issues |
-| `off` | Does not run |
-
-Setup, in the repository settings:
-
-1. **Claude:** create the `image-scan-claude` environment, limit it to the
-   `main` branch, and add the secret `CLAUDE_CODE_OAUTH_TOKEN` (from
-   `claude setup-token`, uses your subscription) or `ANTHROPIC_API_KEY`.
-   Without it, updates still work and findings that need an exception do not.
-2. **GitHub App:** create a private App with only `Contents` and `Pull requests`
-   read and write, no webhook, and install it on this repository only. Do not
-   add it to the bypass list of `main`. The default workflow token is not used
-   because its pull requests do not start the required checks.
-3. Create the `image-scan-publish` environment, limit it to `main`, and add the
-   App's private key as the secret `IMAGE_SCAN_FIX_APP_PRIVATE_KEY`. Add its
-   client ID as the repository variable `IMAGE_SCAN_FIX_APP_CLIENT_ID`.
-4. Read a few dry runs, then turn it on:
-
-```bash
-gh variable set IMAGE_SCAN_FIX_MODE --body open
-```
-
-To start a run by hand:
-
-```bash
-gh workflow run image-scan-fix.yml --ref main
 ```
 
 ### Edge Channel

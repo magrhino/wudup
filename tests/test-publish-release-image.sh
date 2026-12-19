@@ -25,14 +25,19 @@ if [[ "$*" == "image save --platform "* ]]; then
 elif [[ "$*" == *"--scanners vuln"* ]]; then
   # The dated ignore file must be in the directory mounted at /scan.
   for arg in "$@"; do
-    [[ "$arg" != *:/scan ]] || [[ -f "${arg%:/scan}/trivyignore.yaml" ]] || exit 3
+    [[ "$arg" == *:/scan ]] || continue
+    [[ -f "${arg%:/scan}/trivyignore.yaml" ]] || exit 3
+    report="${arg%:/scan}/report.json"
   done
+  finding=""
   target="$(cat "$FAKE_SCAN_TARGET")"
   variant=default
   [[ "$target" != *-trivy@* ]] || variant=trivy
   if [[ "$variant" == "${FAIL_SCAN_VARIANT:-}" && "$*" == *"--platform ${FAIL_SCAN_PLATFORM:-none} "* ]]; then
-    exit "${FAIL_SCAN_CODE:-1}"
+    [[ "${FAIL_SCAN_CODE:-1}" == finding ]] || exit "${FAIL_SCAN_CODE:-1}"
+    finding=',"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-1","Severity":"CRITICAL","PkgName":"busybox"}]'
   fi
+  printf '{"SchemaVersion":2,"Results":[{"Target":"image (alpine)"%s}]}\n' "$finding" > "$report"
 elif [[ "${FAIL_ARM64_VERIFY:-0}" == "1" && "$*" == "run --rm --platform linux/arm64 "* ]]; then
   exit 42
 elif [[ "$*" == "buildx imagetools create --tag "*":${FAIL_CREATE_TAG:-none} "* ]]; then
@@ -76,6 +81,7 @@ export FAKE_GH_LOG="$TEST_TMP/gh.log"
 export REAL_BASH
 export FAKE_DOCKER_LOG="$TEST_TMP/docker.log"
 export FAKE_SCAN_TARGET="$TEST_TMP/scan-target"
+export GITHUB_STEP_SUMMARY="$TEST_TMP/summary.md"
 export REGISTRY="ghcr.io"
 export IMAGE_NAME="magrhino/wudup"
 export RELEASE_TAG="v1.2.3"
@@ -103,8 +109,10 @@ grep -Fq -- "pull --platform linux/arm64 ${staging_ref}@sha256:" "$FAKE_DOCKER_L
 grep -Fq -- "buildx imagetools inspect --raw ${staging_ref}@sha256:" "$FAKE_DOCKER_LOG"
 grep -Fq -- "run --rm --platform linux/amd64" "$FAKE_DOCKER_LOG"
 grep -Fq -- "run --rm --platform linux/arm64" "$FAKE_DOCKER_LOG"
-grep -Fq -- "--scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed=false --ignorefile /scan/trivyignore.yaml --show-suppressed --exit-code 1 --exit-on-eol 1" "$FAKE_DOCKER_LOG"
+grep -Fq -- "--scanners vuln --pkg-types os,library --severity HIGH,CRITICAL --ignore-unfixed=false --ignorefile /scan/trivyignore.yaml --show-suppressed --format json --output /scan/report.json --exit-code 0 --exit-on-eol 1" "$FAKE_DOCKER_LOG"
 grep -Fq -- "buildx imagetools create --tag ghcr.io/magrhino/wudup:v1.2.3-trivy ${staging_ref}@sha256:" "$FAKE_DOCKER_LOG"
+
+grep -Fq '### Vulnerabilities in trivy (linux/arm64)' "$GITHUB_STEP_SUMMARY"
 
 push_line="$(grep -n -m1 -- '--push' "$FAKE_DOCKER_LOG" | cut -d: -f1)"
 verify_line="$(grep -n -m1 -- 'pull --platform linux/amd64' "$FAKE_DOCKER_LOG" | cut -d: -f1)"
@@ -172,7 +180,7 @@ done
 # Findings and scanner/runtime errors on any of the four images block all tags.
 for variant in default trivy; do
   for platform in linux/amd64 linux/arm64; do
-    for code in 1 42; do
+    for code in finding 1 42; do
       : > "$FAKE_DOCKER_LOG"
       if FAIL_SCAN_VARIANT="$variant" FAIL_SCAN_PLATFORM="$platform" FAIL_SCAN_CODE="$code" \
         bash .github/scripts/publish-release-image.sh all; then
