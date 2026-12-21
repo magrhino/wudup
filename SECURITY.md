@@ -348,9 +348,11 @@ publish. A push to `main` soon after new data lands can still hit it in edge
 first, because GitHub may start scheduled runs hours late.
 
 Every HIGH and CRITICAL finding is listed in the scan log and the run summary,
-marked `blocks`, `report only`, or `excepted`. Report-only findings do not notify
-anyone, so review them before a release. Active exploitation still blocks a
-release, as described in [SAST And SCA Thresholds](#sast-and-sca-thresholds).
+marked `blocks`, `report only`, or `excepted`. The
+scheduled scan also keeps one GitHub issue, assigned to the repository owner,
+with the report-only findings on `main`, and comments on it when a new
+vulnerability appears. Closing the issue marks them as seen. Review them before
+a release. Active exploitation still blocks a release, as described in [SAST And SCA Thresholds](#sast-and-sca-thresholds).
 
 A finding that blocks but cannot be fixed yet (for example, a CRITICAL one in an
 upstream program) can be ignored temporarily in `.trivyignore.yaml` so releases

@@ -20,7 +20,7 @@ if [[ "$*" == "buildx build "* ]]; then
   : > "$dest"
 elif [[ "$*" == *" image --input "* ]]; then
   # The dated ignore file must be in the directory mounted at /scan.
-  finding=""
+  finding=',"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-2","Severity":"HIGH","PkgName":"zlib"}]'
   if [[ "$(cat "$FAKE_BUILT")" == "${FAIL_SCAN:-none}" ]]; then
     finding=',"Vulnerabilities":[{"VulnerabilityID":"CVE-2026-1","Severity":"CRITICAL","PkgName":"busybox"}]'
   fi
@@ -39,6 +39,7 @@ export FAKE_BUILT="$TEST_TMP/built"
 export BUILDX_CACHE_FROM="type=gha,scope=test"
 export APT_REFRESH="workflow-123-attempt-1"
 export GITHUB_STEP_SUMMARY="$TEST_TMP/summary.md"
+export GITHUB_OUTPUT="$TEST_TMP/output"
 
 cd "$REPO_ROOT"
 scanner_image="$(sed -n 's/^FROM \(aquasec\/trivy:[^ ]*\) AS trivy$/\1/p' Dockerfile)"
@@ -46,6 +47,7 @@ scanner_image="$(sed -n 's/^FROM \(aquasec\/trivy:[^ ]*\) AS trivy$/\1/p' Docker
 reset() {
   : > "$FAKE_DOCKER_LOG"
   : > "$GITHUB_STEP_SUMMARY"
+  : > "$GITHUB_OUTPUT"
 }
 
 count() {
@@ -70,6 +72,9 @@ if grep -Eq -- '--push|--cache-to|imagetools create' "$FAKE_DOCKER_LOG"; then
   exit 1
 fi
 [[ "$(grep -c ': passed$' "$GITHUB_STEP_SUMMARY")" == 4 ]]
+# The same report-only finding in all images is passed on once.
+grep -Fxq 'complete=true' "$GITHUB_OUTPUT"
+[[ "$(grep -c '^report only: HIGH CVE-2026-2 in image (alpine): zlib' "$GITHUB_OUTPUT")" == 1 ]]
 grep -Fq 'All 4 images passed' "$TEST_TMP/out"
 
 # A finding on one image fails the run, names it, and still scans the rest.
@@ -82,6 +87,12 @@ fi
 grep -Fq 'trivy (linux/arm64): failed the image security policy' "$TEST_TMP/out"
 grep -Fq 'trivy (linux/arm64): failed the image security policy' "$GITHUB_STEP_SUMMARY"
 grep -Fq 'blocks: CRITICAL CVE-2026-1' "$GITHUB_STEP_SUMMARY"
+grep -Fxq 'complete=true' "$GITHUB_OUTPUT"
+grep -Fq 'CVE-2026-2' "$GITHUB_OUTPUT"
+if grep -Fq 'CVE-2026-1 ' "$GITHUB_OUTPUT"; then
+  printf 'a blocking finding was passed on as report only\n' >&2
+  exit 1
+fi
 [[ "$(grep -c ': passed$' "$GITHUB_STEP_SUMMARY")" == 3 ]]
 
 # A build failure is reported as a failure, not skipped silently.
@@ -92,6 +103,7 @@ if FAIL_BUILD="default linux/amd64" bash .github/scripts/scan-main-image.sh > "$
 fi
 [[ "$(count '--scanners vuln')" == 3 ]]
 grep -Fq 'default (linux/amd64): build failed' "$TEST_TMP/out"
+grep -Fxq 'complete=false' "$GITHUB_OUTPUT"
 
 # The workflow runs on a schedule, uses this script, and cannot publish.
 workflow=.github/workflows/image-scan.yml
@@ -103,5 +115,9 @@ if grep -Eq 'packages: write|BUILDX_CACHE_TO|publish-release-image' "$workflow";
   printf 'scheduled scan workflow can publish images or write the build cache\n' >&2
   exit 1
 fi
+
+# Only the job that does not build or scan images can write issues.
+[[ "$(grep -c 'issues: write' "$workflow")" == 1 ]]
+(( $(grep -n 'issues: write' "$workflow" | cut -d: -f1) > $(grep -n '^  notify:' "$workflow" | cut -d: -f1) ))
 
 printf 'ok - scheduled image scan builds locally and applies the release scan policy\n'

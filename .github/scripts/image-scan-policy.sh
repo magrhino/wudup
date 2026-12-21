@@ -55,12 +55,12 @@ image_scan_findings() {
 # Scan SCAN_DIR/ARCHIVE (a docker image archive) for PLATFORM. Only SCAN_DIR is
 # mounted, with no registry credentials or Docker socket; SCAN_DIR/cache keeps
 # the vulnerability database between scans. Every HIGH and CRITICAL finding goes
-# to the log and the run summary under NAME. Fails on a finding that blocks (see
+# to the log, the run summary under NAME, and SCAN_DIR/findings.txt. Fails on a finding that blocks (see
 # image_scan_findings), an end-of-life OS, or any scanner or report error.
 # .trivyignore.yaml is validated by scripts/check_trivyignore.py.
 scan_image_archive() {
   local scanner="$1" scan_dir="$2" archive="$3" platform="$4" name="$5" findings scan_failed=0
-  rm -f "$scan_dir/report.json"
+  rm -f "$scan_dir/report.json" "$scan_dir/findings.txt"
   if ! cp .trivyignore.yaml "$scan_dir/trivyignore.yaml"; then
     printf 'Image scan needs .trivyignore.yaml in the repository root (use "vulnerabilities: []" when nothing is ignored).\n' >&2
     return 1
@@ -76,7 +76,7 @@ scan_image_archive() {
     printf 'The scan of %s did not produce a complete report, so the image cannot be approved. Re-run the scan.\n' "$name" >&2
     return 1
   fi
-  printf '%s\n' "$findings"
+  printf '%s\n' "$findings" | tee "$scan_dir/findings.txt"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf '### Vulnerabilities in %s\n\n~~~text\n%s\n~~~\n\n' "$name" "$findings" >> "$GITHUB_STEP_SUMMARY"
   fi

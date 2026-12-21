@@ -457,7 +457,8 @@ with a fix available, end-of-life operating systems, and scan errors block the
 release, except findings covered by a dated entry in `.trivyignore.yaml` (at most
 90 days, checked by `scripts/check_trivyignore.py`). HIGH findings with no fix
 yet, or in the bundled `docker`, `docker-compose`, and `trivy` programs, are only
-listed in the run summary. The pinned scanner checks OS and language packages in the final
+listed in the run summary and in one GitHub issue that the scheduled scan keeps
+up to date. The pinned scanner checks OS and language packages in the final
 images; the former four-package upgrade check is no longer the release gate.
 The public GitHub Release is published only after the GHCR image
 tags are available. The release gate includes Python, shell, WebUI, WebUI smoke,

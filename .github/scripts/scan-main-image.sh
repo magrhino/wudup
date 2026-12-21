@@ -19,6 +19,8 @@ if [[ -n "${BUILDX_CACHE_FROM:-}" ]]; then
   cache_args=(--cache-from "$BUILDX_CACHE_FROM")
 fi
 
+report_only=""
+complete=true
 passed=()
 failed=()
 for variant in default trivy; do
@@ -36,6 +38,7 @@ for variant in default trivy; do
       .; then
       printf 'Could not build %s, so it was not scanned. Fix the build error above and re-run the scan.\n' "$name" >&2
       failed+=("$name: build failed")
+      complete=false
       continue
     fi
     printf 'Scanning %s\n' "$name"
@@ -43,6 +46,11 @@ for variant in default trivy; do
       passed+=("$name")
     else
       failed+=("$name: failed the image security policy or could not be scanned")
+    fi
+    if [[ -f "$scan_dir/findings.txt" ]]; then
+      report_only+="$(sed -n '/^report only: /p' "$scan_dir/findings.txt")"$'\n'
+    else
+      complete=false
     fi
   done
 done
@@ -57,6 +65,15 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
       printf -- '- %s\n' "$name"
     done
   } >> "$GITHUB_STEP_SUMMARY"
+fi
+
+# Read by the job that notifies about report-only findings. An image without
+# results must not look like its findings were fixed.
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  {
+    printf 'complete=%s\n' "$complete"
+    printf 'report_only<<END_OF_FINDINGS\n%s\nEND_OF_FINDINGS\n' "$(sort -u <<<"$report_only" | sed '/^$/d')"
+  } >> "$GITHUB_OUTPUT"
 fi
 
 if (( ${#failed[@]} )); then
