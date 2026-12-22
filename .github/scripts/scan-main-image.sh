@@ -6,8 +6,6 @@ set -euo pipefail
 # this on a schedule reports new vulnerability data (for example a CVE in a
 # bundled Go binary) before it blocks the next edge or release publish.
 # Every image is scanned even after a failure so one run lists all of them.
-# With SCAN_REPORT_DIR set, findings go to one JSON file per image there (read
-# by scripts/image_scan_fix.py) instead of the log; the policy stays the same.
 
 # shellcheck source=.github/scripts/image-scan-policy.sh
 source "$(dirname "${BASH_SOURCE[0]}")/image-scan-policy.sh"
@@ -21,12 +19,8 @@ if [[ -n "${BUILDX_CACHE_FROM:-}" ]]; then
   cache_args=(--cache-from "$BUILDX_CACHE_FROM")
 fi
 
-report_args=()
-if [[ -n "${SCAN_REPORT_DIR:-}" ]]; then
-  mkdir -p "$SCAN_REPORT_DIR"
-  report_args=(--format json --output /scan/report.json)
-fi
-
+report_only=""
+complete=true
 passed=()
 failed=()
 for variant in default trivy; do
@@ -44,18 +38,19 @@ for variant in default trivy; do
       .; then
       printf 'Could not build %s, so it was not scanned. Fix the build error above and re-run the scan.\n' "$name" >&2
       failed+=("$name: build failed")
+      complete=false
       continue
     fi
     printf 'Scanning %s\n' "$name"
-    rm -f "$scan_dir/report.json"
-    if scan_image_archive "$scanner_image" "$scan_dir" image.tar "$platform" \
-      ${report_args[@]+"${report_args[@]}"}; then
+    if scan_image_archive "$scanner_image" "$scan_dir" image.tar "$platform" "$name"; then
       passed+=("$name")
     else
       failed+=("$name: failed the image security policy or could not be scanned")
     fi
-    if [[ -n "${SCAN_REPORT_DIR:-}" && -f "$scan_dir/report.json" ]]; then
-      mv "$scan_dir/report.json" "$SCAN_REPORT_DIR/$variant-${platform/\//-}.json"
+    if [[ -f "$scan_dir/findings.txt" ]]; then
+      report_only+="$(sed -n '/^report only: /p' "$scan_dir/findings.txt")"$'\n'
+    else
+      complete=false
     fi
   done
 done
@@ -70,6 +65,15 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
       printf -- '- %s\n' "$name"
     done
   } >> "$GITHUB_STEP_SUMMARY"
+fi
+
+# Read by the job that notifies about report-only findings. An image without
+# results must not look like its findings were fixed.
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  {
+    printf 'complete=%s\n' "$complete"
+    printf 'report_only<<END_OF_FINDINGS\n%s\nEND_OF_FINDINGS\n' "$(sort -u <<<"$report_only" | sed '/^$/d')"
+  } >> "$GITHUB_OUTPUT"
 fi
 
 if (( ${#failed[@]} )); then

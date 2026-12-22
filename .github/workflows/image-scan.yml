@@ -26,6 +26,9 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+    outputs:
+      complete: ${{ steps.scan.outputs.complete }}
+      report_only: ${{ steps.scan.outputs.report_only }}
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -49,6 +52,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build and scan both variants for amd64 and arm64
+        id: scan
         shell: bash
         env:
           # Read the edge build cache only; scheduled scans never write it.
@@ -58,3 +62,37 @@ jobs:
           set -euo pipefail
 
           bash .github/scripts/scan-main-image.sh
+
+  # Separate from the scan, so building and scanning images cannot write issues.
+  notify:
+    name: notify about report-only findings
+    needs:
+      - scan-main-image
+    # Also when the scan failed on other findings, but not without all results.
+    if: ${{ !cancelled() && needs.scan-main-image.outputs.complete == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # keep one issue with the findings
+
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Update the findings issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_ONLY: ${{ needs.scan-main-image.outputs.report_only }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          bash .github/scripts/notify-scan-findings.sh

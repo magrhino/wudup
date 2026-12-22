@@ -127,7 +127,7 @@ the build, credentials, or published artifacts.
 | Finding | Required disposition |
 |---|---|
 | SAST high or critical security severity | Block merge and release until fixed or dismissed with the evidence below. |
-| SCA high or critical advisory severity | Block merge of the dependency change and release of affected artifacts until fixed, removed, or covered by an approved, applicable `not_affected` VEX record. |
+| SCA high or critical advisory severity | Block merge of the dependency change and release of affected artifacts until fixed, removed, or covered by an approved, applicable `not_affected` VEX record. For published images, the [release image policy](#release-image-policy) decides which findings block. |
 | zizmor high severity, medium or higher confidence | Block merge and release until fixed or dismissed with evidence. |
 | Medium or low security severity | Record an owner, impact assessment, and remediation target; normally non-blocking unless the conditions below apply. |
 | Unknown severity or conflicting assessments | Triage before release; absence of a score is not evidence of safety. Use the higher reported severity until a maintainer records a supported reassessment. |
@@ -322,9 +322,15 @@ The blocking policy is:
 
 - Scan all detectable OS and language-library dependencies in each final image,
   including Python packages and embedded Go dependencies in shipped binaries.
-- Block on any HIGH or CRITICAL vulnerability, including findings with no fix
-  available, unless a time-boxed entry in `.trivyignore.yaml` covers it (see
-  below). No other ignore list or automatic exception is applied.
+- Block on any CRITICAL vulnerability, with or without a fix.
+- Block on a HIGH vulnerability that has a fix available, for example in an
+  Alpine package or Python dependency.
+- Only report a HIGH vulnerability that has no fix yet, or that is in the
+  bundled `docker`, `docker-compose`, or `trivy` program. WUDup copies these
+  programs unchanged from upstream images and can only pin a newer image, which
+  Renovate proposes one day after it is published.
+- A time-boxed entry in `.trivyignore.yaml` can cover a finding that blocks (see
+  below). No other ignore list is applied.
 - Block on an end-of-life OS, scanner failure, database download failure, or
   missing platform digest. All four images must pass before any production tag
   is moved. Fix the reported dependency or scan failure and retry the release.
@@ -341,9 +347,20 @@ disclosed CVE usually fails that run before it blocks the next edge or release
 publish. A push to `main` soon after new data lands can still hit it in edge
 first, because GitHub may start scheduled runs hours late.
 
-A finding with no shipped fix yet (for example, an upstream binary still built
-with a vulnerable Go release) can be ignored temporarily in `.trivyignore.yaml`
-so releases can continue. `scripts/check_trivyignore.py` runs in the Python
+Every HIGH and CRITICAL finding is listed in the scan log and the run summary,
+marked `blocks`, `report only`, or `excepted`. The
+scheduled scan also keeps one GitHub issue, assigned to the repository owner,
+with the report-only findings on `main`, and comments on it when a new
+vulnerability appears. Closing the issue marks them as seen. Review them before
+a release: the scan does not detect active exploitation, so a maintainer must
+hold the release PR if a listed vulnerability is being exploited (see
+[SAST And SCA Thresholds](#sast-and-sca-thresholds)). A report-only finding
+that first appears in the release's own scan does not stop that release, so also
+check its run summary afterwards.
+
+A finding that blocks but cannot be fixed yet (for example, a CRITICAL one in an
+upstream program) can be ignored temporarily in `.trivyignore.yaml` so releases
+can continue. `scripts/check_trivyignore.py` runs in the Python
 test suite on every pull request and in release validation, and requires each
 entry to have an ID, a statement explaining why shipping is acceptable and what
 fix will replace it, and an unquoted `expired_at` date at most 90 days ahead.
@@ -352,35 +369,6 @@ printed in every scan log. Trivy stops applying an entry at 00:00 UTC on its
 date, so a finding that is still unpatched fails the next scheduled scan
 (GitHub notifies on the failure) and blocks publishing again; renewing it needs
 a new review. Remove an entry as soon as the fix ships.
-
-### Automated Scan Fixes
-
-When a scan of `main` fails, the `image scan fix` workflow may propose a pull
-request. A maintainer reviews and merges it; the workflow cannot approve or
-merge, and `.trivyignore.yaml` needs code-owner approval.
-
-It tries newer Docker CLI and Trivy images first. It may propose an exception
-only when no update within the current major version clears the finding (newer
-majors are named for the reviewer) and all of these hold:
-
-- The finding is rated HIGH, has a CVE number, and is only in the bundled
-  `docker-compose` or `trivy` program.
-- CISA's exploited-vulnerabilities list does not include it, and CISA has
-  assessed it without finding exploitation. Nothing else in its CVE record
-  reports an exploit.
-- The CVE record has CVSS data that shows no way to change data. Exceptions that
-  can expose information are marked for a decision at the top of the pull
-  request.
-- It has no earlier entry in `.trivyignore.yaml`, so an expired exception is
-  always renewed by a maintainer.
-- At most 10 CVEs are left, and Claude's own assessment agrees with the record.
-
-Entries last 30 days. Everything else becomes an issue for a maintainer. Claude
-runs without tools or GitHub access and only returns text; a separate job, the
-only one that can push, accepts nothing except the two image pins and new
-entries of this form.
-
-### Scan Records And Limits
 
 Scan findings, target digests, and scanner errors are recorded in the release
 workflow log. Lower-severity findings do not block publication under this

@@ -84,10 +84,13 @@ EOF
     tests/test-publish-release-image.sh \
     tests/test-edge-catch-up.sh \
     tests/test-prune-edge-images.sh \
+    tests/test-image-scan-policy.sh \
+    tests/test-notify-scan-findings.sh \
     tests/test-scan-main-image.sh \
     tests/test-makefile-python-env.sh \
     .github/scripts/publish-release-image.sh \
     .github/scripts/edge-catch-up.sh \
+    .github/scripts/notify-scan-findings.sh \
     .github/scripts/prune-edge-images.sh \
     .github/scripts/image-scan-policy.sh \
     .github/scripts/scan-main-image.sh \
@@ -108,10 +111,13 @@ EOF
     tests/test-publish-release-image.sh \
     tests/test-edge-catch-up.sh \
     tests/test-prune-edge-images.sh \
+    tests/test-image-scan-policy.sh \
+    tests/test-notify-scan-findings.sh \
     tests/test-scan-main-image.sh \
     tests/test-makefile-python-env.sh \
     .github/scripts/publish-release-image.sh \
     .github/scripts/edge-catch-up.sh \
+    .github/scripts/notify-scan-findings.sh \
     .github/scripts/prune-edge-images.sh \
     .github/scripts/image-scan-policy.sh \
     .github/scripts/scan-main-image.sh \
