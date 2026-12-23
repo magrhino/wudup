@@ -205,3 +205,80 @@ def test_pending_marks_docker_endpoint_and_survives_a_failed_lookup(
     item = body["grouping"]["groups"][0]["items"][0]
     assert item["docker_endpoint_services"] == expected
     assert ("plan review still blocks it" in caplog.text) is (not expected)
+
+
+UNRELATED_DETAILS = json.dumps(
+    {
+        "Id": "cid-outdated",
+        "Name": "/outdated-proxy-1",
+        "Service": "proxy",
+        "Networks": {"net": {"Aliases": ["proxy"]}},
+    }
+)
+
+
+@pytest.mark.parametrize(
+    "fake_files",
+    [
+        {"compose-containers.tsv": "cid-other\tother\tapp\n"},
+        {
+            "compose-containers.tsv": "cid-outdated\toutdated\tproxy\n",
+            "containers/cid-outdated.dns.json": UNRELATED_DETAILS,
+        },
+    ],
+    ids=["pending-service-not-running", "serves-another-name"],
+)
+def test_pending_leaves_updates_unmarked_when_none_serves_the_docker_endpoint(
+    tmp_path: Path, monkeypatch, caplog, fake_files,
+) -> None:
+    body = _pending(
+        tmp_path,
+        monkeypatch,
+        [_container("outdated", digest=OLD)],
+        {"outdated": "repo/proxy:latest"},
+        fake_files=fake_files,
+    )
+
+    item = body["grouping"]["groups"][0]["items"][0]
+    assert item["docker_endpoint_services"] == []
+    assert "plan review still blocks it" not in caplog.text
+
+
+def test_pending_marks_docker_endpoint_and_the_pending_stack_whose_network_it_uses(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    body = _pending(
+        tmp_path,
+        monkeypatch,
+        [_container("outdated", digest=OLD), _container("network", digest=OLD)],
+        {"outdated": "repo/proxy:latest", "network": "repo/proxy:latest"},
+        fake_files={
+            **SIDECAR_FILES,
+            "compose-containers.tsv": (
+                "cid-outdated\toutdated\tproxy\ncid-network\tnetwork\tproxy\n"
+            ),
+            "containers/cid-network.dns.json": NETWORK_OWNER,
+        },
+    )
+
+    assert {
+        group["name"]: group["items"][0]["docker_endpoint_services"]
+        for group in body["grouping"]["groups"]
+    } == {"network": ["proxy"], "outdated": ["proxy"]}
+
+
+def test_pending_marks_nothing_when_wudup_uses_a_local_docker_socket(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    body = _pending(
+        tmp_path,
+        monkeypatch,
+        [_container("outdated", digest=OLD)],
+        {"outdated": "repo/proxy:latest"},
+        env={"DOCKER_HOST": "unix:///var/run/docker.sock"},
+        # These containers would be marked for a network DOCKER_HOST.
+        fake_files={**SIDECAR_FILES, "containers/cid-network.dns.json": NETWORK_OWNER},
+    )
+
+    item = body["grouping"]["groups"][0]["items"][0]
+    assert item["docker_endpoint_services"] == []
