@@ -133,6 +133,9 @@ def pending_response_with_snapshot(
     wud_metadata_by_line = web_wud_api.metadata_response_by_line(wud_metadata)
     source_ids_by_line = dict(source.source_ids_by_line or {})
     metadata_status_by_line = dict(source.metadata_status_by_line or {})
+    wud_containers = (
+        () if source.wud_snapshot is None else source.wud_snapshot.inventory_containers
+    )
     grouping = (
         _pending_grouping_response(
             settings,
@@ -141,11 +144,7 @@ def pending_response_with_snapshot(
             source=source.active,
             source_ids_by_line=source_ids_by_line,
             metadata_status_by_line=metadata_status_by_line,
-            wud_containers=(
-                ()
-                if source.wud_snapshot is None
-                else source.wud_snapshot.inventory_containers
-            ),
+            wud_containers=wud_containers,
         )
         if include_grouping
         else PendingGrouping(status="unavailable")
