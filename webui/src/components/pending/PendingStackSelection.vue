@@ -10,6 +10,7 @@ import type {
   SecurityScanInfo,
 } from "../../api/client";
 import type {
+  DockerEndpointPendingItem,
   RuntimeDeferredPendingItem,
   SnoozedPendingItem,
 } from "../../views/pending/snoozeSelection";
@@ -47,7 +48,7 @@ defineProps<{
   stackGroups: PendingStackGroup[];
   stoppedItems: RuntimeDeferredPendingItem[];
   selfUpdateItems: SnoozedPendingItem[];
-  dockerEndpointItems: SnoozedPendingItem[];
+  dockerEndpointItems: DockerEndpointPendingItem[];
   stackHasSelection: (group: PendingStackGroup) => boolean;
   stackIndeterminate: (group: PendingStackGroup) => boolean;
   stackSelected: (group: PendingStackGroup) => boolean;
@@ -108,6 +109,9 @@ function verifiedLineNumbers(group: PendingStackGroup): number[] {
     />
 
     <PendingSnoozedEntriesPanel
+      :release-note-for="releaseNoteFor"
+      :release-note-reason="releaseNoteReason"
+      :release-note-status="releaseNoteStatus"
       :risk-cues="riskCues"
       :security-scan-for="securityScanFor"
       :selected-selection-key-set="selectedSelectionKeySet"

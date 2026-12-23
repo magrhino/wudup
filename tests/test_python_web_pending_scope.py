@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -15,15 +16,20 @@ OLD = f"sha256:{'a' * 64}"
 NEW = f"sha256:{'b' * 64}"
 
 
-def _container(stack: str, *, digest: str, container_id: str = "") -> dict[str, object]:
+def _container(
+    stack: str, *, digest: str, container_id: str = "", tag: str = "latest",
+    remote_tag: str = "latest",
+) -> dict[str, object]:
     outdated = digest != NEW
     container = _wud_api_container(
         name=f"{stack}-proxy",
         image="repo/proxy",
-        tag="latest",
-        remote_tag="latest",
+        tag=tag,
+        remote_tag=remote_tag,
         remote_digest=NEW,
-        update_kind="digest" if outdated else "unknown",
+        update_kind=(
+            "unknown" if not outdated else "digest" if tag == remote_tag else "tag"
+        ),
         update_available=outdated,
     )
     container["id"] = container_id or f"cid-{stack}"
@@ -40,11 +46,16 @@ def _pending(
     monkeypatch: pytest.MonkeyPatch,
     containers: list[dict[str, object]],
     images: dict[str, str],
+    *,
+    env: dict[str, str] | None = None,
+    fake_files: dict[str, str] | None = None,
 ) -> dict:
     fake_env, fake_root = _fake_docker_env(tmp_path)
     _install_wud_api(monkeypatch, containers=containers)
     for stack, image in images.items():
         _make_fake_stack(tmp_path, fake_root, stack, [("proxy", image, f"cid-{stack}")])
+    for name, content in (fake_files or {}).items():
+        (fake_root / name).write_text(content, encoding="utf-8")
     client = _client(
         tmp_path,
         {
@@ -52,6 +63,7 @@ def _pending(
             "WUD_PENDING_SOURCE": "api",
             "WUD_API_BASE_URL": "https://wud.pending-scope.test:3000",
             **fake_env,
+            **(env or {}),
         },
     )
     response = client.get("/api/v1/pending")
@@ -108,3 +120,88 @@ def test_pending_keeps_update_that_no_other_stack_lists(
     )
 
     assert _stacks(body) == ["updated"]
+
+
+@pytest.mark.parametrize(
+    ("tag", "remote_tag", "updated_image", "env"),
+    [
+        ("1.0", "2.0", "repo/proxy:1.0", {}),
+        ("latest", "latest", f"repo/proxy:latest@{OLD}", {}),
+        ("latest", "latest", "repo/proxy:latest", {"WUD_DIGEST_PIN_UPDATES": "true"}),
+    ],
+    ids=["tag-update", "pinned-compose-image", "digest-pinning-on"],
+)
+def test_pending_keeps_current_stack_whose_compose_file_needs_an_edit(
+    tmp_path: Path, monkeypatch, tag, remote_tag, updated_image, env,
+) -> None:
+    body = _pending(
+        tmp_path,
+        monkeypatch,
+        [
+            _container("updated", digest=NEW, tag=tag, remote_tag=remote_tag),
+            _container("outdated", digest=OLD, tag=tag, remote_tag=remote_tag),
+        ],
+        {"updated": updated_image, "outdated": f"repo/proxy:{tag}"},
+        env=env,
+    )
+
+    assert _stacks(body) == ["outdated", "updated"]
+
+
+def test_pending_keeps_current_stack_when_compose_cannot_confirm_it(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    body = _pending(
+        tmp_path,
+        monkeypatch,
+        [_container("updated", digest=NEW), _container("outdated", digest=OLD)],
+        SHARED,
+        fake_files={"stacks/updated/ps_fail": ""},
+    )
+
+    assert _stacks(body) == ["outdated", "updated"]
+
+
+# The fake Docker environment sets DOCKER_HOST=tcp://docker:2375.
+SIDECAR_FILES = {
+    "compose-containers.tsv": "cid-outdated\toutdated\tproxy\n",
+    # The proxy shares another container's network, which owns the DOCKER_HOST name.
+    "containers/cid-outdated.dns.json": json.dumps(
+        {
+            "Id": "cid-outdated",
+            "Name": "/outdated-proxy-1",
+            "Service": "proxy",
+            "Networks": {},
+            "NetworkMode": "container:cid-network",
+        }
+    ),
+}
+NETWORK_OWNER = json.dumps(
+    {
+        "Id": "cid-network",
+        "Name": "/network",
+        "Service": "network",
+        "Networks": {"net": {"Aliases": ["docker"]}},
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("network_owner", "expected"),
+    [(NETWORK_OWNER, ["proxy"]), ("not json", [])],
+    ids=["shared-network", "lookup-fails"],
+)
+def test_pending_marks_docker_endpoint_and_survives_a_failed_lookup(
+    tmp_path: Path, monkeypatch, caplog, network_owner, expected,
+) -> None:
+    body = _pending(
+        tmp_path,
+        monkeypatch,
+        [_container("outdated", digest=OLD)],
+        {"outdated": "repo/proxy:latest"},
+        fake_files={**SIDECAR_FILES, "containers/cid-network.dns.json": network_owner},
+    )
+
+    item = body["grouping"]["groups"][0]["items"][0]
+    assert item["docker_endpoint_services"] == expected
+    assert ("plan review still blocks it" in caplog.text) is (not expected)

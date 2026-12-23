@@ -11,6 +11,7 @@ import type {
 import type { ReleaseChangelogState } from "../../utils/releaseChangelog";
 import type { SafetyCue } from "./safetyCues";
 import type {
+  DockerEndpointPendingItem,
   RuntimeDeferredPendingItem,
   SnoozedPendingItem,
 } from "./snoozeSelection";
@@ -30,7 +31,7 @@ type UsePendingSearchStateOptions = {
   snoozedItems: ComputedRef<SnoozedPendingItem[]>;
   stoppedItems: ComputedRef<RuntimeDeferredPendingItem[]>;
   selfUpdateItems: ComputedRef<SnoozedPendingItem[]>;
-  dockerEndpointItems: ComputedRef<SnoozedPendingItem[]>;
+  dockerEndpointItems: ComputedRef<DockerEndpointPendingItem[]>;
   selectableLineNumbers: ComputedRef<number[]>;
   selectableSelections: ComputedRef<PlanSelectionRequest[]>;
   selectAllLabel: ComputedRef<string>;

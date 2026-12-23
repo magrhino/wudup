@@ -356,8 +356,9 @@ def _pending_grouping_response(
     metadata_status_by_line: dict[int, PendingMetadataStatus],
     wud_containers: Sequence[web_wud_api.WudApiContainer] = (),
 ) -> PendingGrouping:
+    config = _effective_config(settings)
     grouping = resolve_pending_groups(
-        _effective_config(settings),
+        config,
         parsed,
         host_docker_base=settings.host_docker_base,
         environ=settings.command_env,
@@ -367,7 +368,10 @@ def _pending_grouping_response(
     )
     runner = CommandRunner(env=settings.command_env)
     grouping = web_pending_scope.without_current_updates(
-        grouping, wud_containers, ComposeCli(runner=runner),
+        grouping,
+        wud_containers,
+        ComposeCli(runner=runner),
+        digest_pin_updates=config.digest_pin_updates,
     )
     grouping = web_pending_scope.with_docker_endpoint_services(
         grouping,

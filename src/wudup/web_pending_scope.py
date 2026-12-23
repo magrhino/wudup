@@ -34,12 +34,18 @@ def without_current_updates(
     grouping: PendingGroupingResult,
     wud_containers: Sequence[WudApiContainer],
     compose: ComposeCli,
+    *,
+    digest_pin_updates: bool,
 ) -> PendingGroupingResult:
     """Drop updates from stacks whose containers already run the new image.
 
     A line stays in every stack when dropping it would leave it in none: WUD
-    still reports the update, so it must not disappear from the page.
+    still reports the update, so it must not disappear from the page. Nothing is
+    dropped while digest pinning is on, because the Compose file of a stack that
+    already runs the new image may still need its pin.
     """
+    if digest_pin_updates:
+        return grouping
 
     candidates = _reported_current(grouping, wud_containers)
     if not candidates:

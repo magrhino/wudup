@@ -304,6 +304,9 @@ describe("release skips", () => {
     const group = pendingGrouping([skipped, snoozed]).groups[0]!;
     const wrapper = mount(PendingSnoozedEntriesPanel, {
       props: {
+        releaseNoteFor: () => null,
+        releaseNoteReason: () => "",
+        releaseNoteStatus: () => "",
         riskCues: () => [],
         securityScanFor: () => null,
         selectedSelectionKeySet: new Set<string>(),

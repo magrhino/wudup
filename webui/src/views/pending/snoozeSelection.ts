@@ -20,6 +20,10 @@ export type SnoozedPendingItem = {
 
 export type RuntimeDeferredPendingItem = SnoozedPendingItem;
 
+export type DockerEndpointPendingItem = SnoozedPendingItem & {
+  snoozed: boolean;
+};
+
 export function activeSnoozedServiceKeys(
   snoozes: SnoozeSelectionRecord[],
 ): Set<string> {
@@ -121,11 +125,16 @@ export function itemBlockedFromApply(item: PendingGroupedItem): boolean {
 
 export function dockerEndpointItemsForGroups(
   groups: PendingStackGroup[],
-): SnoozedPendingItem[] {
+  snoozedServiceKeys: Set<string>,
+): DockerEndpointPendingItem[] {
   return groups.flatMap((group) =>
     group.items
       .filter(itemStopsDockerEndpoint)
-      .map((item) => ({ group, item })),
+      .map((item) => ({
+        group,
+        item,
+        snoozed: itemHasSnoozedService(group, item, snoozedServiceKeys),
+      })),
   );
 }
 

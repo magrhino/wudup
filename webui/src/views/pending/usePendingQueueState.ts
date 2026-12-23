@@ -82,7 +82,10 @@ export function usePendingQueueState() {
     selfUpdateItemsForGroups(rawStackGroups.value),
   );
   const dockerEndpointItems = computed(() =>
-    dockerEndpointItemsForGroups(rawStackGroups.value),
+    dockerEndpointItemsForGroups(
+      rawStackGroups.value,
+      bulkSnoozedServiceKeys.value,
+    ),
   );
   const applyableStackGroups = computed(() =>
     stackGroupsWithoutBlockedItems(rawStackGroups.value),

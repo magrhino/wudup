@@ -353,8 +353,15 @@ describe("pending helper modules", () => {
     const groups = pendingGrouping([wud, wudup, proxy]).groups;
 
     expect(
-      dockerEndpointItemsForGroups(groups).map(({ item }) => item.line_no),
-    ).toEqual([3]);
+      dockerEndpointItemsForGroups(groups, new Set()).map(
+        ({ item, snoozed }) => [item.line_no, snoozed],
+      ),
+    ).toEqual([[3, false]]);
+    expect(
+      dockerEndpointItemsForGroups(groups, new Set(["media/proxy"])).map(
+        ({ snoozed }) => snoozed,
+      ),
+    ).toEqual([true]);
 
     expect(
       selfUpdateItemsForGroups(groups).map(({ item }) => item.line_no),
