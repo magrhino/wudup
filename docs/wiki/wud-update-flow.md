@@ -100,7 +100,8 @@ visible selectable updates; **Clear selection** clears hidden selections too.
 Stopped/unverified services are excluded from bulk selection. WUDup itself and the
 container it reaches Docker through (such as a socket proxy) are listed separately
 and cannot be selected; update the proxy from the host. When several stacks use
-the same image, only the stacks that still run the older image are listed.
+the same image, stacks already running the new image are left out, unless their
+Compose file may still need a change, such as a digest pin.
 Stale metadata can
 still block a selected update from review. Counts can overlap or use different
 units, so detected, pending and selectable counts are not additive.
