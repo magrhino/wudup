@@ -63,10 +63,11 @@ import { mountWithApp, naiveStubs } from "./helpers/mount";
 import {
   activeSnoozedServiceKeys,
   runtimeDeferredItemsForGroups,
+  dockerEndpointItemsForGroups,
   selfUpdateItemsForGroups,
   snoozedItemsForGroups,
   stackGroupsWithoutRuntimeDeferredItems,
-  stackGroupsWithoutSelfUpdateItems,
+  stackGroupsWithoutBlockedItems,
 } from "../src/views/pending/snoozeSelection";
 
 type RenderColumn = {
@@ -337,20 +338,29 @@ describe("pending helper modules", () => {
     ).toEqual([1]);
   });
 
-  it("keeps updates to WUDup itself out of stack groups", () => {
+  it("keeps updates to WUDup and its Docker endpoint out of stack groups", () => {
     const wud = pendingGroupedItem({ line_no: 1, services: ["wud"] });
     const wudup = pendingGroupedItem({
       line_no: 2,
       services: ["wudup"],
       self_update_services: ["wudup"],
     });
-    const groups = pendingGrouping([wud, wudup]).groups;
+    const proxy = pendingGroupedItem({
+      line_no: 3,
+      services: ["proxy"],
+      docker_endpoint_services: ["proxy"],
+    });
+    const groups = pendingGrouping([wud, wudup, proxy]).groups;
+
+    expect(
+      dockerEndpointItemsForGroups(groups).map(({ item }) => item.line_no),
+    ).toEqual([3]);
 
     expect(
       selfUpdateItemsForGroups(groups).map(({ item }) => item.line_no),
     ).toEqual([2]);
     expect(
-      stackGroupsWithoutSelfUpdateItems(groups).flatMap((group) =>
+      stackGroupsWithoutBlockedItems(groups).flatMap((group) =>
         group.items.map((item) => item.line_no),
       ),
     ).toEqual([1]);

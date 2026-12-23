@@ -573,12 +573,16 @@ inspect_cmd(){
   log_call "inspect $target"
 
   if [[ "$format" == *'.NetworkSettings.Networks'* ]]; then
-    local dns_file="$ROOT/containers/$target.dns.json"
-    if [[ -f "$dns_file" ]]; then
-      cat "$dns_file"
-    else
-      printf '{"Id":"%s","Name":"/%s","Service":"","Networks":{}}\n' "$target" "$target"
-    fi
+    local dns_file
+    for target in "$@"; do
+      dns_file="$ROOT/containers/$target.dns.json"
+      if [[ -f "$dns_file" ]]; then
+        cat "$dns_file"
+        printf '\n'
+      else
+        printf '{"Id":"%s","Name":"/%s","Service":"","Networks":{}}\n' "$target" "$target"
+      fi
+    done
     return 0
   fi
 

@@ -47,6 +47,7 @@ defineProps<{
   stackGroups: PendingStackGroup[];
   stoppedItems: RuntimeDeferredPendingItem[];
   selfUpdateItems: SnoozedPendingItem[];
+  dockerEndpointItems: SnoozedPendingItem[];
   stackHasSelection: (group: PendingStackGroup) => boolean;
   stackIndeterminate: (group: PendingStackGroup) => boolean;
   stackSelected: (group: PendingStackGroup) => boolean;
@@ -114,6 +115,7 @@ function verifiedLineNumbers(group: PendingStackGroup): number[] {
       :snoozed-items="snoozedItems"
       :stopped-items="stoppedItems"
       :self-update-items="selfUpdateItems"
+      :docker-endpoint-items="dockerEndpointItems"
       :tag-input-props="tagInputProps"
       :tag-override-value="tagOverrideValue"
       @toggle-item="(item, checked) => emit('toggleItem', item, checked)"
@@ -175,6 +177,7 @@ function verifiedLineNumbers(group: PendingStackGroup): number[] {
         !snoozedItems.length &&
         !stoppedItems.length &&
         !selfUpdateItems.length &&
+        !dockerEndpointItems.length &&
         !unmatchedItems.length
       "
       :latest-run-id="latestRunId"

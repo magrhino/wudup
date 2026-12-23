@@ -32,6 +32,7 @@ defineProps<{
   snoozedItems: SnoozedPendingItem[];
   stoppedItems: RuntimeDeferredPendingItem[];
   selfUpdateItems: SnoozedPendingItem[];
+  dockerEndpointItems: SnoozedPendingItem[];
   tagInputProps: (item: Pick<PendingItem, "image">) => PendingTagInputProps;
   tagOverrideValue: (item: PendingItem) => string;
 }>();
@@ -104,6 +105,12 @@ function selfUpdateMeta(item: PendingGroupedItem): string {
   const services = item.self_update_services ?? [];
   return `${services.join(", ")} runs WUDup, and an update job would stop it partway through. Use the self-update action, or update this stack from the host.`;
 }
+
+function dockerEndpointMeta(item: PendingGroupedItem): string {
+  const endpoint = (item.docker_endpoint_services ?? []).join(", ");
+  const services = item.services.join(" ");
+  return `WUDup reaches Docker through ${endpoint}, so updating it here would cut WUDup off partway through. In the stack folder on the host, run: docker compose pull ${services} && docker compose up -d ${services}`;
+}
 </script>
 
 <template>
@@ -144,6 +151,51 @@ function selfUpdateMeta(item: PendingGroupedItem): string {
           :risk-cues="riskCues(item)"
           :security-scan="securityScanFor(item)"
           :meta-detail="selfUpdateMeta(item)"
+          :show-diagnostic="false"
+          :show-release-notes="false"
+          :show-tag-input="false"
+        />
+      </div>
+    </details>
+  </article>
+
+  <article v-if="dockerEndpointItems.length" class="stack-card needs-review">
+    <div class="stack-card-header">
+      <div class="stack-title-block">
+        <strong class="wrap-anywhere">WUDup's Docker connection</strong>
+        <span class="stack-path wrap-anywhere">
+          Update separately, from the host.
+        </span>
+      </div>
+      <div class="stack-card-side">
+        <div class="stack-card-tags">
+          <n-tag size="small" type="warning">
+            {{ pluralize(dockerEndpointItems.length, "item") }}
+          </n-tag>
+        </div>
+      </div>
+    </div>
+    <details class="stack-details">
+      <summary
+        class="disclosure-summary disclosure-summary-triangle"
+        aria-label="Details for WUDup's Docker connection"
+      >
+        Details
+      </summary>
+      <div class="stack-items">
+        <PendingUpdateRow
+          v-for="{ group, item } in dockerEndpointItems"
+          :key="`docker-endpoint-${pendingSelectionKey(pendingSelectionForItem(item))}`"
+          :item="item"
+          :selected="false"
+          select-disabled
+          :group-name="group.name"
+          :service-label="groupedItemServices(item)"
+          status-label="Update from host"
+          status-tag-type="warning"
+          :risk-cues="riskCues(item)"
+          :security-scan="securityScanFor(item)"
+          :meta-detail="dockerEndpointMeta(item)"
           :show-diagnostic="false"
           :show-release-notes="false"
           :show-tag-input="false"

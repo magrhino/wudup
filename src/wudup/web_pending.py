@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any, Protocol
 
@@ -9,6 +11,7 @@ from fastapi import HTTPException, Request
 
 from . import (
     web_database,
+    web_pending_scope,
     web_pending_snoozes,
     web_pending_sources,
     web_release_skips,
@@ -138,6 +141,11 @@ def pending_response_with_snapshot(
             source=source.active,
             source_ids_by_line=source_ids_by_line,
             metadata_status_by_line=metadata_status_by_line,
+            wud_containers=(
+                ()
+                if source.wud_snapshot is None
+                else source.wud_snapshot.inventory_containers
+            ),
         )
         if include_grouping
         else PendingGrouping(status="unavailable")
@@ -346,6 +354,7 @@ def _pending_grouping_response(
     source: str,
     source_ids_by_line: dict[int, str],
     metadata_status_by_line: dict[int, PendingMetadataStatus],
+    wud_containers: Sequence[web_wud_api.WudApiContainer] = (),
 ) -> PendingGrouping:
     grouping = resolve_pending_groups(
         _effective_config(settings),
@@ -355,6 +364,16 @@ def _pending_grouping_response(
         known_digest_provenance_by_service=(
             web_database.known_digest_provenance_by_service(settings)
         ),
+    )
+    runner = CommandRunner(env=settings.command_env)
+    grouping = web_pending_scope.without_current_updates(
+        grouping, wud_containers, ComposeCli(runner=runner),
+    )
+    grouping = web_pending_scope.with_docker_endpoint_services(
+        grouping,
+        DockerCli(runner=runner),
+        os.environ if settings.command_env is None else settings.command_env,
+        timeout_seconds=_PENDING_DOCKER_TIMEOUT_SECONDS,
     )
     runtime_service_states = _pending_runtime_service_states(settings)
     release_skips = web_release_skips.pending_release_skips(
@@ -453,6 +472,7 @@ def _pending_grouped_item(
         action=item.action,
         selection_id=item.selection_id,
         self_update_services=list(item.self_update_services),
+        docker_endpoint_services=list(item.docker_endpoint_services),
         diagnostic=(
             None
             if item.diagnostic is None

@@ -1012,9 +1012,16 @@ def test_plan_review_blocks_service_serving_docker_endpoint(tmp_path: Path) -> N
         }),
         encoding="utf-8",
     )
+    (case.fake_root / "compose-containers.tsv").write_text(
+        "cid-active\tactive\tapp\ncid-backup\tbackup\tapp\n", encoding="utf-8",
+    )
     pending = case.client.get("/api/v1/pending").json()
     active = next(g for g in pending["grouping"]["groups"] if g["name"] == "active")
     assert active["items"][0]["self_update_services"] == []
+    assert {
+        group["name"]: group["items"][0]["docker_endpoint_services"]
+        for group in pending["grouping"]["groups"]
+    } == {"active": ["app"], "backup": []}
 
     result = _review_and_reject_apply(
         case.client, case.headers, [_selection_for_group(case.client, "active")],

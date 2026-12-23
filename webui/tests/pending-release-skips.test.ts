@@ -314,6 +314,7 @@ describe("release skips", () => {
         ],
         stoppedItems: [],
         selfUpdateItems: [],
+        dockerEndpointItems: [],
         tagInputProps: () => ({}),
         tagOverrideValue: () => "",
       },

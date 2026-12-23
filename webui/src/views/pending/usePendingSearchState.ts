@@ -30,6 +30,7 @@ type UsePendingSearchStateOptions = {
   snoozedItems: ComputedRef<SnoozedPendingItem[]>;
   stoppedItems: ComputedRef<RuntimeDeferredPendingItem[]>;
   selfUpdateItems: ComputedRef<SnoozedPendingItem[]>;
+  dockerEndpointItems: ComputedRef<SnoozedPendingItem[]>;
   selectableLineNumbers: ComputedRef<number[]>;
   selectableSelections: ComputedRef<PlanSelectionRequest[]>;
   selectAllLabel: ComputedRef<string>;
@@ -93,6 +94,13 @@ export function usePendingSearchState(options: UsePendingSearchStateOptions) {
       pendingSearchContext,
     ),
   );
+  const filteredDockerEndpointItems = computed(() =>
+    filterSnoozedItems(
+      options.dockerEndpointItems.value,
+      pendingSearchText.value,
+      pendingSearchContext,
+    ),
+  );
   const filteredSnoozedCandidates = computed(() =>
     filterSnoozedCandidates(
       options.snoozedCandidates.value,
@@ -113,6 +121,7 @@ export function usePendingSearchState(options: UsePendingSearchStateOptions) {
         ...filteredSnoozedItems.value.map(({ item }) => item.line_no),
         ...filteredStoppedItems.value.map(({ item }) => item.line_no),
         ...filteredSelfUpdateItems.value.map(({ item }) => item.line_no),
+        ...filteredDockerEndpointItems.value.map(({ item }) => item.line_no),
         ...filteredUnmatchedItems.value.map((item) => item.line_no),
       ];
     }
@@ -204,6 +213,7 @@ export function usePendingSearchState(options: UsePendingSearchStateOptions) {
 
   return {
     clearPendingSearch,
+    filteredDockerEndpointItems,
     filteredPendingItems,
     filteredSelfUpdateItems,
     filteredSnoozedCandidates,

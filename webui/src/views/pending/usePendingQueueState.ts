@@ -18,14 +18,15 @@ import {
 } from "./safetyCues";
 import {
   activeSnoozedServiceKeys as buildActiveSnoozedServiceKeys,
-  itemUpdatesWudup,
+  dockerEndpointItemsForGroups,
+  itemBlockedFromApply,
   matchingSnoozedServiceKeys,
   pendingServiceKeysForGroups,
   runtimeDeferredItemsForGroups,
   selectableLineNumbersForGroups,
   selfUpdateItemsForGroups,
   snoozedItemsForGroups,
-  stackGroupsWithoutSelfUpdateItems,
+  stackGroupsWithoutBlockedItems,
   stackGroupsWithoutSnoozedItems,
   stackGroupsWithoutRuntimeDeferredItems,
 } from "./snoozeSelection";
@@ -75,13 +76,16 @@ export function usePendingQueueState() {
       pendingServiceKeys.value,
     ),
   );
-  // WUDup cannot recreate itself from an apply job, so these never join a
-  // selection, even from the snoozed or stopped panels.
+  // WUDup cannot recreate itself or its Docker endpoint from an apply job, so
+  // these never join a selection, even from the snoozed or stopped panels.
   const selfUpdateItems = computed(() =>
     selfUpdateItemsForGroups(rawStackGroups.value),
   );
+  const dockerEndpointItems = computed(() =>
+    dockerEndpointItemsForGroups(rawStackGroups.value),
+  );
   const applyableStackGroups = computed(() =>
-    stackGroupsWithoutSelfUpdateItems(rawStackGroups.value),
+    stackGroupsWithoutBlockedItems(rawStackGroups.value),
   );
   const snoozedItems = computed(() =>
     snoozedItemsForGroups(
@@ -136,7 +140,7 @@ export function usePendingQueueState() {
       return selectionsForItems([
         ...rawStackGroups.value
           .flatMap((group) => group.items)
-          .filter((item) => !itemUpdatesWudup(item)),
+          .filter((item) => !itemBlockedFromApply(item)),
         ...unmatchedItems.value,
       ]);
     }
@@ -230,6 +234,7 @@ export function usePendingQueueState() {
     allLineNumbers,
     activeSnoozedServiceKeys,
     bulkSnoozedServiceKeys,
+    dockerEndpointItems,
     groupingReady,
     latestRun,
     pendingHeadingText,

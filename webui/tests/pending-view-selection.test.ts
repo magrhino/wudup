@@ -257,6 +257,48 @@ describe("pending view selection actions", () => {
     expect(wudupInput.element.disabled).toBe(true);
   });
 
+  it("leaves the Docker endpoint WUDup uses out of Select all", async () => {
+    const app = pendingGroupedItem({
+      line_no: 1,
+      image: "repo/app:latest",
+      services: ["app"],
+      running_services: ["app"],
+    });
+    const proxy = pendingGroupedItem({
+      line_no: 2,
+      image: "lscr.io/linuxserver/socket-proxy:latest",
+      services: ["socket-proxy"],
+      running_services: ["socket-proxy"],
+      docker_endpoint_services: ["socket-proxy"],
+    });
+    const { pinia, settings, updates } = setupStores(true);
+    updates.pending = {
+      ...pendingResponse([app, proxy]),
+      grouping: pendingGrouping([app, proxy]),
+    };
+    mockPendingLifecycle(settings, updates);
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("WUDup's Docker connection");
+    expect(wrapper.text()).toContain("docker compose up -d socket-proxy");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Select all stack updates"))
+      ?.trigger("click");
+
+    const appInput = wrapper.find<HTMLInputElement>(
+      'input[aria-label="Select update repo/app:latest"]',
+    );
+    const proxyInputs = wrapper.findAll<HTMLInputElement>(
+      'input[aria-label="Select update lscr.io/linuxserver/socket-proxy:latest"]',
+    );
+    expect(appInput.element.checked).toBe(true);
+    expect(proxyInputs).toHaveLength(1);
+    expect(proxyInputs[0]!.element.checked).toBe(false);
+    expect(proxyInputs[0]!.element.disabled).toBe(true);
+  });
+
   it("keeps a snoozed update to WUDup itself out of the snoozed panel", async () => {
     const wudup = pendingGroupedItem({
       line_no: 1,

@@ -111,6 +111,24 @@ export function itemUpdatesWudup(item: PendingGroupedItem): boolean {
   return Boolean(item.self_update_services?.length);
 }
 
+export function itemStopsDockerEndpoint(item: PendingGroupedItem): boolean {
+  return !itemUpdatesWudup(item) && Boolean(item.docker_endpoint_services?.length);
+}
+
+export function itemBlockedFromApply(item: PendingGroupedItem): boolean {
+  return itemUpdatesWudup(item) || itemStopsDockerEndpoint(item);
+}
+
+export function dockerEndpointItemsForGroups(
+  groups: PendingStackGroup[],
+): SnoozedPendingItem[] {
+  return groups.flatMap((group) =>
+    group.items
+      .filter(itemStopsDockerEndpoint)
+      .map((item) => ({ group, item })),
+  );
+}
+
 export function selfUpdateItemsForGroups(
   groups: PendingStackGroup[],
 ): SnoozedPendingItem[] {
@@ -121,14 +139,14 @@ export function selfUpdateItemsForGroups(
   );
 }
 
-export function stackGroupsWithoutSelfUpdateItems(
+export function stackGroupsWithoutBlockedItems(
   groups: PendingStackGroup[],
 ): PendingStackGroup[] {
   return groups
     .map((group) =>
       stackGroupWithItems(
         group,
-        group.items.filter((item) => !itemUpdatesWudup(item)),
+        group.items.filter((item) => !itemBlockedFromApply(item)),
       ),
     )
     .filter((group) => group.items.length > 0);

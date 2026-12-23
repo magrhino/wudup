@@ -93,6 +93,7 @@ const {
   selectableLineNumbers,
   selectableSelections,
   selectAllLabel,
+  dockerEndpointItems,
   selfUpdateItems,
   snoozedCandidates,
   snoozedItems,
@@ -104,6 +105,7 @@ const {
 const {
   clearPendingSearch,
   filteredPendingItems,
+  filteredDockerEndpointItems,
   filteredSelfUpdateItems,
   filteredSnoozedCandidates,
   filteredSnoozedItems,
@@ -124,6 +126,7 @@ const {
   snoozedCandidates,
   snoozedItems,
   stoppedItems,
+  dockerEndpointItems,
   selfUpdateItems,
   selectableLineNumbers,
   selectableSelections,
@@ -839,6 +842,7 @@ onBeforeUnmount(() => {
         :snoozed-items="filteredSnoozedItems"
         :stopped-items="filteredStoppedItems"
         :self-update-items="filteredSelfUpdateItems"
+        :docker-endpoint-items="filteredDockerEndpointItems"
         :stack-groups="filteredStackGroups"
         :stack-has-selection="stackHasSelection"
         :stack-indeterminate="stackIndeterminate"
