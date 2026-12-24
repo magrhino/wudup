@@ -5,6 +5,7 @@ module does not access SQLite or decide cache freshness or security urgency."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import re
@@ -115,6 +116,12 @@ class GitHubClient:
                     f"HTTP 401 {exc.reason} for {url}."
                 ) from exc
             raise
+        except http.client.HTTPException as exc:
+            # A cut-off reply is not an OSError, which callers treat as a failed
+            # request.
+            raise OSError(
+                f"GitHub closed the connection before the reply for {url} was complete"
+            ) from exc
 
     def repository_advisory(self, repo: str, advisory_id: str) -> object:
         if not _github_repo_valid(repo) or not GHSA_ID_RE.fullmatch(advisory_id):

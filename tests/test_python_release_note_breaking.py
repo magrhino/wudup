@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import http.client
+import time
 import unittest
 import urllib.error
 from collections.abc import Mapping
+from unittest import mock
 
 from wudup.release_note_breaking import has_breaking_wording
 from wudup.release_note_models import ReleaseNoteContext, ReleaseNoteInfo
@@ -83,6 +86,48 @@ class BreakingWordingTests(unittest.TestCase):
         target = "- The API has breaking response changes\n  - `b` is gone"
         self.assertTrue(has_breaking_wording(target, installed))
 
+    def test_entry_that_moves_below_a_breaking_heading_is_new(self) -> None:
+        for heading, earlier in (
+            ("## Breaking changes", "## Deprecated"),
+            ("**Breaking changes**", "## Deprecated"),
+            ("**Breaking changes**", "**Deprecated**"),
+            ("**Breaking changes**", "**Deprecated for later removal**"),
+            ("- Breaking changes:", "- Deprecated:"),
+            ("## Breaking changes", "## Non-breaking changes"),
+            ("## Breaking changes\n### API", "## Deprecated\n### API"),
+        ):
+            with self.subTest(heading=heading, earlier=earlier):
+                installed = f"{heading}\n- A\n\n{earlier}\n- Drop the v1 API"
+                target = f"{heading}\n- Drop the v1 API"
+                self.assertTrue(has_breaking_wording(target, installed))
+                self.assertFalse(has_breaking_wording(installed, installed))
+
+    def test_repeated_announcement_counts_when_sibling_bullets_are_new(self) -> None:
+        for intro in (
+            "- This release has breaking changes, see below",
+            "- This release has a breaking change, see the notes",
+        ):
+            with self.subTest(intro=intro):
+                installed = f"{intro}\n- Old"
+                target = f"{intro}\n- The port is now 9000"
+                self.assertTrue(has_breaking_wording(target, installed))
+
+    def test_long_repetitive_notes_are_checked_quickly(self) -> None:
+        for name, body in {
+            "phrases": "no schema migrations, a\n" * 20_000,
+            "deprecated": "deprecated x " * 40_000,
+            "bullets": "".join(f"- breaking {n}\n" for n in range(20_000)),
+            "headings": "".join(f"## breaking {n}\n" for n in range(20_000)),
+            "paragraphs": "breaking\n\n" * 20_000,
+            "title": f"non-breaking{'*' * 400_000} x",
+        }.items():
+            with self.subTest(name=name):
+                started = time.monotonic()
+                has_breaking_wording(body, f"{body}\n\n- end")
+                has_breaking_wording(f"{body}\n\n- new", body)
+                # Generous: the quadratic version needed minutes.
+                self.assertLess(time.monotonic() - started, 10)
+
     def test_other_os_requirements_are_ignored(self) -> None:
         for line in (
             "- macOS: calibre now requires macOS 15 (Sequoia) or newer",
@@ -113,10 +158,10 @@ class BreakingWordingTests(unittest.TestCase):
         for line in (
             "- Fix a regression that caused non-breaking\n  spaces to be converted",
             "## Non-breaking changes",
+            "**Non-breaking changes:**",
             "There are no database migrations and no new settings.",
-            "Nothing changes unless telemetry is on, and there are no database migrations.",
-            "- Nothing else changes: no migrations, no renamed or removed settings",
-            "Sort keys are unchanged, so no migration is needed.",
+            "Faster search.\n\nNo database migrations.",
+            "Faster search. No migration is needed.",
         ):
             with self.subTest(line=line):
                 self.assertFalse(has_breaking_wording(line))
@@ -132,6 +177,19 @@ class BreakingWordingTests(unittest.TestCase):
             "There are no database migrations.\n\nYou must start from scratch.",
             "No migration is needed unless you use Postgres.",
             "No database migrations. Breaking: the default port changed.",
+            "Nothing changes unless telemetry is on, and there are no database migrations.",
+            "Mostly non-breaking, but the config file moved and you must edit it.",
+            "All changes are non-breaking except the dropped v1 API.",
+            "All changes are non-breaking with the exception of the v1 API.",
+            "All API changes are non-breaking; the v1 API is deleted.",
+            "Using SQLite? No database migrations are needed.",
+            "No database migrations.\n\nFixes.\n\nSee the upgrade\nnotes for the limit.",
+            "This is not a non-breaking change.",
+            "No database migrations are needed for 2.x, except from 1.x.",
+            "Except for Postgres users, there are no database migrations.",
+            "If you are on 2.x no migration is needed; older installs run the converter.",
+            "No database migrations are needed when upgrading from 3.1.",
+            "You must convert the config.\n\nThere are no database migrations.",
             "- Breaking and non-breaking API changes",
             "No database migrations.\n\n- Migration 12 rebuilds the index",
             "No database migrations.\n\nFixes.\n\n### Upgrade notes\n- Cache limit",
@@ -273,6 +331,15 @@ class InstalledReleaseTests(unittest.TestCase):
                 info, _calls = self.github(error)
             self.assertTrue(info.breaking)
             self.assertIn("stays marked as possibly breaking", logs.output[0])
+
+    def test_cut_off_github_reply_is_a_failed_request(self) -> None:
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.side_effect = http.client.IncompleteRead(b"")
+        with (
+            mock.patch("urllib.request.urlopen", return_value=response),
+            self.assertRaisesRegex(OSError, "closed the connection"),
+        ):
+            GitHubClient().get_json(f"{API}/acme/app/releases/latest")
 
     def test_uncertain_installed_version_keeps_the_flag_without_a_lookup(self) -> None:
         for current, target in (("latest", "v1.1.0"), ("v1.1.0", "v1.1.0")):
