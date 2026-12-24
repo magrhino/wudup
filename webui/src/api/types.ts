@@ -212,6 +212,8 @@ export interface PendingGroupedItem extends PendingItem {
   action: string;
   // Runtime services that run WUDup's own image; WebUI apply always blocks them.
   self_update_services?: string[];
+  // Runtime services serving WUDup's DOCKER_HOST; WebUI apply always blocks them.
+  docker_endpoint_services?: string[];
   diagnostic: PendingDiagnostic | null;
   runtime_state: PendingRuntimeState;
   running_services: string[];

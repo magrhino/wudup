@@ -257,6 +257,152 @@ describe("pending view selection actions", () => {
     expect(wudupInput.element.disabled).toBe(true);
   });
 
+  it("leaves the Docker endpoint WUDup uses out of Select all", async () => {
+    const app = pendingGroupedItem({
+      line_no: 1,
+      image: "repo/app:latest",
+      services: ["app"],
+      running_services: ["app"],
+    });
+    const proxy = pendingGroupedItem({
+      line_no: 2,
+      image: "lscr.io/linuxserver/socket-proxy:latest",
+      services: ["socket-proxy"],
+      running_services: ["socket-proxy"],
+      docker_endpoint_services: ["socket-proxy"],
+    });
+    const { pinia, settings, updates } = setupStores(true);
+    updates.pending = {
+      ...pendingResponse([app, proxy]),
+      grouping: pendingGrouping([app, proxy]),
+    };
+    mockPendingLifecycle(settings, updates);
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("WUDup's Docker connection");
+    expect(wrapper.text()).toContain("docker compose up -d socket-proxy");
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text().includes("Select all stack updates"))
+      ?.trigger("click");
+
+    const appInput = wrapper.find<HTMLInputElement>(
+      'input[aria-label="Select update repo/app:latest"]',
+    );
+    const proxyInputs = wrapper.findAll<HTMLInputElement>(
+      'input[aria-label="Select update lscr.io/linuxserver/socket-proxy:latest"]',
+    );
+    expect(appInput.element.checked).toBe(true);
+    expect(proxyInputs).toHaveLength(1);
+    expect(proxyInputs[0]!.element.checked).toBe(false);
+    expect(proxyInputs[0]!.element.disabled).toBe(true);
+  });
+
+  const pinned = { compose_images: ["repo/proxy:1.0@sha256:old"] };
+  it.each([
+    [
+      "tag update",
+      { desired_tag: "2.0", target_image: "repo/proxy:2.0", digest: "sha256:new" },
+      "repo/proxy:2.0",
+    ],
+    [
+      "tag update of a pinned image",
+      { ...pinned, desired_tag: "2.0", target_image: "repo/proxy:2.0", digest: "sha256:new" },
+      "repo/proxy:2.0@sha256:new",
+    ],
+    [
+      "pinned image with pinning off",
+      { ...pinned, target_image: "repo/proxy:1.0", digest: "sha256:new" },
+      "repo/proxy:1.0@sha256:new",
+    ],
+    [
+      "pinned image with pinning on",
+      { ...pinned, target_image: "repo/proxy:1.0@sha256:new", digest: "sha256:new" },
+      "repo/proxy:1.0@sha256:new",
+    ],
+    [
+      "planned unpin",
+      { ...pinned, action: "digest-unpin", target_image: "repo/proxy:2.0", digest: "sha256:new" },
+      "repo/proxy:2.0 (this removes its digest pin)",
+    ],
+    [
+      "pinned image with no known digest",
+      { ...pinned, desired_tag: "2.0", target_image: "repo/proxy:2.0", digest: "" },
+      "repo/proxy:2.0 (this removes its digest pin)",
+    ],
+  ])("tells the operator to edit Compose first for a proxy %s", async (_name, overrides, image) => {
+    const proxy = pendingGroupedItem({
+      line_no: 1,
+      image: "repo/proxy:1.0",
+      desired_tag: "",
+      services: ["proxy"],
+      docker_endpoint_services: ["proxy"],
+      ...overrides,
+    });
+    const { pinia, settings, updates } = setupStores(true);
+    updates.pending = { ...pendingResponse([proxy]), grouping: pendingGrouping([proxy]) };
+    mockPendingLifecycle(settings, updates);
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain(
+      `set the image in the stack's Compose file to ${image}, then run`,
+    );
+    expect(wrapper.text().includes("wud.tag.include")).toBe(
+      proxy.action === "digest-unpin",
+    );
+  });
+
+  it("leaves stopped services out of the proxy's host commands", async () => {
+    const proxy = pendingGroupedItem({
+      line_no: 1,
+      image: "repo/proxy:latest",
+      desired_tag: "",
+      services: ["proxy", "spare"],
+      running_services: ["proxy"],
+      stopped_services: ["spare"],
+      docker_endpoint_services: ["proxy"],
+    });
+    const { pinia, settings, updates } = setupStores(true);
+    updates.pending = { ...pendingResponse([proxy]), grouping: pendingGrouping([proxy]) };
+    mockPendingLifecycle(settings, updates);
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain("docker compose pull proxy && docker compose up -d proxy");
+    expect(text).not.toContain("up -d proxy spare");
+  });
+
+  it("shows snooze state and release notes for the proxy, and finds it by search", async () => {
+    const proxy = pendingGroupedItem({
+      line_no: 1,
+      image: "repo/proxy:latest",
+      repo: "repo/proxy",
+      desired_tag: "",
+      services: ["proxy"],
+      docker_endpoint_services: ["proxy"],
+    });
+    const { pinia, settings, updates } = setupStores(true);
+    settings.snoozes = [snooze({ service_key: "media/proxy", kind: "time" })];
+    updates.pending = { ...pendingResponse([proxy]), grouping: pendingGrouping([proxy]) };
+    mockPendingLifecycle(settings, updates);
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+
+    const row = wrapper.findComponent({ name: "PendingUpdateRow" });
+    expect(row.props("statusLabel")).toBe("Snoozed");
+    expect(row.findComponent({ name: "PendingReleaseNotes" }).exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("Snoozed pending entries");
+
+    const search = wrapper.find<HTMLInputElement>('input[aria-label="Search pending updates"]');
+    await search.setValue("repo/proxy");
+    expect(wrapper.text()).toContain("WUDup's Docker connection");
+    await search.setValue("nothing-matches-this");
+    expect(wrapper.text()).not.toContain("WUDup's Docker connection");
+  });
+
   it("keeps a snoozed update to WUDup itself out of the snoozed panel", async () => {
     const wudup = pendingGroupedItem({
       line_no: 1,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from . import request_scope
@@ -164,10 +165,13 @@ class DockerCli:
         # tail so a failure can report Docker's error.
         return self.runner.run_streaming([self.executable, "pull", image], check=True)
 
-    def inspect(self, target: str, fmt: str) -> list[str]:
+    def inspect(
+        self, target: str, fmt: str, *, timeout_seconds: float | None = None,
+    ) -> list[str]:
         return self.runner.capture_lines(
             [self.executable, "inspect", "-f", fmt, target],
             check=True,
+            timeout_seconds=timeout_seconds,
         )
 
     def try_inspect(self, target: str, fmt: str) -> list[str]:
@@ -190,13 +194,31 @@ class DockerCli:
         """Return the error from the container's last failed start, if any."""
         return _first_nonblank(self.inspect(container, CONTAINER_STATE_ERROR_FORMAT))
 
-    def container_dns_details(self, container: str) -> dict[str, object]:
+    def container_dns_details(
+        self, container: str, *, timeout_seconds: float | None = None,
+    ) -> dict[str, object]:
         """Return the container's name, Compose service, networks, ports, and network mode.
 
         Raises ``CommandError`` when Docker fails and ``ValueError`` or ``TypeError``
         when the output is not the expected JSON object.
         """
-        return self._inspect_object(container, CONTAINER_DNS_FORMAT)
+        return self._inspect_object(
+            container, CONTAINER_DNS_FORMAT, timeout_seconds=timeout_seconds,
+        )
+
+    def containers_dns_details(
+        self,
+        containers: Sequence[str],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> list[dict[str, object]]:
+        """Return ``container_dns_details`` for several containers in one Docker call."""
+        lines = self.runner.capture_lines(
+            [self.executable, "inspect", "-f", CONTAINER_DNS_FORMAT, *containers],
+            check=True,
+            timeout_seconds=timeout_seconds,
+        )
+        return [_json_object(line) for line in lines if line]
 
     def container_settings(self, container: str) -> dict[str, object]:
         """Return the container's Compose service, environment, and mounts.
@@ -206,11 +228,12 @@ class DockerCli:
         """
         return self._inspect_object(container, CONTAINER_SETTINGS_FORMAT)
 
-    def _inspect_object(self, container: str, fmt: str) -> dict[str, object]:
-        details = json.loads(_first_nonblank(self.inspect(container, fmt)))
-        if not isinstance(details, dict):
-            raise TypeError("unexpected docker inspect output")
-        return details
+    def _inspect_object(
+        self, container: str, fmt: str, *, timeout_seconds: float | None = None,
+    ) -> dict[str, object]:
+        return _json_object(
+            _first_nonblank(self.inspect(container, fmt, timeout_seconds=timeout_seconds))
+        )
 
     def try_container_image_id(self, container: str) -> str:
         return _first_nonblank(
@@ -235,6 +258,13 @@ class DockerCli:
             check=True,
             timeout_seconds=command_timeout_seconds,
         )
+
+
+def _json_object(text: str) -> dict[str, object]:
+    details = json.loads(text)
+    if not isinstance(details, dict):
+        raise TypeError("unexpected docker inspect output")
+    return details
 
 
 def _nonblank_lines(lines: list[str]) -> list[str]:

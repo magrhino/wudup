@@ -97,7 +97,13 @@ services `wud.watch=false` to keep them out of WUD.
 Search narrows the visible queue; hidden selections still
 participate in review. **Select all** replaces the selection with the currently
 visible selectable updates; **Clear selection** clears hidden selections too.
-Stopped/unverified services are excluded from bulk selection. Stale metadata can
+Stopped/unverified services are excluded from bulk selection. WUDup itself and the
+container it reaches Docker through (such as a socket proxy) are listed separately
+and cannot be selected; update the proxy from the host. When several stacks use
+the same image, stacks already running the new image are left out while another
+stack still needs the update. They stay listed when their Compose file needs a
+change, and always while digest pinning is on.
+Stale metadata can
 still block a selected update from review. Counts can overlap or use different
 units, so detected, pending and selectable counts are not additive.
 
