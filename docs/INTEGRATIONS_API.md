@@ -147,7 +147,7 @@ confirm, remind, and resolve by id. `severity` is `urgent` or `digest`.
 | `wud-unreachable` | urgent | WUDup cannot read update checks from WUD. |
 | `run-failed` | urgent for 24 hours, then digest | The latest real update run failed or left a service unhealthy. Only update runs count (`pause`, `stop`, `live`, `web-retag`, `web-self-update`); dry runs and other history rows such as logins or settings changes neither raise nor clear it. Clears when a newer update run succeeds; a run that is still in progress does not clear it. |
 | `security-release` | urgent | A pending update's release notes name a verified critical or high advisory. Not raised for a skipped release. |
-| `breaking-update` | digest | A pending update's release notes flag breaking changes. Not raised for a skipped release. |
+| `breaking-update` | digest | A pending update's release notes flag breaking changes. Wording already in the installed version's notes, minimum versions of other operating systems such as macOS, and phrases such as "no database migrations" do not count. Not raised for a skipped release. |
 | `auto-update-missed` | digest | A scheduled auto-update was skipped in the last 24 hours. |
 | `update-unplaced` | digest | WUD reported updates WUDup could not match to a Compose service. |
 | `scan-broken` | digest | Security scanning is on, but scans are failing. |
