@@ -2,10 +2,10 @@
 
 Framework-free and network-free. Wording is judged by Markdown block (heading,
 list item, or paragraph) and is ignored only when it is provably irrelevant:
-it was already in the installed version's notes, or it only states a minimum
-version of an operating system that Linux containers do not run. Anything
-uncertain still counts, because a missed breaking change is worse than a false
-one."""
+it was already in the installed version's notes, it only states a minimum
+version of an operating system that Linux containers do not run, or it says that
+nothing breaks. Anything uncertain still counts, because a missed breaking change
+is worse than a false one."""
 
 from __future__ import annotations
 
@@ -40,6 +40,29 @@ _OTHER_OS_REQUIREMENT_RE = re.compile(
     r"(?:\+|\s+(?:or|and)\s+(?:newer|later|higher|above|up))?\.?",
     re.IGNORECASE,
 )
+_NON_BREAKING_RE = re.compile(r"\bnon[-\u2010\u2011 ]?breaking\b", re.IGNORECASE)
+# "No migration" alone can mean that old data is not carried over, so only
+# wording that lists migrations among the things a release does not need counts.
+_NO_MIGRATIONS_RE = re.compile(
+    r"\bno (?:"
+    r"(?:database|schema) migrations(?=[.,;]|$| and no | or )"
+    r"|migrations(?=, no | and no )"
+    r"|(?:(?:database|schema) )?migrations? (?:is|are) (?:needed|required|necessary)\b"
+    r")(?![^.]*\b(?:but|except|however|unless|though|although|if|until)\b)",
+    re.IGNORECASE,
+)
+# Instructions near "no migrations" suggest the operator has to act instead.
+_OPERATOR_ACTION_RE = re.compile(
+    r"\b(?:must|need to|have to|manual(?:ly)?|re-?create|re-?install|re-?build|"
+    r"reset|delete|wipe|fresh|scratch|back ?up|not supported|unsupported)\b",
+    re.IGNORECASE,
+)
+# Notes that announce these are worth reading even when nothing is migrated.
+_UPGRADE_NOTES_RE = re.compile(
+    r"\bupgrad(?:e|ing) (?:notes?|steps?|instructions?|guide)\b|"
+    r"\bbehaviou?r(?:al)? changes?\b",
+    re.IGNORECASE,
+)
 # A list item this short ("- Breaking changes") introduces what follows it.
 _LEAD_IN_MAX_WORDS = 3
 
@@ -63,10 +86,22 @@ def has_breaking_wording(body: str, installed_body: str = "") -> bool:
     installed = {block.text for block in _blocks(installed_body)}
     return any(
         block.breaking
+        and not _says_nothing_breaks(blocks, index)
         and not _only_other_os_requirement(blocks, index)
         and not _already_installed(blocks, index, installed)
         for index, block in enumerate(blocks)
     )
+
+
+def _says_nothing_breaks(blocks: list[_Block], index: int) -> bool:
+    """Return whether every match is a phrase such as "no database migrations"."""
+    text = _NON_BREAKING_RE.sub(" ", blocks[index].text)
+    nearby = " ".join(block.text for block in blocks[index : index + 2])
+    if not _OPERATOR_ACTION_RE.search(nearby) and not any(
+        _UPGRADE_NOTES_RE.search(block.text) for block in blocks
+    ):
+        text = _NO_MIGRATIONS_RE.sub(" ", text)
+    return not BREAKING_RE.search(text)
 
 
 def _only_other_os_requirement(blocks: list[_Block], index: int) -> bool:
