@@ -109,6 +109,37 @@ class BreakingWordingTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertTrue(has_breaking_wording(line))
 
+    def test_phrases_saying_nothing_breaks_are_ignored(self) -> None:
+        for line in (
+            "- Fix a regression that caused non-breaking\n  spaces to be converted",
+            "## Non-breaking changes",
+            "There are no database migrations and no new settings.",
+            "Nothing changes unless telemetry is on, and there are no database migrations.",
+            "- Nothing else changes: no migrations, no renamed or removed settings",
+            "Sort keys are unchanged, so no migration is needed.",
+        ):
+            with self.subTest(line=line):
+                self.assertFalse(has_breaking_wording(line))
+
+    def test_negated_phrases_with_a_caveat_or_instruction_still_count(self) -> None:
+        for line in (
+            "No database migrations and no upgrade steps, except for API clients.",
+            "The database format changed and there is no migration.",
+            "There is no migration path from v1.",
+            "No automatic migration is provided.",
+            "There are no migrations.",
+            "There are no database migrations. Delete the old database first.",
+            "There are no database migrations.\n\nYou must start from scratch.",
+            "No migration is needed unless you use Postgres.",
+            "No database migrations. Breaking: the default port changed.",
+            "- Breaking and non-breaking API changes",
+            "No database migrations.\n\n- Migration 12 rebuilds the index",
+            "No database migrations.\n\nFixes.\n\n### Upgrade notes\n- Cache limit",
+            "No database migrations. Three behaviour changes are listed below.",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(has_breaking_wording(line))
+
 
 class InstalledReleaseTests(unittest.TestCase):
     def fetch(
