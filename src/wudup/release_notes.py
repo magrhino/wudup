@@ -23,6 +23,7 @@ from .release_note_cache import (
     _prune_digest_cache,
     _upsert_cache,
 )
+from .release_note_installed import drop_installed_breaking_wording
 from .release_note_models import (
     GitHubLatestCandidate,
     ReleaseNoteContext,
@@ -447,6 +448,7 @@ def _fetch_release_note(
         info = replace(info, links=_unique_links([*info.links, *context.links]))
     if info.status != "ready":
         return info
+    info = drop_installed_breaking_wording(context, info, client)
     security, advisory_links = assess_release_security(context, info, client)
     return replace(
         info,

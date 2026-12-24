@@ -1,0 +1,276 @@
+from __future__ import annotations
+
+import unittest
+import urllib.error
+from collections.abc import Mapping
+
+from wudup.release_note_breaking import has_breaking_wording
+from wudup.release_note_models import ReleaseNoteContext, ReleaseNoteInfo
+from wudup.release_note_providers import GitHubAuthenticationError, GitHubClient
+from wudup.release_notes import _fetch_release_note
+
+NOW = "2026-12-23T12:00:00+00:00"
+API = "https://api.github.com/repos"
+
+BAZARR_NOTES = """**LinuxServer Changes:**
+
+**Full Changelog**: https://github.com/linuxserver/docker-bazarr/compare/{compare}
+
+**Remote Changes:**
+
+From newest to oldest:
+- Fixed Assrt provider for anime season packs
+- Renamed Gestdown provider to Subvault, with automatic migration of enabled providers at startup
+- Simplified migrations get_engine() to use db.engine directly
+"""
+CALIBRE_NOTES = """**Remote Changes:**
+
+## New Features
+
+- Get books: Add the Fireside Folio store
+- macOS: calibre now requires macOS 15 (Sequoia) or newer
+
+## Bug Fixes
+
+- Fix several path traversal vulnerabilities
+"""
+
+
+class BreakingWordingTests(unittest.TestCase):
+    def test_wording_counts_without_installed_notes(self) -> None:
+        self.assertTrue(has_breaking_wording("- Two database migrations run"))
+        self.assertFalse(has_breaking_wording("- Fixed a typo"))
+
+    def test_installed_bullets_are_ignored_and_new_ones_count(self) -> None:
+        installed = "- Automatic migration of providers\n- Fixed A"
+        target = "- Fixed B\n- Automatic migration\n  of providers\n- Fixed A"
+        self.assertFalse(has_breaking_wording(target, installed))
+        self.assertTrue(
+            has_breaking_wording(f"{target}\n- Removed feature C", installed)
+        )
+
+    def test_repeated_introductions_count_when_their_details_are_new(self) -> None:
+        for intro in (
+            "## Breaking changes",
+            "**Breaking changes**",
+            "- Breaking changes",
+            "- **These changes are breaking for everyone:**",
+            "This release has breaking changes.",
+        ):
+            with self.subTest(intro=intro):
+                installed = f"{intro}\n\n- The config file moved to /config"
+                target = f"{intro}\n\n- The default port is now 9000"
+                self.assertTrue(has_breaking_wording(target, installed))
+                self.assertFalse(has_breaking_wording(installed, installed))
+
+    def test_repeated_heading_checks_its_whole_section_only(self) -> None:
+        installed = "## Breaking changes\n### API\n- Old\n## Fixes\n- One"
+        self.assertFalse(
+            has_breaking_wording(installed.replace("One", "Two"), installed)
+        )
+        self.assertTrue(
+            has_breaking_wording(installed.replace("Old", "New"), installed)
+        )
+
+    def test_code_comment_does_not_end_a_section(self) -> None:
+        installed = "## Breaking changes\n```sh\n# run this\n```\n- Old"
+        self.assertTrue(
+            has_breaking_wording(installed.replace("Old", "New"), installed)
+        )
+
+    def test_repeated_bullet_counts_when_nested_details_are_new(self) -> None:
+        installed = "- The API has breaking response changes\n  - `a` is gone"
+        target = "- The API has breaking response changes\n  - `b` is gone"
+        self.assertTrue(has_breaking_wording(target, installed))
+
+    def test_other_os_requirements_are_ignored(self) -> None:
+        for line in (
+            "- macOS: calibre now requires macOS 15 (Sequoia) or newer",
+            "- The desktop app requires Windows 10 or later.",
+            "* **Windows:** now requires Windows 11",
+            "- Requires macOS 13.5+",
+        ):
+            with self.subTest(line=line):
+                self.assertFalse(has_breaking_wording(line))
+
+    def test_other_os_lines_with_anything_relevant_still_count(self) -> None:
+        for line in (
+            "- Now requires macOS 15 or newer and glibc 2.35 on Linux",
+            "- Now requires macOS 15 or newer\n  and glibc 2.35",
+            "- Now requires macOS 15 or newer\n  - On Linux, glibc 2.35 is needed",
+            "- Linux: now requires glibc 2.35; macOS requires macOS 15",
+            "- The Docker image requires Windows 10 or later",
+            "- Migration requires Windows 10",
+            "- Breaking: requires macOS 15",
+            "- Now requires PostgreSQL 15",
+            "- Now requires macOS 15 (or Linux)",
+            "- requires macOS 15\n- requires Postgres 15",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(has_breaking_wording(line))
+
+
+class InstalledReleaseTests(unittest.TestCase):
+    def fetch(
+        self,
+        responses: Mapping[str, object],
+        *,
+        current: str,
+        target: str,
+        provider: str = "lsio",
+        image_repo: str = "linuxserver/docker-bazarr",
+        upstream_repo: str = "morpheus65535/bazarr",
+    ) -> tuple[ReleaseNoteInfo, list[str]]:
+        calls: list[str] = []
+
+        def fetch_json(url: str) -> object:
+            path = url.removeprefix(f"{API}/")
+            calls.append(path)
+            response = responses.get(path, {"message": "Not Found"})
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        context = ReleaseNoteContext(
+            line_no=1,
+            cache_key="key",
+            provider=provider,
+            image_repo=image_repo,
+            upstream_repo=upstream_repo,
+            current_tag=current,
+            target_tag=target,
+        )
+        info = _fetch_release_note(context, GitHubClient(fetch_json=fetch_json), NOW)
+        self.assertEqual(info.status, "ready")
+        return info, calls
+
+    def github(
+        self, installed: object, *, current: str = "v1.0.0", target: str = "v1.1.0"
+    ) -> tuple[ReleaseNoteInfo, list[str]]:
+        return self.fetch(
+            {
+                f"acme/app/releases/tags/{target}": _release(
+                    "acme/app", target, "- Automatic migration of settings"
+                ),
+                f"acme/app/releases/tags/{current}": installed,
+            },
+            current=current,
+            target=target,
+            provider="github",
+            image_repo="acme/app",
+            upstream_repo="acme/app",
+        )
+
+    def test_bazarr_rebuild_with_repeated_migration_lines_is_not_breaking(self) -> None:
+        repo = "linuxserver/docker-bazarr"
+        info, calls = self.fetch(
+            {
+                f"{repo}/releases/tags/v1.6.3-ls378": _release(
+                    repo, "v1.6.3-ls378", BAZARR_NOTES.format(compare="ls377...ls378")
+                ),
+                f"{repo}/releases/tags/v1.6.3-ls377": _release(
+                    repo, "v1.6.3-ls377", BAZARR_NOTES.format(compare="ls376...ls377")
+                ),
+            },
+            current="v1.6.3-ls377",
+            target="v1.6.3-ls378",
+        )
+        self.assertFalse(info.breaking)
+        self.assertEqual(info.breaking_reasons, [])
+        self.assertEqual(len(calls), 2)
+
+    def test_calibre_macos_requirement_is_not_breaking(self) -> None:
+        repo = "linuxserver/docker-calibre"
+        info, calls = self.fetch(
+            {
+                f"{repo}/releases/tags/v9.21.0-ls440": _release(
+                    repo, "v9.21.0-ls440", CALIBRE_NOTES
+                )
+            },
+            current="v9.21.0-ls439",
+            target="v9.21.0-ls440",
+            image_repo=repo,
+            upstream_repo="kovidgoyal/calibre",
+        )
+        self.assertFalse(info.breaking)
+        self.assertEqual(len(calls), 1)
+
+    def test_lsio_upstream_update_compares_the_installed_upstream_release(self) -> None:
+        repo = "linuxserver/docker-bazarr"
+        upstream = "morpheus65535/bazarr"
+        note = "- Automatic migration of enabled providers"
+        responses = {
+            f"{repo}/releases/tags/v1.6.3-ls377": _release(repo, "v1.6.3-ls377", "Rebuild"),
+            f"{repo}/releases/tags/v1.6.2-ls375": _release(repo, "v1.6.2-ls375", "Rebuild"),
+            f"{upstream}/releases/tags/v1.6.3": _release(
+                upstream, "v1.6.3", f"{note}\n- Fixed B"
+            ),
+            f"{upstream}/releases/tags/v1.6.2": _release(upstream, "v1.6.2", note),
+        }
+        info, _calls = self.fetch(
+            responses, current="v1.6.2-ls375", target="v1.6.3-ls377"
+        )
+        self.assertEqual(info.release_tag, "v1.6.3")
+        self.assertFalse(info.breaking)
+
+        responses[f"{upstream}/releases/tags/v1.6.2"] = urllib.error.URLError("down")
+        with self.assertLogs("wudup.release_note_installed", "WARNING"):
+            info, _calls = self.fetch(
+                responses, current="v1.6.2-ls375", target="v1.6.3-ls377"
+            )
+        self.assertTrue(info.breaking)
+
+    def test_github_installed_release_decides_what_is_new(self) -> None:
+        old = _release("acme/app", "v1.0.0", "- Automatic migration of settings")
+        info, _calls = self.github(old)
+        self.assertFalse(info.breaking)
+        info, _calls = self.github(_release("acme/app", "v1.0.0", "- First release"))
+        self.assertTrue(info.breaking)
+
+    def test_unreadable_installed_release_keeps_the_flag(self) -> None:
+        info, _calls = self.github({"message": "Not Found"})
+        self.assertTrue(info.breaking)
+        for error in (
+            urllib.error.URLError("offline"),
+            urllib.error.HTTPError("url", 403, "rate limited", None, None),  # type: ignore[arg-type]
+            GitHubAuthenticationError("rejected"),
+        ):
+            with (
+                self.subTest(error=error),
+                self.assertLogs("wudup.release_note_installed", "WARNING") as logs,
+            ):
+                info, _calls = self.github(error)
+            self.assertTrue(info.breaking)
+            self.assertIn("stays marked as possibly breaking", logs.output[0])
+
+    def test_uncertain_installed_version_keeps_the_flag_without_a_lookup(self) -> None:
+        for current, target in (("latest", "v1.1.0"), ("v1.1.0", "v1.1.0")):
+            with self.subTest(current=current):
+                info, calls = self.github(
+                    _release("acme/app", current, "- Automatic migration of settings"),
+                    current=current,
+                    target=target,
+                )
+                self.assertTrue(info.breaking)
+                self.assertEqual(len(calls), 1)
+
+    def test_major_version_change_survives_repeated_wording(self) -> None:
+        info, _calls = self.github(
+            _release("acme/app", "v1.0.0", "- Automatic migration of settings"),
+            target="v2.0.0",
+        )
+        self.assertTrue(info.breaking)
+        self.assertEqual(info.breaking_reasons, ["Major version changes from 1 to 2."])
+
+
+def _release(repo: str, tag: str, body: str) -> dict[str, object]:
+    return {
+        "tag_name": tag,
+        "name": tag,
+        "html_url": f"https://github.com/{repo}/releases/tag/{tag}",
+        "body": body,
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()
