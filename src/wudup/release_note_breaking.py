@@ -10,12 +10,12 @@ is worse than a false one."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
 from dataclasses import dataclass
 
 BREAKING_RE = re.compile(
     r"breaking|migration|incompatible|manual step|major change|"
-    r"requires [^ \n]+ [0-9]|deprecated[^.\n]*remov|remove[ds] feature",
+    # Stopping at the next "deprecated" keeps long lines from being rescanned.
+    r"requires [^ \n]+ [0-9]|deprecated(?:(?!deprecated)[^.\n])*remov|remove[ds] feature",
     re.IGNORECASE,
 )
 BREAKING_WORDING_REASON = (
@@ -40,21 +40,33 @@ _OTHER_OS_REQUIREMENT_RE = re.compile(
     r"(?:\+|\s+(?:or|and)\s+(?:newer|later|higher|above|up))?\.?",
     re.IGNORECASE,
 )
-_NON_BREAKING_RE = re.compile(r"\bnon[-\u2010\u2011 ]?breaking\b", re.IGNORECASE)
-# "No migration" alone can mean that old data is not carried over, so only
-# wording that lists migrations among the things a release does not need counts.
+_NON_BREAKING_SPACE_RE = re.compile(
+    r"\bnon[-\u2010\u2011 ]?breaking (?:spaces?|hyphens?|characters?)\b", re.IGNORECASE
+)
+# A bare title only; "all changes are non-breaking" may be limited elsewhere.
+_NON_BREAKING_TITLE_RE = re.compile(
+    r"(?:#+ )?[*_]*non[-\u2010\u2011 ]?breaking(?: changes?)?[*_]*(?::[*_]*)?", re.IGNORECASE
+)
+# A question can be a condition ("Using SQLite? No migration is needed.").
+_SENTENCE_END_RE = re.compile(r"(?<=[.!;])\s+")
+# Matches a whole sentence, so "no database migrations when upgrading from 3.1"
+# still counts. "No migration" without more is left alone: it can mean that old
+# data is not carried over.
 _NO_MIGRATIONS_RE = re.compile(
-    r"\bno (?:"
-    r"(?:database|schema) migrations(?=[.,;]|$| and no | or )"
-    r"|migrations(?=, no | and no )"
-    r"|(?:(?:database|schema) )?migrations? (?:is|are) (?:needed|required|necessary)\b"
-    r")(?![^.]*\b(?:but|except|however|unless|though|although|if|until)\b)",
+    r"(?:"
+    r"(?:there are )?no (?:database|schema) migrations"
+    r"(?:(?:,| and|, and) no (?:new |other |config(?:uration)? )*(?:settings|options|changes))*"
+    r"|no (?:(?:database|schema) )?migrations? (?:is|are) (?:needed|required|necessary)"
+    r")[.;]?",
     re.IGNORECASE,
 )
-# Instructions near "no migrations" suggest the operator has to act instead.
-_OPERATOR_ACTION_RE = re.compile(
-    r"\b(?:must|need to|have to|manual(?:ly)?|re-?create|re-?install|re-?build|"
-    r"reset|delete|wipe|fresh|scratch|back ?up|not supported|unsupported)\b",
+# Wording near a "no migrations" sentence that limits it or asks for action.
+_CAUTION_RE = re.compile(
+    r"\b(?:but|except|however|unless|though|although|if|until|when|while|not|never|"
+    r"only|some|most|mostly|mainly|largely|almost|apart from|other than|no longer|"
+    r"must|need to|have to|manual(?:ly)?|re-?create|re-?install|re-?build|convert|"
+    r"reset|deleted?|wiped?|gone|discontinued|fresh|scratch|back ?up|unsupported|"
+    r"drop(?:s|ped)?|remov(?:e|es|ed|al)|renam(?:e|es|ed)|moved)\b|n['\u2019]t\b",
     re.IGNORECASE,
 )
 # Notes that announce these are worth reading even when nothing is migrated.
@@ -63,8 +75,10 @@ _UPGRADE_NOTES_RE = re.compile(
     r"\bbehaviou?r(?:al)? changes?\b",
     re.IGNORECASE,
 )
-# A list item this short ("- Breaking changes") introduces what follows it.
+# A list item this short ("- Breaking changes") introduces what follows it, and
+# so does one that only announces breaking changes listed elsewhere.
 _LEAD_IN_MAX_WORDS = 3
+_LEAD_IN_RE = re.compile(r"\b(?:below|following|breaking changes?)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -73,6 +87,9 @@ class _Block:
     level: int  # heading level or indentation
     text: str  # whitespace-normalized, without the list marker
     breaking: bool
+    # The breaking heading or introduction above (empty when there is none) and
+    # the nearest one of any kind.
+    section: tuple[str, str]
 
 
 def has_breaking_wording(body: str, installed_body: str = "") -> bool:
@@ -83,24 +100,33 @@ def has_breaking_wording(body: str, installed_body: str = "") -> bool:
     if not BREAKING_RE.search(body):
         return False
     blocks = _blocks(body)
-    installed = {block.text for block in _blocks(installed_body)}
+    upgrade_notes = any(_UPGRADE_NOTES_RE.search(block.text) for block in blocks)
+    first_new = _first_new_blocks(blocks, _blocks(installed_body))
     return any(
         block.breaking
-        and not _says_nothing_breaks(blocks, index)
+        and not _says_nothing_breaks(blocks, index, upgrade_notes)
         and not _only_other_os_requirement(blocks, index)
-        and not _already_installed(blocks, index, installed)
+        and not _already_installed(blocks, index, first_new)
         for index, block in enumerate(blocks)
     )
 
 
-def _says_nothing_breaks(blocks: list[_Block], index: int) -> bool:
+def _says_nothing_breaks(
+    blocks: list[_Block], index: int, upgrade_notes: bool
+) -> bool:
     """Return whether every match is a phrase such as "no database migrations"."""
-    text = _NON_BREAKING_RE.sub(" ", blocks[index].text)
-    nearby = " ".join(block.text for block in blocks[index : index + 2])
-    if not _OPERATOR_ACTION_RE.search(nearby) and not any(
-        _UPGRADE_NOTES_RE.search(block.text) for block in blocks
+    if _NON_BREAKING_TITLE_RE.fullmatch(blocks[index].text):
+        return True
+    text = _NON_BREAKING_SPACE_RE.sub(" ", blocks[index].text)
+    nearby = blocks[max(0, index - 1) : index + 2]
+    if not upgrade_notes and not any(
+        _CAUTION_RE.search(block.text) for block in nearby
     ):
-        text = _NO_MIGRATIONS_RE.sub(" ", text)
+        text = " ".join(
+            sentence
+            for sentence in _SENTENCE_END_RE.split(text)
+            if not _NO_MIGRATIONS_RE.fullmatch(sentence)
+        )
     return not BREAKING_RE.search(text)
 
 
@@ -109,37 +135,63 @@ def _only_other_os_requirement(blocks: list[_Block], index: int) -> bool:
     if block.kind == "heading" or not _OTHER_OS_REQUIREMENT_RE.fullmatch(block.text):
         return False
     # Nested entries may add a requirement that does apply here.
-    return block.kind != "item" or not _introduced(blocks, index)
+    return (
+        block.kind != "item"
+        or index + 1 == len(blocks)
+        or _ends_item(block, blocks[index + 1])
+    )
 
 
-def _already_installed(blocks: list[_Block], index: int, installed: set[str]) -> bool:
+def _first_new_blocks(blocks: list[_Block], installed: list[_Block]) -> list[int]:
+    """Return, for each position, the index of the first new block from there on.
+
+    Below a breaking heading, text counts as old only in the same section: a
+    deprecation listed earlier may now have happened."""
+    anywhere = {block.text for block in installed}
+    in_section = {(block.section, block.text) for block in installed}
+    first_new = [len(blocks)] * (len(blocks) + 1)
+    for index in range(len(blocks) - 1, -1, -1):
+        block = blocks[index]
+        old = block.text in anywhere and (
+            not block.section[0] or (block.section, block.text) in in_section
+        )
+        first_new[index] = first_new[index + 1] if old else index
+    return first_new
+
+
+def _already_installed(blocks: list[_Block], index: int, first_new: list[int]) -> bool:
     """Return whether a block and everything it introduces was already there.
 
     A repeated "Breaking changes" heading says nothing new by itself, but the
     entries below it may be new and use no breaking wording of their own."""
-    if blocks[index].text not in installed:
-        return False
-    return all(block.text in installed for block in _introduced(blocks, index))
-
-
-def _introduced(blocks: list[_Block], index: int) -> list[_Block]:
     block = blocks[index]
-    rest = blocks[index + 1 :]
+    new = first_new[index]
+    if new == index:
+        return False
+    if new == len(blocks):
+        return True
     if block.kind == "heading":
-        end = _first(rest, lambda b: b.kind == "heading" and b.level <= block.level)
-    elif block.kind == "item" and not _is_lead_in(block.text):
-        end = _first(rest, lambda b: b.kind == "heading" or b.level <= block.level)
-    else:
-        end = len(rest)
-    return rest[:end]
+        return any(
+            blocks[later].kind == "heading" and blocks[later].level <= block.level
+            for later in range(index + 1, new + 1)
+        )
+    if block.kind == "item" and not _is_lead_in(block.text):
+        return any(
+            _ends_item(block, blocks[later]) for later in range(index + 1, new + 1)
+        )
+    return False
 
 
-def _first(blocks: list[_Block], ends: Callable[[_Block], bool]) -> int:
-    return next((i for i, block in enumerate(blocks) if ends(block)), len(blocks))
+def _ends_item(item: _Block, later: _Block) -> bool:
+    return later.kind == "heading" or later.level <= item.level
 
 
 def _is_lead_in(text: str) -> bool:
-    return text.rstrip("*_ ").endswith(":") or len(text.split()) <= _LEAD_IN_MAX_WORDS
+    return (
+        text.rstrip("*_ ").endswith(":")
+        or len(text.split()) <= _LEAD_IN_MAX_WORDS
+        or bool(_LEAD_IN_RE.search(text))
+    )
 
 
 def _blocks(body: str) -> list[_Block]:
@@ -148,19 +200,37 @@ def _blocks(body: str) -> list[_Block]:
     kind = "text"
     level = 0
     fence = ""
+    heading_level = 0  # level of the breaking heading above, if any
+    breaking_section = ""
+    nearest_section = ""
 
     def close() -> None:
-        if lines:
-            blocks.append(
-                _Block(
-                    kind=kind,
-                    level=level,
-                    text=" ".join(" ".join(lines).split()),
-                    # Checked per line so wrapping never changes what matches.
-                    breaking=any(BREAKING_RE.search(line) for line in lines),
-                )
+        nonlocal heading_level, breaking_section, nearest_section
+        if not lines:
+            return
+        text = " ".join(" ".join(lines).split())
+        # Checked per line so wrapping never changes what matches.
+        breaking = any(BREAKING_RE.search(line) for line in lines)
+        if kind == "heading" and level <= (heading_level or level):
+            heading_level = 0
+            breaking_section = nearest_section = ""
+        blocks.append(
+            _Block(
+                kind=kind,
+                level=level,
+                text=text,
+                breaking=breaking,
+                section=(breaking_section, nearest_section),
             )
-            lines.clear()
+        )
+        lead_in = kind == "heading" or _is_lead_in(text)
+        # Any paragraph may be a title, such as "**Deprecated for later removal**".
+        if lead_in or kind == "text":
+            nearest_section = text
+            if lead_in and breaking and not breaking_section:
+                breaking_section = text
+                heading_level = level if kind == "heading" else 0
+        lines.clear()
 
     for line in body.splitlines():
         marker = _FENCE_RE.match(line)
