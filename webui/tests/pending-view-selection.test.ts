@@ -349,6 +349,30 @@ describe("pending view selection actions", () => {
     expect(wrapper.text()).toContain(
       `set the image in the stack's Compose file to ${image}, then run`,
     );
+    expect(wrapper.text().includes("wud.tag.include")).toBe(
+      proxy.action === "digest-unpin",
+    );
+  });
+
+  it("leaves stopped services out of the proxy's host commands", async () => {
+    const proxy = pendingGroupedItem({
+      line_no: 1,
+      image: "repo/proxy:latest",
+      desired_tag: "",
+      services: ["proxy", "spare"],
+      running_services: ["proxy"],
+      stopped_services: ["spare"],
+      docker_endpoint_services: ["proxy"],
+    });
+    const { pinia, settings, updates } = setupStores(true);
+    updates.pending = { ...pendingResponse([proxy]), grouping: pendingGrouping([proxy]) };
+    mockPendingLifecycle(settings, updates);
+    const wrapper = mountPendingView(pinia);
+    await flushPromises();
+
+    const text = wrapper.text();
+    expect(text).toContain("docker compose pull proxy && docker compose up -d proxy");
+    expect(text).not.toContain("up -d proxy spare");
   });
 
   it("shows snooze state and release notes for the proxy, and finds it by search", async () => {

@@ -169,6 +169,7 @@ def with_docker_endpoint_services(
                 tuple(services_by_id), timeout_seconds=timeout_seconds,
             ),
             resolve_docker_endpoint(endpoint),
+            timeout_seconds=timeout_seconds,
         )
     except (CommandError, TypeError, ValueError):
         LOGGER.warning(

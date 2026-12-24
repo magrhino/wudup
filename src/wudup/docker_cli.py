@@ -165,10 +165,13 @@ class DockerCli:
         # tail so a failure can report Docker's error.
         return self.runner.run_streaming([self.executable, "pull", image], check=True)
 
-    def inspect(self, target: str, fmt: str) -> list[str]:
+    def inspect(
+        self, target: str, fmt: str, *, timeout_seconds: float | None = None,
+    ) -> list[str]:
         return self.runner.capture_lines(
             [self.executable, "inspect", "-f", fmt, target],
             check=True,
+            timeout_seconds=timeout_seconds,
         )
 
     def try_inspect(self, target: str, fmt: str) -> list[str]:
@@ -191,13 +194,17 @@ class DockerCli:
         """Return the error from the container's last failed start, if any."""
         return _first_nonblank(self.inspect(container, CONTAINER_STATE_ERROR_FORMAT))
 
-    def container_dns_details(self, container: str) -> dict[str, object]:
+    def container_dns_details(
+        self, container: str, *, timeout_seconds: float | None = None,
+    ) -> dict[str, object]:
         """Return the container's name, Compose service, networks, ports, and network mode.
 
         Raises ``CommandError`` when Docker fails and ``ValueError`` or ``TypeError``
         when the output is not the expected JSON object.
         """
-        return self._inspect_object(container, CONTAINER_DNS_FORMAT)
+        return self._inspect_object(
+            container, CONTAINER_DNS_FORMAT, timeout_seconds=timeout_seconds,
+        )
 
     def containers_dns_details(
         self,
@@ -221,8 +228,12 @@ class DockerCli:
         """
         return self._inspect_object(container, CONTAINER_SETTINGS_FORMAT)
 
-    def _inspect_object(self, container: str, fmt: str) -> dict[str, object]:
-        return _json_object(_first_nonblank(self.inspect(container, fmt)))
+    def _inspect_object(
+        self, container: str, fmt: str, *, timeout_seconds: float | None = None,
+    ) -> dict[str, object]:
+        return _json_object(
+            _first_nonblank(self.inspect(container, fmt, timeout_seconds=timeout_seconds))
+        )
 
     def try_container_image_id(self, container: str) -> str:
         return _first_nonblank(

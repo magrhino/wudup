@@ -215,6 +215,8 @@ def docker_endpoint_container_ids(
     docker: Any,
     details: Iterable[dict[str, object]],
     endpoint: DockerEndpoint,
+    *,
+    timeout_seconds: float,
 ) -> set[str]:
     """Return IDs of already inspected containers that may serve ``endpoint``."""
 
@@ -226,7 +228,9 @@ def docker_endpoint_container_ids(
 
     def inspect(container: str) -> dict[str, object]:
         if container not in by_id:
-            by_id[container] = docker.container_dns_details(container)
+            by_id[container] = docker.container_dns_details(
+                container, timeout_seconds=timeout_seconds,
+            )
         return by_id[container]
 
     return {

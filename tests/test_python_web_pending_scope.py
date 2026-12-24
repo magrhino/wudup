@@ -12,6 +12,9 @@ from tests.web_test_helpers import (
     _wud_api_container,
 )
 
+from wudup.container_identity import DockerEndpoint
+from wudup.updater_self_scope import docker_endpoint_container_ids
+
 OLD = f"sha256:{'a' * 64}"
 NEW = f"sha256:{'b' * 64}"
 
@@ -282,3 +285,23 @@ def test_pending_marks_nothing_when_wudup_uses_a_local_docker_socket(
 
     item = body["grouping"]["groups"][0]["items"][0]
     assert item["docker_endpoint_services"] == []
+
+
+def test_docker_endpoint_network_owner_lookup_is_time_limited() -> None:
+    timeouts: list[float | None] = []
+
+    class Docker:
+        def container_dns_details(
+            self, container: str, *, timeout_seconds: float | None = None,
+        ) -> dict[str, object]:
+            assert container == "cid-network"
+            timeouts.append(timeout_seconds)
+            return json.loads(NETWORK_OWNER)
+
+    sidecar = json.loads(SIDECAR_FILES["containers/cid-outdated.dns.json"])
+    serving = docker_endpoint_container_ids(
+        Docker(), [sidecar], DockerEndpoint(host="docker", port=2375), timeout_seconds=7.0,
+    )
+
+    assert serving == {"cid-outdated"}
+    assert timeouts == [7.0]

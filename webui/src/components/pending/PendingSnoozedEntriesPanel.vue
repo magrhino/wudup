@@ -129,7 +129,10 @@ function composeEdit(item: PendingGroupedItem): string {
 
 function dockerEndpointMeta(item: PendingGroupedItem): string {
   const endpoint = (item.docker_endpoint_services ?? []).join(", ");
-  const services = item.services.join(" ");
+  // Leave stopped services alone: `up -d` would start them.
+  const services = item.services
+    .filter((service) => !item.stopped_services.includes(service))
+    .join(" ");
   const commands = `docker compose pull ${services} && docker compose up -d ${services}`;
   // Pulling alone fetches the old image while Compose names an old tag or digest.
   const editsCompose = Boolean(item.desired_tag) || composeIsPinned(item);
@@ -140,6 +143,9 @@ function dockerEndpointMeta(item: PendingGroupedItem): string {
     snoozedMeta(item),
     `WUDup reaches Docker through ${endpoint}, so updating it here would cut WUDup off partway through.`,
     steps,
+    item.action === "digest-unpin"
+      ? "If its wud.tag.include label allows only one tag, widen it so WUD finds later releases."
+      : "",
   ]
     .filter(Boolean)
     .join(" ");
