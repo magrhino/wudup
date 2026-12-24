@@ -18,6 +18,7 @@ import PendingApplyRecovery from "../components/pending/PendingApplyRecovery.vue
 import PendingFallbackQueue from "../components/pending/PendingFallbackQueue.vue";
 import PendingPlanReviewModal from "../components/pending/PendingPlanReviewModal.vue";
 import PendingReleaseNotificationModal from "../components/pending/PendingReleaseNotificationModal.vue";
+import PendingRiskCheckControls from "../components/pending/PendingRiskCheckControls.vue";
 import PendingReleaseSkipModal from "../components/pending/PendingReleaseSkipModal.vue";
 import PendingSearchEmptyState from "../components/pending/PendingSearchEmptyState.vue";
 import PendingSearchPanel from "../components/pending/PendingSearchPanel.vue";
@@ -803,6 +804,7 @@ onBeforeUnmount(() => {
           :summary-type="securityScanSummaryType"
           @scan="refreshSecurityScans"
         />
+        <PendingRiskCheckControls :line-numbers="visibleSelectableLineNumbers" />
       </template>
     </PendingSelectionToolbar>
 

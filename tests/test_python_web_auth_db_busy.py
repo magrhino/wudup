@@ -106,6 +106,7 @@ def test_unknown_session_is_still_401_while_another_writer_holds_the_lock(
     signed_in_client: TestClient,
 ) -> None:
     # An unknown cookie makes the lookup read the database, unlike no cookie.
+    signed_in_client.cookies.clear()
     signed_in_client.cookies.set(web_auth_module.SESSION_COOKIE, "not-a-session")
     with _held_write_lock(tmp_path):
         response = signed_in_client.get("/api/v1/status")

@@ -11,7 +11,12 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 
-from . import web_pending_sources, web_release_notification_state, web_wud_api
+from . import (
+    web_pending_sources,
+    web_release_notification_state,
+    web_release_risk,
+    web_wud_api,
+)
 from .command import CommandError, CommandRunner
 from .db import DatabaseError, init_db, open_db
 from .docker_cli import ContainerImage, DockerCli
@@ -46,6 +51,8 @@ from .web_models import (
     PendingSourceInfo,
     ReleaseNoteInfo,
     ReleaseNotesResponse,
+    ReleaseRiskRequestBody,
+    ReleaseRiskResponse,
     WebSettings,
     WudApiStatus,
 )
@@ -160,6 +167,16 @@ def api_refresh_release_notes(request: Request) -> ReleaseNotesResponse:
     )
 
 
+def api_check_release_risk(
+    request: Request,
+    payload: ReleaseRiskRequestBody,
+) -> ReleaseRiskResponse:
+    settings = _settings(request)
+    web_release_risk.require_release_risk_enabled(settings)
+    notes = cached_release_notes_response(settings).items
+    return web_release_risk.check_release_risk(settings, notes, payload.key)
+
+
 def _release_notes_request_context(
     settings: WebSettings,
 ) -> _ReleaseNotesRequestContext | ReleaseNotesResponse:
@@ -222,6 +239,9 @@ def release_notes_response(
         data["error"] = _redact_sensitive_text(settings, str(data.get("error", "")))
         redacted_items.append(ReleaseNoteInfo.model_validate(data))
     redacted_items = _annotate_notification_state(settings, redacted_items, source)
+    redacted_items, risk_usage = web_release_risk.with_release_risk(
+        settings, redacted_items
+    )
     notifications_enabled = effective_release_notes_enabled(settings)
     return ReleaseNotesResponse(
         source_file=source.source_file,
@@ -232,6 +252,7 @@ def release_notes_response(
         notifications_disabled_reason=(
             "" if notifications_enabled else RELEASE_NOTES_DISABLED_DETAIL
         ),
+        risk_usage=risk_usage,
         wud_api=wud_api,
         warnings=[_redact_sensitive_text(settings, warning) for warning in warnings],
     )

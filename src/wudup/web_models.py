@@ -13,6 +13,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .config import UpdaterConfig
+from .release_risk import ReleaseRiskConfig, RiskLevel
 from .updater_models import UpdateSelection
 
 __all__ = (
@@ -126,6 +127,10 @@ __all__ = (
     "ReleaseNotificationTestRequest",
     "ReleaseNotificationTestResponse",
     "ReleaseNotificationTrigger",
+    "ReleaseRiskInfo",
+    "ReleaseRiskRequestBody",
+    "ReleaseRiskResponse",
+    "ReleaseRiskUsage",
     "ReleaseSecurityAssessment",
     "ReleaseSecurityOutcome",
     "ReleaseSecuritySeverity",
@@ -376,6 +381,9 @@ class WebSettings:
         default_factory=WudApiClientConfig
     )
     release_notes_enabled_env: bool | None = None
+    release_risk: ReleaseRiskConfig = dataclass_field(
+        default_factory=ReleaseRiskConfig
+    )
     security_scan: SecurityScanConfig = dataclass_field(
         default_factory=SecurityScanConfig
     )
@@ -993,6 +1001,31 @@ class ReleaseSecurityAssessment(BaseModel):
     advisory_ids: list[str] = Field(default_factory=list)
     lookup_truncated: bool = False
 
+class ReleaseRiskInfo(BaseModel):
+    # Identifies the notes, model, and prompt; empty when there is nothing to check.
+    key: str = ""
+    status: Literal["not_checked", "skipped", "ready"]
+    level: RiskLevel = "unknown"
+    reason: str = ""
+    required_action: str = ""
+    partial: bool = False
+    model: str = ""
+    checked_at: str = ""
+
+class ReleaseRiskUsage(BaseModel):
+    model: str
+    monthly_calls: int
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+class ReleaseRiskRequestBody(BaseModel):
+    key: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+class ReleaseRiskResponse(BaseModel):
+    risk: ReleaseRiskInfo
+    usage: ReleaseRiskUsage
+
 class ReleaseNoteInfo(BaseModel):
     line_no: int
     status: str
@@ -1014,6 +1047,8 @@ class ReleaseNoteInfo(BaseModel):
     security: ReleaseSecurityAssessment = Field(
         default_factory=ReleaseSecurityAssessment
     )
+    # None when release risk checks are off or there are no notes.
+    risk: ReleaseRiskInfo | None = None
     notification_key: str = ""
     notification_status: str = "new"
     notification_last_sent_at: str = ""
@@ -1029,6 +1064,7 @@ class ReleaseNotesResponse(BaseModel):
     disabled_reason: str = ""
     notifications_enabled: bool = True
     notifications_disabled_reason: str = ""
+    risk_usage: ReleaseRiskUsage | None = None
     wud_api: WudApiStatus = Field(
         default_factory=lambda: WudApiStatus(
             state="unavailable",

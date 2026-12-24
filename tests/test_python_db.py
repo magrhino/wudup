@@ -303,6 +303,30 @@ class DatabaseTests(unittest.TestCase):
         self.assertIn("idx_release_skips_service_key", indexes)
         self.assertEqual(migration_count, 1)
 
+    def test_v15_upgrade_adds_release_risk_calls_table(self) -> None:
+        with db_connection(":memory:") as conn:
+            init_db(conn)
+            conn.execute("DROP TABLE release_risk_calls")
+            conn.execute("DELETE FROM schema_migrations WHERE version = 16")
+            conn.execute("PRAGMA user_version = 15")
+
+            init_db(conn)
+            init_db(conn)
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            indexes = {
+                row[1] for row in conn.execute("PRAGMA index_list(release_risk_calls)")
+            }
+            migration_count = conn.execute(
+                "SELECT COUNT(*) FROM schema_migrations WHERE version = 16"
+            ).fetchone()[0]
+
+        self.assertEqual(version, SCHEMA_VERSION)
+        self.assertEqual(
+            indexes,
+            {"idx_release_risk_calls_key", "idx_release_risk_calls_created_at"},
+        )
+        self.assertEqual(migration_count, 1)
+
     def test_active_release_skip_rows_drop_skips_cleared_by_an_update(self) -> None:
         with db_connection(":memory:") as conn:
             conn.row_factory = sqlite3.Row

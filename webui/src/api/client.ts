@@ -38,6 +38,7 @@ import type {
   ReleaseNotificationSource,
   ReleaseNotificationResponse,
   ReleaseNotificationTestResponse,
+  ReleaseRiskResponse,
   ServicePolicyRecord,
   SnoozeState,
   SnoozeRecord,
@@ -437,6 +438,12 @@ const updatesApi = {
     apiRequest<ReleaseNotesResponse>("/release-notes/refresh", {
       method: "POST",
       headers: { "x-wud-csrf-token": csrfToken },
+    }, SLOW_REQUEST_TIMEOUT_MS),
+  checkReleaseRisk: (key: string, csrfToken: string) =>
+    apiRequest<ReleaseRiskResponse>("/release-notes/risk", {
+      method: "POST",
+      headers: { "x-wud-csrf-token": csrfToken },
+      body: JSON.stringify({ key }),
     }, SLOW_REQUEST_TIMEOUT_MS),
   previewReleaseNotifications: (
     source: ReleaseNotificationSource,

@@ -672,6 +672,30 @@ export interface ReleaseSecurityAssessment {
   lookup_truncated: boolean;
 }
 
+export interface ReleaseRiskInfo {
+  key: string;
+  status: "not_checked" | "skipped" | "ready";
+  level: "low" | "medium" | "high" | "unknown";
+  reason: string;
+  required_action: string;
+  partial: boolean;
+  model: string;
+  checked_at: string;
+}
+
+export interface ReleaseRiskUsage {
+  model: string;
+  monthly_calls: number;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface ReleaseRiskResponse {
+  risk: ReleaseRiskInfo;
+  usage: ReleaseRiskUsage;
+}
+
 export interface ReleaseNoteInfo {
   line_no: number;
   status: string;
@@ -689,6 +713,8 @@ export interface ReleaseNoteInfo {
   body?: string;
   classification?: ReleaseNoteClassification;
   security: ReleaseSecurityAssessment;
+  // Absent or null when release risk checks are off.
+  risk?: ReleaseRiskInfo | null;
   notification_key: string;
   notification_status: string;
   notification_last_sent_at: string;
@@ -705,6 +731,7 @@ export interface ReleaseNotesResponse {
   disabled_reason: string;
   notifications_enabled: boolean;
   notifications_disabled_reason: string;
+  risk_usage?: ReleaseRiskUsage | null;
   wud_api: WudApiStatus;
   warnings: string[];
 }

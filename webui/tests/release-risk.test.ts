@@ -1,0 +1,137 @@
+import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, webApi, type ReleaseRiskInfo } from "../src/api/client";
+import PendingReleaseNotes from "../src/components/pending/PendingReleaseNotes.vue";
+import PendingRiskCheckControls from "../src/components/pending/PendingRiskCheckControls.vue";
+import { useAuthStore } from "../src/stores/auth";
+import { useReleaseRiskStore } from "../src/stores/releaseRisk";
+import { useUpdatesStore } from "../src/stores/updates";
+import { authSession, releaseNoteInfo, releaseNotesResponse } from "./helpers/fixtures";
+import { naiveStubs } from "./helpers/mount";
+
+const usage = { model: "claude-haiku-5-5", monthly_calls: 200, calls: 3, input_tokens: 4000, output_tokens: 500 };
+
+function risk(overrides: Partial<ReleaseRiskInfo> = {}): ReleaseRiskInfo {
+  return {
+    key: "key-a", status: "not_checked", level: "unknown", reason: "", required_action: "",
+    partial: false, model: "", checked_at: "", ...overrides,
+  };
+}
+
+function answer(overrides: Partial<ReleaseRiskInfo> = {}): ReleaseRiskInfo {
+  return risk({ status: "ready", level: "high", reason: "Drops the old database.", model: usage.model, ...overrides });
+}
+
+function note(line_no: number, info: ReleaseRiskInfo | null, overrides = {}) {
+  return releaseNoteInfo({ line_no, risk: info, ...overrides });
+}
+
+const mountOptions = { global: { stubs: naiveStubs } };
+
+function mountRow(releaseNote: ReturnType<typeof note>) {
+  return mount(PendingReleaseNotes, {
+    ...mountOptions,
+    props: { releaseNote, candidateLabel: "app", candidateTag: "2.0.0" },
+  });
+}
+
+describe("release risk checks", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    const auth = useAuthStore();
+    auth.session = authSession({ mutations_enabled: true });
+    vi.spyOn(auth, "ensureCsrf").mockResolvedValue("csrf");
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("shows nothing when checks are off", () => {
+    const updates = useUpdatesStore();
+    updates.releaseNotes = releaseNotesResponse([releaseNoteInfo()]);
+    expect(mountRow(releaseNoteInfo()).text()).not.toMatch(/risk/i);
+    expect(mount(PendingRiskCheckControls, { ...mountOptions, props: { lineNumbers: [1] } }).text()).toBe("");
+  });
+
+  it("checks only on click and renders the answer as plain text", async () => {
+    const check = vi.spyOn(webApi, "checkReleaseRisk").mockResolvedValue({
+      risk: answer({ required_action: "<img src=x> Back up first.", partial: true }), usage,
+    });
+    const wrapper = mountRow(note(1, risk(), { breaking: true, breaking_reasons: ["Breaking heading"] }));
+    expect(check).not.toHaveBeenCalled();
+    await wrapper.find('button[aria-label="Check risk for app"]').trigger("click");
+    await flushPromises();
+    expect(check).toHaveBeenCalledExactlyOnceWith("key-a", "csrf");
+    expect(wrapper.text()).toContain("AI risk: high (partial notes)");
+    expect(wrapper.text()).toContain("Before updating: <img src=x> Back up first.");
+    expect(wrapper.find("img").exists()).toBe(false);
+    expect(wrapper.find('button[aria-label="Check risk for app"]').exists()).toBe(false);
+    await wrapper.find("button").trigger("click");
+    expect(wrapper.find(".release-panel").text()).toContain("Drops the old database.");
+    expect(wrapper.find(".release-panel").text()).toContain("Only the first part of these notes was read.");
+  });
+
+  it("keeps the existing breaking warning when the answer is low", async () => {
+    const wrapper = mountRow(note(1, answer({ level: "low" }), { breaking: true, breaking_reasons: ["Breaking heading"] }));
+    await wrapper.find("button").trigger("click");
+    const panel = wrapper.find(".release-panel").text();
+    expect(panel).toContain("Possible breaking change");
+    expect(panel).toContain("Breaking heading");
+    expect(panel).toContain("AI risk: low");
+  });
+
+  it("drops an answer when the notes change", async () => {
+    vi.spyOn(webApi, "checkReleaseRisk").mockResolvedValue({ risk: answer(), usage });
+    const wrapper = mountRow(note(1, risk()));
+    await useReleaseRiskStore().check("key-a");
+    await flushPromises();
+    expect(wrapper.text()).toContain("AI risk: high");
+    await wrapper.setProps({ releaseNote: note(1, risk({ key: "key-b" })) });
+    expect(wrapper.text()).not.toContain("AI risk");
+    expect(wrapper.text()).toContain("Check risk");
+  });
+
+  it("shows a failure and lets the operator retry", async () => {
+    vi.spyOn(webApi, "checkReleaseRisk").mockRejectedValue(new ApiError(502, "Claude is out of credit."));
+    const wrapper = mountRow(note(1, risk()));
+    await wrapper.find('button[aria-label="Check risk for app"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').text()).toContain("Claude is out of credit.");
+    expect(wrapper.find('button[aria-label="Check risk for app"]').attributes("disabled")).toBeUndefined();
+  });
+
+  it("disables checks in read-only mode", () => {
+    useAuthStore().session = authSession({ mutations_enabled: false });
+    const button = mountRow(note(1, risk())).find('button[aria-label="Check risk for app"]');
+    expect(button.attributes("disabled")).toBeDefined();
+  });
+
+  it("checks each distinct visible release once and shows usage", async () => {
+    const check = vi.spyOn(webApi, "checkReleaseRisk").mockImplementation(async (key) => ({
+      risk: answer({ key }), usage: { ...usage, calls: 5 },
+    }));
+    useUpdatesStore().releaseNotes = {
+      ...releaseNotesResponse([
+        note(1, risk()), note(2, risk()), note(3, risk({ key: "key-b" })),
+        note(4, answer({ key: "key-c" })), note(5, risk({ key: "hidden" })),
+      ]),
+      risk_usage: usage,
+    };
+    const wrapper = mount(PendingRiskCheckControls, { ...mountOptions, props: { lineNumbers: [1, 2, 3, 4] } });
+    expect(wrapper.text()).toContain("3 of 200 risk checks this month · 4,500 tokens");
+    expect(wrapper.find("button").text()).toBe("Check risk (2)");
+    await wrapper.find("button").trigger("click");
+    await flushPromises();
+    expect(check.mock.calls.map(([key]) => key)).toEqual(["key-a", "key-b"]);
+    expect(wrapper.text()).toContain("5 of 200");
+    expect(wrapper.find("button").exists()).toBe(false);
+  });
+
+  it.each([[429, 1], [403, 1], [502, 2]])("stops a bulk check on HTTP %i after %i calls", async (status, calls) => {
+    const check = vi.spyOn(webApi, "checkReleaseRisk").mockRejectedValue(new ApiError(status, "No."));
+    useUpdatesStore().releaseNotes = releaseNotesResponse(
+      ["a", "b", "c", "d"].map((key, index) => note(index + 1, risk({ key }))),
+    );
+    await useReleaseRiskStore().checkAll([1, 2, 3, 4]);
+    expect(check).toHaveBeenCalledTimes(calls);
+  });
+});

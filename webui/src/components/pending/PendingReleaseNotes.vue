@@ -5,6 +5,7 @@ import { NButton, NModal, NTag } from "naive-ui";
 
 import type { ReleaseNoteInfo } from "../../api/client";
 import { useReleaseChangelogStore } from "../../stores/releaseChangelog";
+import { useReleaseRiskStore } from "../../stores/releaseRisk";
 import { safeUrl } from "../../utils/safeUrl";
 import ReleaseNotesMarkdown from "./ReleaseNotesMarkdown";
 import {
@@ -103,6 +104,17 @@ const securityLabel = computed(() => {
   return "Security update needs review";
 });
 
+const releaseRisk = useReleaseRiskStore();
+const risk = computed(() => releaseRisk.riskFor(props.releaseNote));
+const riskKey = computed(() => risk.value?.key ?? "");
+const riskChecking = computed(() => releaseRisk.isChecking(riskKey.value));
+const riskError = computed(() => releaseRisk.errorFor(riskKey.value));
+// Low stays neutral: it is advice from the notes, not a green light to update.
+const riskType = computed(() => {
+  if (risk.value?.level === "high") return "error";
+  return risk.value?.level === "medium" ? "warning" : "default";
+});
+
 function readChangelog(): Promise<void> {
   return releaseChangelog.loadReleaseChangelog(props.releaseNote);
 }
@@ -123,7 +135,23 @@ function readChangelog(): Promise<void> {
       <output v-else class="release-notes-reason">
         <strong v-if="releaseNoteStatus">{{ releaseNoteStatus }}. </strong>{{ unavailableReason }}
       </output>
+      <template v-if="risk">
+        <n-button v-if="risk.status === 'not_checked'" size="small" quaternary
+          :aria-label="`Check risk for ${candidateLabel}`" :loading="riskChecking"
+          :disabled="riskChecking || Boolean(releaseRisk.disabledMessage)"
+          :title="releaseRisk.disabledMessage || 'Sends these release notes to Anthropic.'"
+          @click="releaseRisk.check(riskKey)">
+          Check risk
+        </n-button>
+        <n-tag v-else size="small" :type="riskType" :title="risk.reason">
+          AI risk: {{ risk.level }}{{ risk.partial ? " (partial notes)" : "" }}
+        </n-tag>
+      </template>
     </div>
+    <p v-if="risk?.required_action" class="release-risk-line wrap-anywhere">
+      <strong>Before updating:</strong> {{ risk.required_action }}
+    </p>
+    <p v-if="riskError" class="release-risk-line release-risk-error" role="alert">{{ riskError }}</p>
     <n-modal v-model:show="show">
       <!-- Naive UI's focus trap requires a div as the modal content root. -->
       <div class="release-modal">
@@ -154,6 +182,13 @@ function readChangelog(): Promise<void> {
             <div v-if="releaseNote?.breaking" class="release-evidence">
               <strong><AlertTriangle :size="14" aria-hidden="true" /> Possible breaking change</strong>
               <p v-for="reason in releaseNote.breaking_reasons" :key="reason">{{ reason }}</p>
+            </div>
+            <div v-if="risk && risk.status !== 'not_checked'" class="release-evidence">
+              <strong>AI risk: {{ risk.level }}</strong>
+              <p>{{ risk.reason }}</p>
+              <p v-if="risk.required_action">Before updating: {{ risk.required_action }}</p>
+              <p v-if="risk.partial">Only the first part of these notes was read.</p>
+              <p v-if="risk.model" class="release-context">{{ risk.model }} read this release only, not any you skip.</p>
             </div>
             <output v-if="securityVerified || securityNeedsReview" class="release-evidence"
               :aria-label="securityLabel">
@@ -195,6 +230,15 @@ function readChangelog(): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
+}
+
+.release-risk-line {
+  margin: 4px 0 0;
+  font-size: var(--text-metadata-size);
+}
+
+.release-risk-error {
+  color: var(--color-warning-fg);
 }
 
 .release-modal {

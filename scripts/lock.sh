@@ -3,7 +3,7 @@
 set -eu
 CUSTOM_COMPILE_COMMAND="make lock"
 export CUSTOM_COMPILE_COMMAND
-pip-compile --strip-extras --generate-hashes pyproject.toml -o requirements.txt
+pip-compile --strip-extras --generate-hashes --extra claude pyproject.toml -o requirements.txt
 pip-compile --strip-extras --generate-hashes --allow-unsafe \
   --all-build-deps --only-build-deps pyproject.toml -o requirements-build.txt
 pip-compile --strip-extras --generate-hashes --allow-unsafe --extra dev \
