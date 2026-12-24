@@ -4,6 +4,13 @@ All notable changes to WUD-Updater are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com) and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.69.2](https://github.com/magrhino/wudup/compare/v0.69.1...v0.69.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **webui:** keep the Docker proxy and updated stacks out of bulk updates ([#1059](https://github.com/magrhino/wudup/issues/1059)) ([0b91684](https://github.com/magrhino/wudup/commit/0b916845d8ba1af998a439e19264cfc65ab2c958))
+
 ## [0.69.1](https://github.com/magrhino/wudup/compare/v0.69.0...v0.69.1) (2026-12-22)
 
 
