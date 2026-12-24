@@ -22,6 +22,11 @@ from .lsio_updates import (
     normalize_lsio_version,
     parse_lsio_tag,
 )
+from .release_note_breaking import (
+    BREAKING_RE,  # noqa: F401 - compatibility re-export
+    BREAKING_WORDING_REASON,
+    has_breaking_wording,
+)
 from .release_note_changelog import (
     changelog_section_for_release,
     fetch_changelog_text,
@@ -49,11 +54,6 @@ SEMVER_RE = re.compile(
     r"(?:[._-][0-9A-Za-z]+)*(?![0-9A-Za-z])"
 )
 COMPOSITE_UPSTREAM_RE = re.compile(r"^([vV]?\d+(?:\.\d+){1,3})_v?\d", re.ASCII)
-BREAKING_RE = re.compile(
-    r"breaking|migration|incompatible|manual step|major change|"
-    r"requires [^ \n]+ [0-9]|deprecated[^.\n]*remov|remove[ds] feature",
-    re.IGNORECASE,
-)
 GHSA_ID_RE = re.compile(
     r"^GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$",
     re.IGNORECASE | re.ASCII,
@@ -142,8 +142,8 @@ class GitHubClient:
 
 def detect_breaking(body: str, current_tag: str, release_tag: str) -> tuple[bool, list[str]]:
     reasons: list[str] = []
-    if BREAKING_RE.search(body):
-        reasons.append("Release notes mention a migration, incompatibility, or removal.")
+    if has_breaking_wording(body):
+        reasons.append(BREAKING_WORDING_REASON)
     current_major = _semver_major(current_tag)
     release_major = _semver_major(release_tag)
     if (
@@ -470,15 +470,7 @@ def _fetch_lsio_upstream_release(
     # so a failed GitHub request must not replace that note with an error.
     # A rejected GITHUB_TOKEN is a RuntimeError and still propagates.
     try:
-        if tag.lower() == "latest" or not tag:
-            return _fetch_latest(client, repo)
-        fallback = _composite_upstream_base(tag)
-        tags = [tag, fallback] if fallback and fallback != tag else [tag]
-        for candidate in tags:
-            release = _fetch_exact_release(client, repo, candidate)
-            if release is not None:
-                return release
-        return _match_listed_release(client, repo, tags)
+        return _lookup_lsio_upstream_release(client, repo, tag)
     except (OSError, ValueError) as exc:
         LOGGER.warning(
             "Could not look up the GitHub release for %s upstream version %s; "
@@ -489,6 +481,22 @@ def _fetch_lsio_upstream_release(
             exc,
         )
         return None
+
+
+def _lookup_lsio_upstream_release(
+    client: GitHubClient,
+    repo: str,
+    tag: str,
+) -> dict[str, Any] | None:
+    if tag.lower() == "latest" or not tag:
+        return _fetch_latest(client, repo)
+    fallback = _composite_upstream_base(tag)
+    tags = [tag, fallback] if fallback and fallback != tag else [tag]
+    for candidate in tags:
+        release = _fetch_exact_release(client, repo, candidate)
+        if release is not None:
+            return release
+    return _match_listed_release(client, repo, tags)
 
 
 def _classify_context(
