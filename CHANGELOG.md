@@ -4,6 +4,60 @@ All notable changes to WUD-Updater are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com) and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.69.1](https://github.com/magrhino/wudup/compare/v0.69.0...v0.69.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **digest-verifier:** refresh expired registry tokens and report fallback ([#1022](https://github.com/magrhino/wudup/issues/1022)) ([6c5b600](https://github.com/magrhino/wudup/commit/6c5b600006ef9c2687e7317195ac11895954e821)), refs [#821](https://github.com/magrhino/wudup/issues/821)
+* **docker:** bump Trivy to 0.77.0 and fast-track its Renovate updates ([#1041](https://github.com/magrhino/wudup/issues/1041)) ([8f5aedb](https://github.com/magrhino/wudup/commit/8f5aedb73887ead245cf993fb2e286bc23414790))
+* **doctor:** give setup advice that works on Compose installs ([#1026](https://github.com/magrhino/wudup/issues/1026)) ([e9ee52d](https://github.com/magrhino/wudup/commit/e9ee52d92dd1b9fef54bb63f441aee351d7bc87a))
+* **onboarding:** keep the setup checklist on new installs until dismissed ([#1027](https://github.com/magrhino/wudup/issues/1027)) ([b1053f0](https://github.com/magrhino/wudup/commit/b1053f0df935a688697d553096f55934cfdff4cc))
+* **release-notes:** include linked changelog sections in release notes ([#1004](https://github.com/magrhino/wudup/issues/1004)) ([715e38a](https://github.com/magrhino/wudup/commit/715e38aa69e1ccc3e1a355f4ace5990e69b4e39e))
+* **scheduler:** keep auto-updates to the services that opted in ([#1029](https://github.com/magrhino/wudup/issues/1029)) ([ed1ede1](https://github.com/magrhino/wudup/commit/ed1ede1ae344b1f545d7328538f37b752291fcf1))
+* **security:** renew image scan exception for x/net CVE-2026-78661 ([#1021](https://github.com/magrhino/wudup/issues/1021)) ([f0a5683](https://github.com/magrhino/wudup/commit/f0a5683385c0a6f999c5d3067f33bdd41ec8bc5d))
+* **security:** unblock image scans for Go 1.27.5 CVEs ([#1047](https://github.com/magrhino/wudup/issues/1047)) ([be07c7c](https://github.com/magrhino/wudup/commit/be07c7c2f7138b9313a68a244b978105dac57f32))
+* **self-update:** check the version of the exact pulled image ([#1033](https://github.com/magrhino/wudup/issues/1033)) ([3ebe252](https://github.com/magrhino/wudup/commit/3ebe252383ece07d1e4c068a4ed054f0f7a5e22c))
+* **self-update:** report success only when the new release is pulled ([#1025](https://github.com/magrhino/wudup/issues/1025)) ([73d0d82](https://github.com/magrhino/wudup/commit/73d0d82c10b199e12c8526d024638ff27fd116ca)), refs [#806](https://github.com/magrhino/wudup/issues/806) [#816](https://github.com/magrhino/wudup/issues/816)
+* **updater:** block updates that would move app data or blank settings ([#1032](https://github.com/magrhino/wudup/issues/1032)) ([d956645](https://github.com/magrhino/wudup/commit/d956645d181b8c0580510963d3a36d36ab7e3ec9))
+* **updater:** leave containers alone when an update fails early ([#1030](https://github.com/magrhino/wudup/issues/1030)) ([01443c3](https://github.com/magrhino/wudup/commit/01443c3cc290b9495567335d71e06a8dc61a7047))
+* **updater:** match official Docker Hub images by their short name ([#1028](https://github.com/magrhino/wudup/issues/1028)) ([1ebc8fc](https://github.com/magrhino/wudup/commit/1ebc8fc2e8396e4894072cdb55d5501c1f8349f0))
+* **updater:** retry rate-limited tag checks and record their failures ([#1036](https://github.com/magrhino/wudup/issues/1036)) ([c5ce8df](https://github.com/magrhino/wudup/commit/c5ce8dfd24bc4729b7a69ced91d79bb42d27d0d3))
+* **web-auth:** answer 503 when the database is busy and skip the schema write lock on reads ([#1013](https://github.com/magrhino/wudup/issues/1013)) ([3257e35](https://github.com/magrhino/wudup/commit/3257e358dd8f3c03e8f3ab4054a709f37d74f9a5))
+* **web:** say which service an update choice or blocked check is about ([#1045](https://github.com/magrhino/wudup/issues/1045)) ([b22a017](https://github.com/magrhino/wudup/commit/b22a017c613fe5f26733e47d55ac591dc663f005))
+* **webui:** explain read-only mode and sign-in errors ([#1031](https://github.com/magrhino/wudup/issues/1031)) ([5d678f8](https://github.com/magrhino/wudup/commit/5d678f8269e29c99655318d9a5db2f73904d5e73))
+* **webui:** improve accessibility, narrow layouts, and load size ([#1046](https://github.com/magrhino/wudup/issues/1046)) ([8726e99](https://github.com/magrhino/wudup/commit/8726e99179eba63ac7807614cb80cd8a0dd9e40c))
+* **webui:** report job failures accurately ([#1023](https://github.com/magrhino/wudup/issues/1023)) ([e84e202](https://github.com/magrhino/wudup/commit/e84e202d02ec6fd937d6a8c44f4c776e208dff61))
+* **webui:** show apply refusals in the review and bound API requests ([#1024](https://github.com/magrhino/wudup/issues/1024)) ([039307b](https://github.com/magrhino/wudup/commit/039307b2c9fc56800fbaac4b877e54651d1ae1b8)), refs [#882](https://github.com/magrhino/wudup/issues/882) [#925](https://github.com/magrhino/wudup/issues/925)
+* **webui:** surface WUD rescan and update stale-entry guidance ([#1007](https://github.com/magrhino/wudup/issues/1007)) ([5a047e7](https://github.com/magrhino/wudup/commit/5a047e7fffcdf8023972c9a2aac116c742c4049d))
+
+
+### Performance Improvements
+
+* **web-auth:** run require_auth session lookup off the event loop ([#1010](https://github.com/magrhino/wudup/issues/1010)) ([7c1fd8b](https://github.com/magrhino/wudup/commit/7c1fd8b302c652c648e8c227a220bebd5968eaf5))
+* **web:** check registry tags and render stacks in parallel ([#1042](https://github.com/magrhino/wudup/issues/1042)) ([2dadfdf](https://github.com/magrhino/wudup/commit/2dadfdf69db47e8088659da0d5591f7c8e9ce585))
+* **webui:** replan once after every update-stream choice ([#1044](https://github.com/magrhino/wudup/issues/1044)) ([485a7dd](https://github.com/magrhino/wudup/commit/485a7ddc17bba317dd5c464b29000cf3d2700d58))
+
+
+### Dependencies
+
+* **deps-dev:** bump @vitest/coverage-v8 ([#1019](https://github.com/magrhino/wudup/issues/1019)) ([197172f](https://github.com/magrhino/wudup/commit/197172ff5927380dfe994ba5af8e3d3ceff28bdd))
+* **deps-dev:** bump the npm-development group across 1 directory with 3 updates ([#1056](https://github.com/magrhino/wudup/issues/1056)) ([09491c0](https://github.com/magrhino/wudup/commit/09491c0c826be73ff8a034cc5c0167b030f0ef07))
+* **deps-dev:** bump the npm-development group across 1 directory with 4 updates ([#1040](https://github.com/magrhino/wudup/issues/1040)) ([4de2a67](https://github.com/magrhino/wudup/commit/4de2a67ec2d204a9fcc68baa5fa82e83953260bb))
+* **deps-dev:** bump the python-development group across 1 directory with 2 updates ([#1017](https://github.com/magrhino/wudup/issues/1017)) ([00179c6](https://github.com/magrhino/wudup/commit/00179c6a7d8cfa6e6be02e8ddbe3e8aa661a096d))
+* **deps-dev:** bump the python-development group across 1 directory with 3 updates ([#1053](https://github.com/magrhino/wudup/issues/1053)) ([6698cd0](https://github.com/magrhino/wudup/commit/6698cd0a85d1d191cd227e9518281594c1d9721d))
+* **deps:** bump step-security/harden-runner ([#1043](https://github.com/magrhino/wudup/issues/1043)) ([2ef1358](https://github.com/magrhino/wudup/commit/2ef1358e822bcb71a5bafb459a0eea17d7d6a588))
+* **deps:** bump the github-actions group across 1 directory with 4 updates ([#1057](https://github.com/magrhino/wudup/issues/1057)) ([1632534](https://github.com/magrhino/wudup/commit/1632534427f1d15fd7a28c7532876a17efe5e933))
+* **deps:** bump the npm-production group across 1 directory with 3 updates ([#1018](https://github.com/magrhino/wudup/issues/1018)) ([fbfb7a7](https://github.com/magrhino/wudup/commit/fbfb7a73cf16fdc667095c96fbf5eed5c6f706ae))
+* **deps:** bump the npm-production group in /webui with 3 updates ([#1054](https://github.com/magrhino/wudup/issues/1054)) ([579f787](https://github.com/magrhino/wudup/commit/579f78798d2c532a2005a81e30384d2486dcf2ce))
+* **deps:** bump the npm-production group in /webui with 4 updates ([#1038](https://github.com/magrhino/wudup/issues/1038)) ([b518149](https://github.com/magrhino/wudup/commit/b5181491d289792df10f099f5f1d57954f498588))
+* **deps:** bump the python-production group with 3 updates ([#1052](https://github.com/magrhino/wudup/issues/1052)) ([dd06568](https://github.com/magrhino/wudup/commit/dd0656820cb24d702a29b7d25197dc927506b2f1))
+* **deps:** bump the python-production group with 4 updates ([#1037](https://github.com/magrhino/wudup/issues/1037)) ([4fb3d69](https://github.com/magrhino/wudup/commit/4fb3d69b098fcca8326cdc1f7c9d3bbb68fe0891))
+* **deps:** bump uvicorn ([#1016](https://github.com/magrhino/wudup/issues/1016)) ([683d1b6](https://github.com/magrhino/wudup/commit/683d1b68049247a072f56aa88579f4dc4d1bd065))
+* **deps:** update docker docker tag to v29.10.2 ([#1034](https://github.com/magrhino/wudup/issues/1034)) ([91a7327](https://github.com/magrhino/wudup/commit/91a7327eb1664e77008b6b1de93d43b2b06acb5f))
+* **deps:** update docker:29.10.2-cli docker digest to cc8dfc3 ([#1049](https://github.com/magrhino/wudup/issues/1049)) ([7f2e121](https://github.com/magrhino/wudup/commit/7f2e121e1fa8b1153ccad76e92a348f6aae9e396))
+* **python:** run the image and locked CI on Python 3.15 ([#1015](https://github.com/magrhino/wudup/issues/1015)) ([5eb4ba6](https://github.com/magrhino/wudup/commit/5eb4ba6b12fd5d2cf5b1563773a5d9c29d80e119))
+
 ## [0.69.0](https://github.com/magrhino/wudup/compare/v0.68.0...v0.69.0) (2026-12-03)
 
 
