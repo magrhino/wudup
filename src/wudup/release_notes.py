@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
@@ -83,6 +84,7 @@ from .release_note_upstreams import (
 )
 from .wud_file import WudTarget
 
+LOGGER = logging.getLogger(__name__)
 OCI_SOURCE_LABEL = "org.opencontainers.image.source"
 
 
@@ -196,15 +198,26 @@ def refresh_release_notes(
                 error = str(exc)
                 if redact_error is not None:
                     error = redact_error(error)
-                info = ReleaseNoteInfo(
-                    line_no=context.line_no,
-                    status="error",
-                    provider=context.provider,
-                    image_repo=context.image_repo,
-                    upstream_repo=context.upstream_repo,
-                    refreshed_at=timestamp,
-                    error=error,
-                )
+                if cached.status == "ready" and cached.upstream_lookup_failed:
+                    # Replacing these notes with an error would lose their flags.
+                    LOGGER.warning(
+                        "Could not refresh the release notes for %s; keeping the "
+                        "LinuxServer notes WUDup already has. WUDup asks again at "
+                        "a later release-note refresh. Detail: %s",
+                        context.image_repo,
+                        error,
+                    )
+                    info = replace(cached, refreshed_at=timestamp)
+                else:
+                    info = ReleaseNoteInfo(
+                        line_no=context.line_no,
+                        status="error",
+                        provider=context.provider,
+                        image_repo=context.image_repo,
+                        upstream_repo=context.upstream_repo,
+                        refreshed_at=timestamp,
+                        error=error,
+                    )
         _upsert_cache(conn, context, info, timestamp)
         infos.append(info)
     return infos

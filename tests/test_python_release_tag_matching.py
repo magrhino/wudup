@@ -4,7 +4,8 @@ import json
 import unittest
 from pathlib import Path
 
-from wudup.release_note_models import ReleaseNoteContext
+from wudup.db import init_db, open_db
+from wudup.release_note_models import ReleaseNoteContext, ReleaseNoteInfo
 from wudup.release_note_providers import (
     GitHubAuthenticationError,
     GitHubClient,
@@ -12,11 +13,13 @@ from wudup.release_note_providers import (
     _fetch_lsio_release_note,
     _fetch_lsio_upstream_release,
 )
+from wudup.release_notes import refresh_release_notes
 from wudup.release_tag_matching import (
     image_tag_version,
     match_release_by_version,
     release_tag_version,
 )
+from wudup.wud_file import parse_wud_text
 
 FIXTURES = Path(__file__).with_name("fixtures") / "github-release-tag-formats.json"
 NOT_FOUND = {"message": "Not Found"}
@@ -248,35 +251,6 @@ class GitHubReleaseFallbackTests(unittest.TestCase):
         self.assertEqual(match and match["tag_name"], "release-5.2.2")
         self.assertEqual(calls.count(list_url(repo)), 1)
 
-    def test_lsio_upstream_listing_failure_returns_no_upstream_release(self) -> None:
-        repo = "Radarr/Radarr"
-
-        def fetch_json(url: str) -> object:
-            if url == list_url(repo):
-                raise TimeoutError("timed out")
-            return NOT_FOUND
-
-        with self.assertLogs("wudup.release_note_providers", "WARNING") as logs:
-            match = _fetch_lsio_upstream_release(
-                GitHubClient(fetch_json=fetch_json), repo, "5.1.0"
-            )
-
-        self.assertIsNone(match)
-        self.assertIn("without upstream notes", logs.output[0])
-
-    def test_lsio_upstream_exact_lookup_failure_returns_no_upstream_release(
-        self,
-    ) -> None:
-        def fetch_json(url: str) -> object:
-            raise ValueError("invalid JSON")
-
-        with self.assertLogs("wudup.release_note_providers", "WARNING"):
-            match = _fetch_lsio_upstream_release(
-                GitHubClient(fetch_json=fetch_json), "Radarr/Radarr", "5.1.0"
-            )
-
-        self.assertIsNone(match)
-
     def test_lsio_note_survives_failed_upstream_lookup(self) -> None:
         lsio_release = {
             "tag_name": "5.1.0-ls1",
@@ -287,11 +261,6 @@ class GitHubReleaseFallbackTests(unittest.TestCase):
             "body": "Remote Changes:\n- Updating to 5.1.0",
         }
 
-        def fetch_json(url: str) -> object:
-            if url.endswith("/linuxserver/docker-radarr/releases/tags/5.1.0-ls1"):
-                return lsio_release
-            raise TimeoutError("timed out")
-
         lsio_context = ReleaseNoteContext(
             line_no=1,
             cache_key="radarr",
@@ -301,18 +270,82 @@ class GitHubReleaseFallbackTests(unittest.TestCase):
             current_tag="4.0.0-ls1",
             target_tag="5.1.0-ls1",
         )
-        with self.assertLogs("wudup.release_note_providers", "WARNING"):
-            info = _fetch_lsio_release_note(
-                lsio_context,
-                GitHubClient(fetch_json=fetch_json),
-                "2026-11-26T00:00:00Z",
-            )
+        for failing_url, error in (
+            ("/Radarr/Radarr/releases/tags/", ValueError("invalid JSON")),
+            (list_url("Radarr/Radarr"), TimeoutError("timed out")),
+        ):
 
-        self.assertEqual(info.status, "ready")
-        self.assertEqual(info.release_tag, "5.1.0-ls1")
-        self.assertEqual(
-            [link.kind for link in info.links], ["lsio_release"]
+            def fetch_json(
+                url: str, failing_url: str = failing_url, error: Exception = error
+            ) -> object:
+                if url.endswith("/linuxserver/docker-radarr/releases/tags/5.1.0-ls1"):
+                    return lsio_release
+                if failing_url in url:
+                    raise error
+                return NOT_FOUND
+
+            with (
+                self.subTest(failing_url=failing_url),
+                self.assertLogs("wudup.release_note_providers", "WARNING") as logs,
+            ):
+                info = _fetch_lsio_release_note(
+                    lsio_context,
+                    GitHubClient(fetch_json=fetch_json),
+                    "2026-11-26T00:00:00Z",
+                )
+
+                self.assertIn("without upstream notes", logs.output[0])
+                self.assertEqual(info.status, "ready")
+                self.assertTrue(info.upstream_lookup_failed)
+                self.assertEqual(info.release_tag, "5.1.0-ls1")
+                self.assertEqual(
+                    [link.kind for link in info.links], ["lsio_release"]
+                )
+
+    def test_failed_upstream_lookup_is_retried_after_fifteen_minutes(self) -> None:
+        lsio_is_down = False
+        github_is_down = True
+        upstream_url = (
+            "https://api.github.com/repos/Radarr/Radarr/releases/tags/v5.1.0"
         )
+
+        def fetch_json(url: str) -> object:
+            if lsio_is_down:
+                raise OSError("rate limited")
+            if url.endswith("/linuxserver/docker-radarr/releases/tags/5.1.0-ls1"):
+                return {"tag_name": "5.1.0-ls1", "body": "- Migration of settings"}
+            if github_is_down:
+                raise OSError("connection closed")
+            if url == upstream_url:
+                return {"tag_name": "v5.1.0", "body": "- Breaking: new port"}
+            return NOT_FOUND
+
+        targets = parse_wud_text("linuxserver/radarr:5.0.0-ls1 tag=5.1.0-ls1\n").targets
+        client = GitHubClient(fetch_json=fetch_json)
+        with open_db(":memory:") as conn:
+            init_db(conn)
+
+            def refresh(time: str) -> ReleaseNoteInfo:
+                [info] = refresh_release_notes(
+                    conn, targets, {}, client=client, now=f"2026-01-02T{time}+00:00"
+                )
+                return info
+
+            with self.assertLogs("wudup.release_note_providers", "WARNING"):
+                self.assertTrue(refresh("00:00:00").upstream_lookup_failed)
+            lsio_is_down = True
+            self.assertEqual(refresh("00:14:59").refreshed_at[11:19], "00:00:00")
+            # A retry that fails completely must not lose the notes or their flag.
+            with self.assertLogs("wudup.release_notes", "WARNING"):
+                kept = refresh("00:15:00")
+            self.assertEqual((kept.status, kept.breaking), ("ready", True))
+            self.assertEqual(kept.body, "- Migration of settings")
+            lsio_is_down = github_is_down = False
+            self.assertTrue(refresh("00:29:59").upstream_lookup_failed)
+            retried = refresh("00:30:00")
+
+        self.assertFalse(retried.upstream_lookup_failed)
+        self.assertIn("new port", retried.body)
 
     def test_lsio_undotted_upstream_tag_keeps_major_version_change(self) -> None:
         lsio_release = {

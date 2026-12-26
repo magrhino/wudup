@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -308,11 +309,24 @@ def _fetch_lsio_release_note(
         context, classification
     ):
         return lsio_info
-    upstream_release = _fetch_lsio_upstream_release(
-        client,
-        context.upstream_repo,
-        upstream_version,
-    )
+    # The upstream release only enriches an LSIO note that was already found,
+    # so a failed GitHub request must not replace that note with an error.
+    # A rejected GITHUB_TOKEN is a RuntimeError and still propagates.
+    try:
+        upstream_release = _fetch_lsio_upstream_release(
+            client, context.upstream_repo, upstream_version
+        )
+    except (OSError, ValueError) as exc:
+        LOGGER.warning(
+            "Could not look up the GitHub release for %s upstream version %s; "
+            "showing the LinuxServer release notes without upstream notes. "
+            "WUDup asks again at a later release-note refresh. "
+            "Detail: %s",
+            context.upstream_repo,
+            upstream_version,
+            exc,
+        )
+        return replace(lsio_info, upstream_lookup_failed=True)
     if upstream_release is None:
         return lsio_info
     release_tag = str(upstream_release.get("tag_name") or "")
@@ -469,28 +483,6 @@ def _lsio_context_upstream_version(
 
 
 def _fetch_lsio_upstream_release(
-    client: GitHubClient,
-    repo: str,
-    tag: str,
-) -> dict[str, Any] | None:
-    # The upstream release only enriches an LSIO note that was already found,
-    # so a failed GitHub request must not replace that note with an error.
-    # A rejected GITHUB_TOKEN is a RuntimeError and still propagates.
-    try:
-        return _lookup_lsio_upstream_release(client, repo, tag)
-    except (OSError, ValueError) as exc:
-        LOGGER.warning(
-            "Could not look up the GitHub release for %s upstream version %s; "
-            "showing the LinuxServer release notes without upstream notes. "
-            "Detail: %s",
-            repo,
-            tag,
-            exc,
-        )
-        return None
-
-
-def _lookup_lsio_upstream_release(
     client: GitHubClient,
     repo: str,
     tag: str,

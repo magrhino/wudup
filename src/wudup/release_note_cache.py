@@ -105,6 +105,7 @@ def _row_to_info(row: sqlite3.Row, *, line_no: int) -> ReleaseNoteInfo:
         body=str(row["body"]),
         classification=classification,
         security=security,
+        upstream_lookup_failed=metadata.get("upstream_lookup_failed") is True,
     )
 
 
@@ -191,6 +192,7 @@ def _upsert_cache(
             "line_no": context.line_no,
             "classification": asdict(info.classification),
             "security": asdict(info.security),
+            "upstream_lookup_failed": info.upstream_lookup_failed,
         },
         sort_keys=True,
     )
@@ -277,7 +279,7 @@ def _cache_stale(info: ReleaseNoteInfo, now: str) -> bool:
     retryable_security = info.security.reason_code in SECURITY_RETRYABLE_REASON_CODES
     ttl = (
         ERROR_CACHE_TTL_SECONDS
-        if info.status == "error" or retryable_security
+        if info.status == "error" or retryable_security or info.upstream_lookup_failed
         else SUCCESS_CACHE_TTL_SECONDS
     )
     return (current - updated).total_seconds() >= ttl

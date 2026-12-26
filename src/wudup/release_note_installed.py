@@ -18,9 +18,9 @@ from .release_note_models import ReleaseNoteContext, ReleaseNoteInfo
 from .release_note_providers import (
     GitHubAuthenticationError,
     GitHubClient,
+    _fetch_lsio_upstream_release,
     _fetch_release,
     _github_release_link_tag,
-    _lookup_lsio_upstream_release,
     _object_or_none,
     _release_body_with_changelog,
 )
@@ -100,7 +100,7 @@ def _installed_lsio_notes(
     notes = [str(release.get("body") or "")]
     if _link_tag(info, "github_release"):
         # The offered notes include the upstream release, so compare that too.
-        upstream = _lookup_lsio_upstream_release(
+        upstream = _fetch_lsio_upstream_release(
             client, context.upstream_repo, current.upstream_version
         )
         if upstream is not None:

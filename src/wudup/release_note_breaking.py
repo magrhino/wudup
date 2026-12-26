@@ -3,9 +3,10 @@
 Framework-free and network-free. Wording is judged by Markdown block (heading,
 list item, or paragraph) and is ignored only when it is provably irrelevant:
 it was already in the installed version's notes, it only states a minimum
-version of an operating system that Linux containers do not run, or it says that
-nothing breaks. Anything uncertain still counts, because a missed breaking change
-is worse than a false one."""
+version of an operating system that Linux containers do not run, or it is about
+"non-breaking spaces". Anything uncertain still counts, because a missed breaking
+change is worse than a false one. Phrases such as "no database migrations" count
+too: notes often add an instruction next to them."""
 
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ BREAKING_WORDING_REASON = (
     "Release notes mention a migration, incompatibility, or removal."
 )
 _HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:\s|$)")
-_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _LIST_ITEM_RE = re.compile(r"^(\s*)(?:[*+•-]|[0-9]{1,3}[.)])\s+(.*)$")
 _OTHER_OS = r"(?:macos|osx|windows|ios|ipados|tvos|watchos|android)"
 # Words that make a statement about more than the other operating system.
@@ -43,42 +44,13 @@ _OTHER_OS_REQUIREMENT_RE = re.compile(
 _NON_BREAKING_SPACE_RE = re.compile(
     r"\bnon[-\u2010\u2011 ]?breaking (?:spaces?|hyphens?|characters?)\b", re.IGNORECASE
 )
-# A bare title only; "all changes are non-breaking" may be limited elsewhere.
-_NON_BREAKING_TITLE_RE = re.compile(
-    r"(?:#+ )?[*_]*non[-\u2010\u2011 ]?breaking(?: changes?)?[*_]*(?::[*_]*)?", re.IGNORECASE
-)
-# A question can be a condition ("Using SQLite? No migration is needed.").
-_SENTENCE_END_RE = re.compile(r"(?<=[.!;])\s+")
-# Matches a whole sentence, so "no database migrations when upgrading from 3.1"
-# still counts. "No migration" without more is left alone: it can mean that old
-# data is not carried over.
-_NO_MIGRATIONS_RE = re.compile(
-    r"(?:"
-    r"(?:there are )?no (?:database|schema) migrations"
-    r"(?:(?:,| and|, and) no (?:new |other |config(?:uration)? )*(?:settings|options|changes))*"
-    r"|no (?:(?:database|schema) )?migrations? (?:is|are) (?:needed|required|necessary)"
-    r")[.;]?",
-    re.IGNORECASE,
-)
-# Wording near a "no migrations" sentence that limits it or asks for action.
-_CAUTION_RE = re.compile(
-    r"\b(?:but|except|however|unless|though|although|if|until|when|while|not|never|"
-    r"only|some|most|mostly|mainly|largely|almost|apart from|other than|no longer|"
-    r"must|need to|have to|manual(?:ly)?|re-?create|re-?install|re-?build|convert|"
-    r"reset|deleted?|wiped?|gone|discontinued|fresh|scratch|back ?up|unsupported|"
-    r"drop(?:s|ped)?|remov(?:e|es|ed|al)|renam(?:e|es|ed)|moved)\b|n['\u2019]t\b",
-    re.IGNORECASE,
-)
-# Notes that announce these are worth reading even when nothing is migrated.
-_UPGRADE_NOTES_RE = re.compile(
-    r"\bupgrad(?:e|ing) (?:notes?|steps?|instructions?|guide)\b|"
-    r"\bbehaviou?r(?:al)? changes?\b",
-    re.IGNORECASE,
-)
 # A list item this short ("- Breaking changes") introduces what follows it, and
-# so does one that only announces breaking changes listed elsewhere.
+# so does one that announces breaking changes, which may be listed beside it.
 _LEAD_IN_MAX_WORDS = 3
-_LEAD_IN_RE = re.compile(r"\b(?:below|following|breaking changes?)\b", re.IGNORECASE)
+_LEAD_IN_RE = re.compile(
+    r"\b(?:below|following|breaking|incompatible|major changes?|manual steps?)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -100,34 +72,18 @@ def has_breaking_wording(body: str, installed_body: str = "") -> bool:
     if not BREAKING_RE.search(body):
         return False
     blocks = _blocks(body)
-    upgrade_notes = any(_UPGRADE_NOTES_RE.search(block.text) for block in blocks)
     first_new = _first_new_blocks(blocks, _blocks(installed_body))
     return any(
         block.breaking
-        and not _says_nothing_breaks(blocks, index, upgrade_notes)
+        and not _only_non_breaking_spaces(block)
         and not _only_other_os_requirement(blocks, index)
         and not _already_installed(blocks, index, first_new)
         for index, block in enumerate(blocks)
     )
 
 
-def _says_nothing_breaks(
-    blocks: list[_Block], index: int, upgrade_notes: bool
-) -> bool:
-    """Return whether every match is a phrase such as "no database migrations"."""
-    if _NON_BREAKING_TITLE_RE.fullmatch(blocks[index].text):
-        return True
-    text = _NON_BREAKING_SPACE_RE.sub(" ", blocks[index].text)
-    nearby = blocks[max(0, index - 1) : index + 2]
-    if not upgrade_notes and not any(
-        _CAUTION_RE.search(block.text) for block in nearby
-    ):
-        text = " ".join(
-            sentence
-            for sentence in _SENTENCE_END_RE.split(text)
-            if not _NO_MIGRATIONS_RE.fullmatch(sentence)
-        )
-    return not BREAKING_RE.search(text)
+def _only_non_breaking_spaces(block: _Block) -> bool:
+    return not BREAKING_RE.search(_NON_BREAKING_SPACE_RE.sub(" ", block.text))
 
 
 def _only_other_os_requirement(blocks: list[_Block], index: int) -> bool:
@@ -237,7 +193,12 @@ def _blocks(body: str) -> list[_Block]:
         # A "# comment" in a code block is not a heading that ends a section.
         in_code = bool(fence or marker)
         if fence:
-            if marker and marker.group(1).startswith(fence):
+            # Text after the marker means it is still code, not the end of it.
+            if (
+                marker
+                and marker.group(1).startswith(fence)
+                and not marker.group(2).strip()
+            ):
                 fence = ""
         elif marker:
             fence = marker.group(1)

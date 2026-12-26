@@ -81,6 +81,13 @@ class BreakingWordingTests(unittest.TestCase):
             has_breaking_wording(installed.replace("Old", "New"), installed)
         )
 
+    def test_code_block_ends_only_at_a_bare_closing_marker(self) -> None:
+        installed = "## Breaking changes\n```sh\n```literal\n# comment\n```\n- Old"
+        self.assertTrue(
+            has_breaking_wording(installed.replace("Old", "New"), installed)
+        )
+        self.assertFalse(has_breaking_wording(installed, installed))
+
     def test_repeated_bullet_counts_when_nested_details_are_new(self) -> None:
         installed = "- The API has breaking response changes\n  - `a` is gone"
         target = "- The API has breaking response changes\n  - `b` is gone"
@@ -106,11 +113,16 @@ class BreakingWordingTests(unittest.TestCase):
         for intro in (
             "- This release has breaking changes, see below",
             "- This release has a breaking change, see the notes",
+            "- This release introduces breaking API changes",
+            "- This release introduces incompatible API changes",
+            "- Some changes in this release are breaking",
+            "- Several manual steps are needed this time",
         ):
             with self.subTest(intro=intro):
                 installed = f"{intro}\n- Old"
                 target = f"{intro}\n- The port is now 9000"
                 self.assertTrue(has_breaking_wording(target, installed))
+                self.assertFalse(has_breaking_wording(installed, installed))
 
     def test_long_repetitive_notes_are_checked_quickly(self) -> None:
         for name, body in {
@@ -154,49 +166,23 @@ class BreakingWordingTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertTrue(has_breaking_wording(line))
 
-    def test_phrases_saying_nothing_breaks_are_ignored(self) -> None:
-        for line in (
-            "- Fix a regression that caused non-breaking\n  spaces to be converted",
-            "## Non-breaking changes",
-            "**Non-breaking changes:**",
-            "There are no database migrations and no new settings.",
-            "Faster search.\n\nNo database migrations.",
-            "Faster search. No migration is needed.",
-        ):
-            with self.subTest(line=line):
-                self.assertFalse(has_breaking_wording(line))
-
-    def test_negated_phrases_with_a_caveat_or_instruction_still_count(self) -> None:
-        for line in (
-            "No database migrations and no upgrade steps, except for API clients.",
-            "The database format changed and there is no migration.",
-            "There is no migration path from v1.",
-            "No automatic migration is provided.",
-            "There are no migrations.",
-            "There are no database migrations. Delete the old database first.",
+    def test_only_non_breaking_spaces_are_ignored(self) -> None:
+        self.assertFalse(
+            has_breaking_wording(
+                "- Fix a regression that caused non-breaking\n  spaces to be converted"
+            )
+        )
+        for body in (
+            "- Fix non-breaking spaces and a breaking API change",
+            # Reassuring phrases often come with an instruction.
+            "No database migrations. Run app upgrade-config before starting.",
             "There are no database migrations.\n\nYou must start from scratch.",
             "No migration is needed unless you use Postgres.",
-            "No database migrations. Breaking: the default port changed.",
-            "Nothing changes unless telemetry is on, and there are no database migrations.",
-            "Mostly non-breaking, but the config file moved and you must edit it.",
+            "## Non-breaking changes\n\nYou must change API_URL before starting.",
             "All changes are non-breaking except the dropped v1 API.",
-            "All changes are non-breaking with the exception of the v1 API.",
-            "All API changes are non-breaking; the v1 API is deleted.",
-            "Using SQLite? No database migrations are needed.",
-            "No database migrations.\n\nFixes.\n\nSee the upgrade\nnotes for the limit.",
-            "This is not a non-breaking change.",
-            "No database migrations are needed for 2.x, except from 1.x.",
-            "Except for Postgres users, there are no database migrations.",
-            "If you are on 2.x no migration is needed; older installs run the converter.",
-            "No database migrations are needed when upgrading from 3.1.",
-            "You must convert the config.\n\nThere are no database migrations.",
-            "- Breaking and non-breaking API changes",
-            "No database migrations.\n\n- Migration 12 rebuilds the index",
-            "No database migrations.\n\nFixes.\n\n### Upgrade notes\n- Cache limit",
-            "No database migrations. Three behaviour changes are listed below.",
         ):
-            with self.subTest(line=line):
-                self.assertTrue(has_breaking_wording(line))
+            with self.subTest(body=body):
+                self.assertTrue(has_breaking_wording(body))
 
 
 class InstalledReleaseTests(unittest.TestCase):
