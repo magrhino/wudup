@@ -66,7 +66,10 @@ class ReleaseNoteInfo:
     breaking: bool = False
     breaking_reasons: list[str] = field(default_factory=list)
     links: list[ReleaseNoteLink] = field(default_factory=list)
+    # Last attempt, successful or not.
     refreshed_at: str = ""
+    # With status "ready" or "not_found" (link-only notes aside): the last refresh
+    # failed, so these are the last good notes and may be out of date.
     error: str = ""
     body: str = ""
     classification: LSIOUpdateClassification = field(

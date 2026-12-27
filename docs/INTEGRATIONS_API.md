@@ -121,7 +121,7 @@ not track that service.
   "v": 1, "service": "media/jellyfin", "image": "jellyfin/jellyfin",
   "current": "10.10.3", "target": "10.10.4", "kind": "patch",
   "runtime": "running", "update_available": true,
-  "release": {"tag": "v10.10.4", "title": "10.10.4", "published_at": "…",
+  "release": {"tag": "v10.10.4", "stale": false, "title": "10.10.4", "published_at": "…",
               "breaking": false, "breaking_reasons": [],
               "security": "critical_high", "advisories": ["GHSA-…"],
               "link": "https://github.com/…"},
@@ -135,7 +135,8 @@ not track that service.
 ```
 
 A tracked service without a pending update has `update_available: false` and
-no `target`, `release`, or `scan`.
+no `target`, `release`, or `scan`. `release.stale` is true when the last
+release-note refresh failed, so the release details may be out of date.
 
 ## Issues
 

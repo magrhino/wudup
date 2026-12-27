@@ -88,6 +88,7 @@ class IntegrationSummaryResponse(BaseModel):
 
 class IntegrationRelease(BaseModel):
     tag: str = ""
+    stale: bool = False
     title: str = ""
     published_at: str = ""
     breaking: bool = False

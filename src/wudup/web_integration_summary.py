@@ -381,6 +381,7 @@ def _severity_counts(findings: Iterable[SecurityScanFinding]) -> IntegrationSeve
 def _release(note: ReleaseNoteInfo) -> IntegrationRelease:
     return IntegrationRelease(
         tag=_text(note.release_tag, TITLE_LIMIT),
+        stale=bool(note.error),
         title=_text(note.title, TITLE_LIMIT),
         published_at=note.published_at,
         breaking=note.breaking,

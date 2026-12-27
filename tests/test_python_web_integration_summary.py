@@ -468,6 +468,13 @@ def test_security_and_breaking_issues_have_stable_ids(monkeypatch) -> None:
     assert skipped == {"skip/app": True, "media/jellyfin": False, "web/nginx": False}
 
 
+def test_release_is_stale_when_its_last_refresh_failed() -> None:
+    fresh = summary_module._release(_note(1, "repo/app"))
+    kept = summary_module._release(_note(1, "repo/app", breaking=True, error="failed"))
+
+    assert (fresh.stale, kept.stale, kept.breaking) == (False, True, True)
+
+
 def test_failed_run_is_urgent_when_recent_and_digest_when_old(monkeypatch) -> None:
     failed = _run(
         812,

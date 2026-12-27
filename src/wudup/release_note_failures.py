@@ -1,0 +1,122 @@
+"""What a failed release-note refresh does to notes WUDup already has.
+
+Framework-free and network-free: words the failure for operators and keeps the
+last good notes. A non-empty ``error`` on kept notes marks them as possibly out
+of date and makes the cache retry on the short error interval."""
+
+from __future__ import annotations
+
+import urllib.error
+from dataclasses import replace
+
+from .release_note_models import (
+    ReleaseNoteContext,
+    ReleaseNoteInfo,
+    ReleaseSecurityAssessment,
+)
+from .release_note_providers import (
+    GITHUB_TOKEN_REJECTED_MESSAGE,
+    GitHubAuthenticationError,
+)
+from .release_note_security import SECURITY_BACKFILL_FAILURE_REASON_CODE
+
+# "not_found" is also an answer from GitHub, and its links are part of the
+# notification key.
+_KEPT_STATUSES = frozenset({"ready", "not_found"})
+
+
+def can_keep_notes(cached: ReleaseNoteInfo) -> bool:
+    """Return whether ``cached`` is worth keeping when a refresh fails."""
+
+    return cached.status in _KEPT_STATUSES
+
+
+def refresh_error_message(context: ReleaseNoteContext, exc: Exception) -> str:
+    """Describe a failed fetch in plain language, with the raw detail last."""
+
+    if isinstance(exc, GitHubAuthenticationError):
+        return str(exc)
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in {403, 429}:
+            reason = (
+                "GitHub refused the request, usually because its rate limit was "
+                "reached. Setting GITHUB_TOKEN raises the limit."
+            )
+        else:
+            reason = f"GitHub answered with HTTP {exc.code}."
+    elif isinstance(exc, OSError):
+        reason = "GitHub could not be reached. Check the container's network and DNS."
+    else:
+        reason = "WUDup could not read GitHub's reply."
+    return (
+        f"Could not load release notes for {context.upstream_repo}. {reason} "
+        "WUDup tries again after 15 minutes. "
+        f"Detail: {type(exc).__name__}: {exc}"
+    )
+
+
+def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> str:
+    """Return why ``info`` must not replace ``cached``, or "" when it may.
+
+    Providers turn some failed requests into a weaker result instead of raising.
+    For the same release, that result would drop flags WUDup already found."""
+
+    if info.status == "error":
+        return info.error
+    if cached.status != "ready" or not _same_release(cached, info):
+        return ""
+    if info.upstream_lookup_failed and not cached.upstream_lookup_failed:
+        return (
+            f"Could not load the upstream release notes for {info.upstream_repo} "
+            "from GitHub. WUDup tries again after 15 minutes."
+        )
+    if (
+        cached.security.outcome == "verified_critical_high"
+        and info.security.reason_code == "advisory_lookup_failed"
+    ):
+        return info.security.reason
+    return ""
+
+
+def keep_last_good_notes(
+    cached: ReleaseNoteInfo,
+    error: str,
+    timestamp: str,
+    *,
+    security_unknown: bool,
+) -> ReleaseNoteInfo:
+    """Return ``cached`` marked with the failed refresh.
+
+    ``security_unknown`` is for rows stored before WUDup assessed security, whose
+    default assessment must not read as a clean result."""
+
+    kept = replace(cached, refreshed_at=timestamp, error=error)
+    if cached.status != "ready" or not (
+        security_unknown
+        or cached.security.reason_code == SECURITY_BACKFILL_FAILURE_REASON_CODE
+    ):
+        return kept
+    token_note = (
+        f" {GITHUB_TOKEN_REJECTED_MESSAGE}"
+        if GITHUB_TOKEN_REJECTED_MESSAGE in error
+        else ""
+    )
+    return replace(
+        kept,
+        security=ReleaseSecurityAssessment(
+            outcome="needs_review",
+            severity="unknown",
+            reason_code=SECURITY_BACKFILL_FAILURE_REASON_CODE,
+            reason=(
+                "Existing release metadata was preserved, but GitHub security "
+                f"evidence could not be checked.{token_note}"
+            ),
+        ),
+    )
+
+
+def _same_release(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> bool:
+    # Providers put the release's own link first.
+    return bool(
+        cached.links and info.links and cached.links[0].url == info.links[0].url
+    )

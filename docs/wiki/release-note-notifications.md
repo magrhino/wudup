@@ -249,6 +249,11 @@ use `DISCORD_WEBHOOK` first. When it is not set, the Settings page can save a
 Discord webhook URL in SQLite. Settings responses only report whether that
 stored webhook is configured; the raw URL is not returned to the browser.
 
+When a refresh fails, WUDup keeps the last good notes for the same update,
+including the breaking and security flags, and marks them `May be out of date`
+with the reason. It tries again after 15 minutes. An update whose notes were
+never loaded shows the error instead.
+
 ## Secrets And Logs
 
 Do not commit webhook URLs, GitHub tokens, or private service URLs. Use

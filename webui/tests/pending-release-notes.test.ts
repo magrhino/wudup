@@ -43,6 +43,17 @@ describe("candidate release panel", () => {
     expect(wrapper.text()).not.toContain("Matched to candidate");
   });
 
+  it("marks kept notes as possibly out of date and shows why", async () => {
+    const { wrapper } = setup({ body: "Kept notes", breaking: true, error: "GitHub rejected the configured GITHUB_TOKEN." });
+    expect(wrapper.find(".release-notes-reason").text()).toBe("May be out of date");
+    await wrapper.find("button").trigger("click");
+    const panel = wrapper.find(".release-panel").text();
+    expect(panel).toContain("May be out of date");
+    expect(panel).toContain("GitHub rejected the configured GITHUB_TOKEN.");
+    expect(panel).toContain("Possible breaking change");
+    expect(panel).toContain("Kept notes");
+  });
+
   it("keeps a quiet upstream hint when the release has no tag", () => {
     const { wrapper } = setup({ release_tag: "" });
     expect(wrapper.find(".release-notes-reason").text()).toBe("Upstream notes");

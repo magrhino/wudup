@@ -319,7 +319,8 @@ def _fetch_lsio_release_note(
     except (OSError, ValueError) as exc:
         LOGGER.warning(
             "Could not look up the GitHub release for %s upstream version %s; "
-            "showing the LinuxServer release notes without upstream notes. "
+            "using the LinuxServer release notes without upstream notes, unless "
+            "WUDup already has both. "
             "WUDup asks again at a later release-note refresh. "
             "Detail: %s",
             context.upstream_repo,
