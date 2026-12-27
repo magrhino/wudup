@@ -51,6 +51,8 @@ class ReleaseSecurityAssessment:
     reason: str = "No security urgency signal was found in the release notes."
     advisory_ids: list[str] = field(default_factory=list)
     lookup_truncated: bool = False
+    # At least one advisory request failed, whatever the outcome.
+    lookup_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,10 @@ class ReleaseNoteInfo:
     breaking: bool = False
     breaking_reasons: list[str] = field(default_factory=list)
     links: list[ReleaseNoteLink] = field(default_factory=list)
+    # Last attempt, successful or not.
     refreshed_at: str = ""
+    # With status "ready" or "not_found" (link-only notes aside): the last refresh
+    # failed, so these are the last good notes and may be out of date.
     error: str = ""
     body: str = ""
     classification: LSIOUpdateClassification = field(
@@ -78,6 +83,9 @@ class ReleaseNoteInfo:
     # GitHub could not be asked for the upstream notes, so ``body`` is only the
     # LinuxServer part and the cache should look again soon.
     upstream_lookup_failed: bool = False
+    # Set on a fresh result only, never cached: the changelog linked from the release
+    # could not be fetched this time, but asking again may work.
+    changelog_lookup_failed: bool = False
 
 
 @dataclass(frozen=True)

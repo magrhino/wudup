@@ -50,6 +50,8 @@ const rowContextHint = computed(() => {
   const releaseTag = props.releaseNote?.release_tag;
   return releaseTag ? `Upstream notes for ${releaseTag}` : "Upstream notes";
 });
+// The backend keeps the last good notes when a refresh fails and says why in `error`.
+const staleReason = computed(() => props.releaseNote?.status === "ready" ? props.releaseNote.error : "");
 const unavailableReason = computed(() => props.releaseNoteReason || props.releaseNote?.error ||
   (props.releaseNoteStatus === "Checking..." ? "Loading release information…" : "Release notes are not available for this candidate."));
 
@@ -119,6 +121,7 @@ function readChangelog(): Promise<void> {
       <template v-if="releaseNote?.status === 'ready'">
         <span v-if="rowContextHint" class="release-notes-reason"
           title="These notes are not confirmed for this candidate tag or digest.">{{ rowContextHint }}</span>
+        <span v-if="staleReason" class="release-notes-reason" :title="staleReason">May be out of date</span>
       </template>
       <output v-else class="release-notes-reason">
         <strong v-if="releaseNoteStatus">{{ releaseNoteStatus }}. </strong>{{ unavailableReason }}
@@ -136,6 +139,10 @@ function readChangelog(): Promise<void> {
             <n-button size="small" @click="show = false">Close release notes</n-button>
           </header>
           <div class="release-panel-content">
+            <output v-if="staleReason" class="release-evidence" aria-label="Release notes may be out of date">
+              <strong><AlertTriangle :size="14" aria-hidden="true" /> May be out of date</strong>
+              <span>{{ staleReason }}</span>
+            </output>
             <strong v-if="releaseNote?.release_tag" class="wrap-anywhere">
               {{ releaseNote.release_tag }}<template v-if="releaseNote.title && releaseNote.title !== releaseNote.release_tag"> — {{ releaseNote.title }}</template>
             </strong>

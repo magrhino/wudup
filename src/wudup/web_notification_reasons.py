@@ -56,6 +56,33 @@ def _notification_digest_reason(
     current_version: str,
     target_version: str,
 ) -> tuple[str, str, str]:
+    category, code, label = _current_digest_reason(
+        target,
+        note,
+        metadata,
+        current_version=current_version,
+        target_version=target_version,
+    )
+    if (
+        not note.error
+        or note.status not in {"ready", "not_found"}
+        or note.provider == LINK_ONLY_PROVIDER
+    ):
+        return category, code, label
+    # The last refresh failed, so these are kept notes. Never call them routine.
+    if category in {"routine", "worth_noting"}:
+        category, code = "needs_review", "release_notes_stale"
+    return category, code, f"{label} (notes may be out of date)"
+
+
+def _current_digest_reason(
+    target: _NotificationTarget,
+    note: NotificationReleaseNote,
+    metadata: web_wud_api.WudApiContainer | None,
+    *,
+    current_version: str,
+    target_version: str,
+) -> tuple[str, str, str]:
     security_reason = _security_digest_reason(note.security)
     if security_reason is not None:
         return security_reason
