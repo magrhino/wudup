@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from threading import Lock
@@ -54,6 +55,7 @@ from . import (
     web_wud_api,
 )
 from .config import ConfigError
+from .db import DatabaseError
 from .self_update import edge_build_version
 
 DEFAULT_WEB_PORT = 7417
@@ -614,7 +616,11 @@ def run_web_from_namespace(args: object) -> int:
         print(exc, file=sys.stderr)
         return 1
 
-    app = create_app(settings)
+    try:
+        app = create_app(settings)
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        print(web_startup.startup_failure_message(settings, exc), file=sys.stderr)
+        return 1
     setup_claim = str(getattr(app.state, "web_setup_claim", ""))
     web_startup.print_web_startup_summary(
         settings,

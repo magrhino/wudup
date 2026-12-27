@@ -7,6 +7,12 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 
+from .db_backup import (
+    back_up_before_upgrade,
+    explain_failed_upgrade,
+    newer_schema_error,
+)
+from .db_errors import DatabaseError
 from .digest_provenance import DIGEST_PROVENANCE_SQL_COLUMNS
 
 SCHEMA_VERSION = 15
@@ -449,10 +455,6 @@ _SECURITY_SCAN_CACHE_SCHEMA_V10_SQL += _SECURITY_SCAN_CACHE_INDEXES_SQL
 _SECURITY_SCAN_CACHE_SCHEMA_SQL = _SECURITY_SCAN_CACHE_SCHEMA_V10_SQL
 
 
-class DatabaseError(RuntimeError):
-    """Raised when the SQLite schema cannot be initialized safely."""
-
-
 def init_schema(conn: sqlite3.Connection) -> None:
     """Create or validate the current database schema."""
 
@@ -465,17 +467,27 @@ def init_schema(conn: sqlite3.Connection) -> None:
             version = _user_version(conn)
             expected_schema = _EXPECTED_SCHEMAS_BY_VERSION.get(version)
             if expected_schema is None:
-                raise DatabaseError(f"Unsupported database schema version: {version}")
+                raise newer_schema_error(
+                    conn,
+                    version,
+                    supported_version=SCHEMA_VERSION,
+                    check_schema=validate_schema_version,
+                )
 
             _validate_schema(conn, expected_schema=expected_schema)
-            _backfill_schema_migrations(conn, version)
-        for target_version in range(version + 1, SCHEMA_VERSION + 1):
-            with _migration_transaction(conn):
-                if _user_version(conn) >= target_version:
-                    continue
-                migration = _MIGRATIONS_BY_TARGET_VERSION[target_version]
-                migration(conn)
-        _validate_schema(conn)
+            if version == SCHEMA_VERSION:
+                _backfill_schema_migrations(conn, version)
+                return
+            backup = back_up_before_upgrade(conn, version)
+            # One transaction for every step: an interrupted upgrade stays at the
+            # version that was backed up, which its previous image can still open.
+            with explain_failed_upgrade(backup):
+                _backfill_schema_migrations(conn, version)
+                for target_version in range(version + 1, SCHEMA_VERSION + 1):
+                    _MIGRATIONS_BY_TARGET_VERSION[target_version](conn)
+                _validate_schema(conn)
+                # Commit here so a full disk at this point is explained too.
+                conn.commit()
         return
 
     if version != 0:
@@ -749,6 +761,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
             "PRAGMA user_version = 15"
         )
 
+
+
+def validate_schema_version(conn: sqlite3.Connection, version: int) -> None:
+    """Raise unless the tables match a schema version this WUDup can open."""
+
+    expected_schema = _EXPECTED_SCHEMAS_BY_VERSION.get(version)
+    if expected_schema is None:
+        raise DatabaseError(f"Unsupported database schema version: {version}")
+    _validate_schema(conn, expected_schema=expected_schema)
 
 
 def _schema_is_current(conn: sqlite3.Connection) -> bool:
@@ -1437,7 +1458,7 @@ def _migrate_v14_to_v15(conn: sqlite3.Connection) -> None:
     _record_schema_migration(conn, 15)
 
 
-# init_schema runs each migration inside _migration_transaction.
+# init_schema runs all pending migrations inside one _migration_transaction.
 _MIGRATIONS_BY_TARGET_VERSION: dict[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,

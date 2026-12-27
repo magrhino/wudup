@@ -944,7 +944,7 @@ class DatabaseTests(unittest.TestCase):
                 conn.commit()
                 conn.fail_on = "idx_release_note_cache_identity_digest"
 
-                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                with self.assertRaisesRegex(DatabaseError, "locked"):
                     init_db(conn)
 
                 self.assertFalse(conn.in_transaction)
@@ -972,7 +972,7 @@ class DatabaseTests(unittest.TestCase):
             conn.execute("PRAGMA user_version = 5")
             conn.fail_on = "CREATE TABLE IF NOT EXISTS auto_update_schedule_runs"
 
-            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+            with self.assertRaisesRegex(DatabaseError, "locked"):
                 init_db(conn)
 
             version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -989,38 +989,36 @@ class DatabaseTests(unittest.TestCase):
 
         self.assertEqual(version, 5)
         self.assertNotIn("auto_update_time", columns)
-        self.assertEqual(migrations, 5)
+        # The history backfill rolls back too, so nothing changed.
+        self.assertIsNone(migrations)
         self.assertEqual(upgraded_version, SCHEMA_VERSION)
 
-    def test_concurrent_upgrade_skips_steps_applied_by_another_process(self) -> None:
-        # Lock 1 validates and backfills; lock 2 runs the first migration step.
-        for race_on_begin in (1, 2):
-            with self.subTest(race_on_begin=race_on_begin):
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    db_path = Path(tmpdir) / "wudup.db"
-                    with db_connection(db_path) as conn:
-                        init_db(conn)
-                        conn.execute("DROP INDEX idx_release_note_cache_identity_digest")
-                        conn.execute(
-                            "ALTER TABLE release_note_cache DROP COLUMN target_digest"
-                        )
-                        conn.execute("DELETE FROM schema_migrations WHERE version >= 13")
-                        conn.execute("PRAGMA user_version = 12")
-                        conn.commit()
+    def test_concurrent_upgrade_skips_work_done_by_another_process(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "wudup.db"
+            with db_connection(db_path) as conn:
+                init_db(conn)
+                conn.execute("DROP INDEX idx_release_note_cache_identity_digest")
+                conn.execute(
+                    "ALTER TABLE release_note_cache DROP COLUMN target_digest"
+                )
+                conn.execute("DELETE FROM schema_migrations WHERE version >= 13")
+                conn.execute("PRAGMA user_version = 12")
+                conn.commit()
 
-                    with closing(
-                        sqlite3.connect(db_path, factory=RacingUpgradeConnection)
-                    ) as conn:
-                        conn.racer_path = db_path
-                        conn.race_on_begin = race_on_begin
-                        init_db(conn)
-                        version = conn.execute("PRAGMA user_version").fetchone()[0]
-                        migration_count = conn.execute(
-                            "SELECT COUNT(*) FROM schema_migrations WHERE version >= 13"
-                        ).fetchone()[0]
+            with closing(
+                sqlite3.connect(db_path, factory=RacingUpgradeConnection)
+            ) as conn:
+                conn.racer_path = db_path
+                conn.race_on_begin = 1
+                init_db(conn)
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                migration_count = conn.execute(
+                    "SELECT COUNT(*) FROM schema_migrations WHERE version >= 13"
+                ).fetchone()[0]
 
-                self.assertEqual(version, SCHEMA_VERSION)
-                self.assertEqual(migration_count, SCHEMA_VERSION - 12)
+        self.assertEqual(version, SCHEMA_VERSION)
+        self.assertEqual(migration_count, SCHEMA_VERSION - 12)
 
     def test_init_db_commits_pending_caller_writes_first(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
