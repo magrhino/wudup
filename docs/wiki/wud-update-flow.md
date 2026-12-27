@@ -224,7 +224,10 @@ in that state.
 If the updater is killed or the host crashes during an update, the next
 `docker-update-from-wud --yes` run or WebUI start cleans up. It marks the
 cut-off run as failed, explains why in the run metadata, and starts the
-services that run had stopped. Services you stopped yourself stay stopped. A
+services that run had stopped or paused. Services you stopped yourself stay
+stopped, with one exception: Docker does not record who stopped a container, so
+a service the cut-off run was updating is started again if you stopped it within
+10 minutes of the cut-off and did not start it in between. A
 dry run or a read-only WebUI only logs what it found. If a service cannot be
 started, the log gives the exact start command, and updates that would recreate
 that service are refused until it runs again. A cut-off tag update can also

@@ -18,9 +18,10 @@ from unittest import mock
 from tests.update_from_wud_helpers import UpdateFromWudRunnerTestCase
 
 from wudup import run_recovery, web_run_recovery
-from wudup.command import CommandRunner
+from wudup.command import CommandError, CommandResult, CommandRunner
 from wudup.compose import ComposeCli
 from wudup.db import init_db, insert_update_run, open_db
+from wudup.docker_cli import DockerCli
 from wudup.file_ops import OwnerConfig
 from wudup.run_lock import RunLockUnknown, acquire_run_lock, run_lock_is_dead
 from wudup.web_config import load_web_settings
@@ -43,12 +44,12 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
 
     # --- helpers -----------------------------------------------------------
 
-    def _kill_update(self, *args: str) -> None:
+    def _kill_update(self, *args: str, state: str = "exited") -> None:
         """SIGKILL a real updater process after its stop, before its up."""
         (self.fake_root / "kill-updater-on-up").touch()
         result = self.run_python("--yes", *args)
         self.assertEqual(result.returncode, -signal.SIGKILL, result.stderr)
-        self.assertEqual(self._state(), "exited")
+        self.assertEqual(self._state(), state)
         run = self._runs()[-1]
         self.assertEqual((run["status"], run["finished_at"]), ("started", None))
         self.assertEqual(self._pending()[-1][0], "in_progress")
@@ -67,6 +68,21 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
 
     def _runs(self) -> list[Any]:
         return self.db_rows("SELECT * FROM update_runs ORDER BY id")
+
+    def _set_metadata(self, metadata_json: str) -> None:
+        with open_db(self.db_path) as conn, conn:
+            conn.execute("UPDATE update_runs SET metadata_json = ?", (metadata_json,))
+
+    def _pending_tag_update(self) -> Path:
+        compose_file = self.stack_dir / "docker-compose.yml"
+        compose_file.write_text(
+            compose_file.read_text(encoding="utf-8").replace("latest", "1.0"),
+            encoding="utf-8",
+        )
+        self.set_image_state("repo/app:1.0", "old", "sha256:old")
+        self.set_image_after_pull("repo/app:2.0", "new", "sha256:new")
+        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        return compose_file
 
     def _metadata(self, index: int = 0) -> dict[str, Any]:
         return json.loads(self._runs()[index]["metadata_json"])
@@ -195,14 +211,7 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
         self.assertNotIn("--no-start", self.calls())
 
     def test_killed_tag_update_names_the_saved_compose_file(self) -> None:
-        compose_file = self.stack_dir / "docker-compose.yml"
-        compose_file.write_text(
-            compose_file.read_text(encoding="utf-8").replace("latest", "1.0"),
-            encoding="utf-8",
-        )
-        self.set_image_state("repo/app:1.0", "old", "sha256:old")
-        self.set_image_after_pull("repo/app:2.0", "new", "sha256:new")
-        self.wud_file.write_text("repo/app:1.0 tag=2.0\n", encoding="utf-8")
+        compose_file = self._pending_tag_update()
         self._kill_update("--allow-tag-updates")
         (backup,) = self.stack_dir.glob(".docker-compose.yml.backup.*")
 
@@ -315,6 +324,159 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
         self.assertIn("so none was stopped", stdout + stderr)
         self.assertNotIn(" stop app", self.calls())
         self.assertEqual(self._state(), "running")
+
+    # --- overlapping processes ---------------------------------------------
+
+    def test_record_written_after_recovery_first_read_the_run_is_kept(self) -> None:
+        """A run can record a stack and be killed while recovery is busy."""
+        self._kill_update()
+        (row,) = self._runs()
+        complete = row["metadata_json"]
+        early = json.loads(complete)
+        del early["unfinished_stacks"]
+        self._set_metadata(json.dumps(early))
+        real_take_over = run_recovery._take_over
+
+        def take_over(*args: Any) -> bool:
+            self._set_metadata(complete)
+            return real_take_over(*args)
+
+        with mock.patch.object(run_recovery, "_take_over", take_over):
+            self._start_webui(mutations=True)
+
+        self.assertEqual(self._state(), "running")
+        self.assertIn("Started again", self._metadata()["error"])
+
+    def test_two_processes_can_recover_the_same_run(self) -> None:
+        self._kill_update()
+        (self.fake_root / "start_fail").touch()
+        self._start_webui(mutations=True)
+        (self.fake_root / "start_fail").unlink()
+        real_start = DockerCli.start_container
+        nested: list[str] = []
+
+        def start(docker: DockerCli, *args: Any, **kwargs: Any) -> Any:
+            if not nested:
+                nested.append("running")
+                nested.append(self._start_webui(mutations=True))
+                raise CommandError(CommandResult(("docker", "start"), None, 1, "", "conflict"))
+            return real_start(docker, *args, **kwargs)
+
+        with mock.patch.object(DockerCli, "start_container", start):
+            self._start_webui(mutations=True)
+
+        self.assertEqual(self._state(), "running")
+        self.assertNotIn("unfinished_stacks", self._metadata())
+        self.assertEqual(self._metadata()["error"].count("Started again"), 1)
+
+    def test_service_another_live_run_stopped_is_left_to_that_run(self) -> None:
+        self._kill_update()
+        (row,) = self._runs()
+        lock = acquire_run_lock(self.db_path, OwnerConfig())
+        assert lock is not None
+        self.addCleanup(lock.release)
+        with open_db(self.db_path) as conn:
+            insert_update_run(
+                conn, mode="stop",
+                metadata_json=run_recovery.run_metadata(row["metadata_json"], lock),
+            )
+
+        self._start_webui(mutations=True)
+
+        self.assertNotIn(START_CALL, self.calls())
+        self.assertEqual(self._state(), "exited")
+        self.assertEqual(
+            [run["status"] for run in self._runs()], ["failure", "started"]
+        )
+        self.assertIn("unfinished_stacks", self._metadata(1))
+
+        os.close(lock.descriptor)
+        lock.descriptor = -1
+        self._start_webui(mutations=True)
+        self.assertEqual(self._state(), "running")
+
+    # --- what is recorded --------------------------------------------------
+
+    def test_paused_service_is_unpaused(self) -> None:
+        self._kill_update("--mode", "pause", state="paused")
+
+        self._start_webui(mutations=True)
+
+        self.assertIn("\tunpause cid-app\n", self.calls())
+        self.assertEqual(self._state(), "running")
+
+    def test_service_the_operator_paused_is_not_unpaused(self) -> None:
+        self._kill_update()
+        self._operator("start")
+        self._operator("pause")
+
+        self._start_webui(mutations=True)
+
+        self.assertNotIn("\tunpause cid-app\n", self.calls())
+        self.assertEqual(self._state(), "paused")
+
+    def test_dependencies_compose_can_recreate_are_recorded(self) -> None:
+        services = {
+            "vpn": {"image": "repo/vpn:latest"},
+            "web": {
+                "image": "repo/web:latest",
+                "network_mode": "service:vpn",
+                "depends_on": {"db": {"condition": "service_started"}},
+            },
+            "db": {"image": "repo/db:latest"},
+            "other": {"image": "repo/other:latest"},
+        }
+        self.make_stack(
+            "media",
+            [(name, item["image"], f"cid-{name}") for name, item in services.items()],
+        )
+        (self.fake_root / "stacks" / "media" / "config_json").write_text(
+            json.dumps({"name": "media", "services": services}), encoding="utf-8"
+        )
+        self.set_image_state("repo/vpn:latest", "old", "sha256:old")
+        self.set_image_after_pull("repo/vpn:latest", "new", "sha256:new")
+        self.wud_file.write_text("repo/vpn:latest\n", encoding="utf-8")
+        (self.fake_root / "kill-updater-on-up").touch()
+
+        self.assertEqual(self.run_python("--yes").returncode, -signal.SIGKILL)
+
+        (entry,) = self._metadata()["unfinished_stacks"]
+        self.assertEqual(
+            {item["service"] for item in entry["containers"]}, {"vpn", "web", "db"}
+        )
+
+    def test_failed_record_of_a_tag_update_changes_no_container(self) -> None:
+        compose_file = self._pending_tag_update()
+        before = compose_file.read_text(encoding="utf-8")
+
+        with mock.patch.object(
+            run_recovery, "record_running_containers", side_effect=ValueError("bad output")
+        ):
+            status, stdout, stderr = self.run_direct(allow_tag_updates=True)
+
+        self.assertEqual(status, 1)
+        self.assertIn("so none was stopped", stdout + stderr)
+        self.assertNotRegex(self.calls(), r"yml (?:stop|up -d)")
+        self.assertEqual(compose_file.read_text(encoding="utf-8"), before)
+
+    def test_repeated_failed_starts_do_not_grow_the_history(self) -> None:
+        self._kill_update()
+        cids = self.fake_root / "stacks" / "app" / "cids-app.txt"
+        self.assertEqual(cids.read_text(encoding="utf-8"), "cid-app\n")
+        (self.fake_root / "start_fail").touch()
+        real_states = DockerCli.compose_project_run_states
+
+        def with_leftover(*args: Any, **kwargs: Any) -> Any:
+            states = real_states(*args, **kwargs)
+            return (*states, replace(states[0], id="cid-new", status="created"))
+
+        with mock.patch.object(DockerCli, "compose_project_run_states", with_leftover):
+            self._start_webui(mutations=True)
+            first = self._metadata()
+            self._start_webui(mutations=True)
+
+        self.assertIn("left an unused new container", first["error"])
+        self.assertEqual(self._metadata(), first)
 
     # --- runs that are still alive -----------------------------------------
 

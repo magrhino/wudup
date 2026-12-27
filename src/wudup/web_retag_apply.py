@@ -473,7 +473,9 @@ def _apply_retag_stack(
             services=services,
         )
 
-        record.running_containers(stack, services, docker)
+        record.running_containers(
+            stack, services, docker, pausing=config.update_mode == "pause"
+        )
         services_recreated = True
         _recreate_retag_services(
             compose,

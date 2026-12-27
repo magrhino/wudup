@@ -75,11 +75,16 @@ class RetagRunRecord:
             run_recovery.record_compose_backup(conn, self.run_id, stack, backup)
 
     def running_containers(
-        self, stack: ComposeStack, services: Sequence[str], docker: DockerCli
+        self,
+        stack: ComposeStack,
+        services: Sequence[str],
+        docker: DockerCli,
+        *,
+        pausing: bool,
     ) -> None:
         with self._connection() as conn:
             run_recovery.record_running_containers(
-                conn, self.run_id, stack, services, docker
+                conn, self.run_id, stack, services, docker, pausing=pausing
             )
 
     def stack_finished(self, stack: ComposeStack) -> None:

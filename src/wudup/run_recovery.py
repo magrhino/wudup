@@ -71,8 +71,10 @@ def record_running_containers(
     stack: ComposeStack,
     services: Iterable[str],
     docker: DockerCli,
+    *,
+    pausing: bool = False,
 ) -> None:
-    """Record the running containers the run is about to stop or replace.
+    """Record the running containers the run is about to stop, pause or replace.
 
     Raises when Docker or the database fails; the caller must then not stop
     anything.
@@ -81,12 +83,14 @@ def record_running_containers(
     containers = [
         {"service": state.service, "id": state.id, "started_at": state.started_at}
         for state in docker.compose_project_run_states(stack.project_name, wanted)
-        if state.running
+        # Docker also calls a paused container running, but the run did not pause it.
+        if state.running and state.status != "paused"
     ]
 
     def change(entry: dict[str, Any]) -> None:
         entry["recorded_at"] = utc_timestamp()
         entry["containers"] = containers
+        entry["pausing"] = pausing
 
     if containers:
         _change_stack(conn, run_id, stack, change)
@@ -121,6 +125,7 @@ class _Run:
     started_at: str
     finished: bool
     metadata: dict[str, Any]
+    stored_metadata: str = field(repr=False)
     lock: RunLock | None = field(default=None, repr=False)
 
     @property
@@ -162,22 +167,44 @@ def recover_cut_off_runs(
         return
     with closing(connect_db(db_path, owner_uid=owner_uid)) as conn:
         init_db(conn)
-        for run in _load_runs(conn):
-            if run.finished:
-                _start_stopped_services(conn, run, docker, log)
-                continue
-            if not _take_over(db_path, run):
-                continue
-            try:
-                if _close_run(conn, run, log):
-                    _start_stopped_services(conn, run, docker, log)
-            finally:
-                if run.lock is not None:
-                    run.lock.release()
+        for run_id in [run.id for run in _load_runs(conn)]:
+            _recover_run(conn, db_path, run_id, docker, log)
+
+
+def _recover_run(
+    conn: sqlite3.Connection,
+    db_path: Path,
+    run_id: int,
+    docker: DockerCli,
+    log: RecoveryLog,
+) -> None:
+    # Recovering earlier runs can take minutes, so read each run only now.
+    run = _load_run(conn, run_id)
+    if run is None:
+        return
+    if run.finished:
+        _start_stopped_services(conn, run, docker, log)
+        return
+    if not _take_over(db_path, run):
+        return
+    lock = run.lock
+    try:
+        # The run may have written its record just before it was killed. Now
+        # that its lock is taken, nothing else can change it.
+        run = _load_run(conn, run_id)
+        if run is not None and (run.finished or _close_run(conn, run, log)):
+            _start_stopped_services(conn, run, docker, log)
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 def _database_exists(db_path: Path) -> bool:
     return str(db_path) != ":memory:" and db_path.is_file()
+
+
+def _load_run(conn: sqlite3.Connection, run_id: int) -> _Run | None:
+    return next((run for run in _load_runs(conn) if run.id == run_id), None)
 
 
 def _load_runs(conn: sqlite3.Connection) -> list[_Run]:
@@ -200,6 +227,7 @@ def _load_runs(conn: sqlite3.Connection) -> list[_Run]:
             started_at=str(row["started_at"]),
             finished=bool(row["finished_at"]),
             metadata=_json_object(str(row["metadata_json"])),
+            stored_metadata=str(row["metadata_json"]),
         )
         for row in rows
     ]
@@ -229,19 +257,20 @@ def _older_than_any_update(run: _Run) -> bool:
 
 
 def _close_run(conn: sqlite3.Connection, run: _Run, log: RecoveryLog) -> bool:
-    """Mark a dead run failed; return False if it had finished after all."""
+    """Mark a dead run failed; return False if it changed in the meantime."""
     reason = _close_reason(run)
     now = utc_timestamp()
     run.metadata["error"] = reason
     run.metadata.pop(_LOCK_KEY, None)
+    metadata_json = json.dumps(run.metadata, sort_keys=True)
     with conn:
         closed = conn.execute(
             """
             UPDATE update_runs
             SET status = 'failure', finished_at = ?, metadata_json = ?
-            WHERE id = ? AND finished_at IS NULL
+            WHERE id = ? AND finished_at IS NULL AND metadata_json = ?
             """,
-            (now, json.dumps(run.metadata, sort_keys=True), run.id),
+            (now, metadata_json, run.id, run.stored_metadata),
         )
         if closed.rowcount == 0:
             return False
@@ -253,6 +282,7 @@ def _close_run(conn: sqlite3.Connection, run: _Run, log: RecoveryLog) -> bool:
             """,
             (RUN_ABANDONED_REASON, now, run.id),
         )
+    run.stored_metadata = metadata_json
     log.warning(f"Update run {run.id} was marked as failed. {reason}")
     return True
 
@@ -306,51 +336,65 @@ def _start_stopped_services(
     for entry in run.stacks:
         if not entry.get("containers"):
             continue
-        waiting, started, leftover, error = _start_stack(entry, docker)
+        result = _start_stack(conn, run, entry, docker)
         label = entry["stack"]
-        if started:
+        if result.started:
             notes.append(
                 f"Started again after the cut-off update: "
-                f"{_label(label, started)}."
+                f"{_label(label, result.started)}."
             )
             log.warning(f"[{label}] {notes[-1]}")
-        if leftover:
+        if result.leftover:
             notes.append(
                 f"The cut-off update also left an unused new container for "
-                f"{_label(label, leftover)}. Remove it, or run docker compose up "
+                f"{_label(label, result.leftover)}. Remove it, or run docker compose up "
                 "in that stack, before updating it again."
             )
             log.warning(f"[{label}] {notes[-1]}")
-        if waiting:
-            services = tuple(dict.fromkeys(item["service"] for item in waiting))
+        if result.waiting:
+            services = [item["service"] for item in result.waiting]
+            command = _start_command(entry, services, result.action)
             message = (
                 f"{_label(label, services)} may still be stopped by the cut-off "
-                f"update, and WUDup could not start it: {error}. Fix that, then "
-                f"start it with: {_start_command(entry, services)}. WUDup also "
+                f"update, and WUDup could not start it: {result.error}. Fix that, "
+                f"then start it with: {command}. WUDup also "
                 "tries again at its next start or update."
             )
             log.error(f"[{label}] {message}")
-            remaining.append({**entry, "containers": waiting})
+            remaining.append({**entry, "containers": result.waiting})
     if remaining:
         run.metadata[_STACKS_KEY] = remaining
     elif run.metadata.pop(_STACKS_KEY, None) is None:
         return
-    if notes:
-        run.metadata["error"] = " ".join(
-            (*filter(None, (str(run.metadata.get("error", "")),)), *notes)
-        )
+    error = str(run.metadata.get("error", ""))
+    # A container that keeps failing to start is retried on every run.
+    new_notes = [note for note in notes if note not in error]
+    if new_notes:
+        run.metadata["error"] = " ".join(filter(None, (error, *new_notes)))
     with conn:
+        # Another process may have recovered the same run at the same time. The
+        # one that saved first already recorded what is left to start.
         conn.execute(
-            "UPDATE update_runs SET metadata_json = ? WHERE id = ?",
-            (json.dumps(run.metadata, sort_keys=True), run.id),
+            "UPDATE update_runs SET metadata_json = ? WHERE id = ? AND metadata_json = ?",
+            (json.dumps(run.metadata, sort_keys=True), run.id, run.stored_metadata),
         )
+
+
+@dataclass
+class _StackResult:
+    """Containers still to start, services started, services with a leftover new
+    container, and the last error with the Compose command that would fix it."""
+
+    waiting: list[dict[str, str]] = field(default_factory=list)
+    started: list[str] = field(default_factory=list)
+    leftover: list[str] = field(default_factory=list)
+    error: str = ""
+    action: str = "start"
 
 
 def _start_stack(
-    entry: Mapping[str, Any], docker: DockerCli
-) -> tuple[list[dict[str, str]], tuple[str, ...], tuple[str, ...], str]:
-    """Return containers still to start, services started, services with a
-    leftover new container, and the last error."""
+    conn: sqlite3.Connection, run: _Run, entry: Mapping[str, Any], docker: DockerCli
+) -> _StackResult:
     recorded: list[dict[str, str]] = entry["containers"]
     try:
         states = docker.compose_project_run_states(
@@ -359,51 +403,65 @@ def _start_stack(
             timeout_seconds=_INSPECT_TIMEOUT_SECONDS,
         )
     except (CommandError, ValueError, TypeError) as exc:
-        return recorded, (), (), f"Docker could not be asked about it ({exc})"
+        return _StackResult(
+            waiting=recorded, error=f"Docker could not be asked about it ({exc})"
+        )
 
-    to_start: list[tuple[dict[str, str], str]] = []
-    waiting: list[dict[str, str]] = []
-    leftover: list[str] = []
-    error = ""
+    # Read after the container states: a run saves its record before it stops
+    # anything, so a container seen stopped by another run is always listed.
+    held = _held_by_unfinished_runs(conn, run.id, entry["project_name"])
+    result = _StackResult()
+    to_start: list[tuple[dict[str, str], ContainerRunState]] = []
     for container in recorded:
+        if container["service"] in held:
+            continue
         current = [s for s in states if s.service == container["service"]]
         same = next((s for s in current if s.id == container["id"]), None)
         if same is not None:
             if _stopped_by_run(same, container, entry):
-                to_start.append((container, same.id))
+                to_start.append((container, same))
                 if any(s.status == "created" for s in current):
-                    leftover.append(same.service)
+                    result.leftover.append(same.service)
         elif len(current) == 1 and current[0].status == "created":
             # Compose had replaced the container but not started the new one.
-            to_start.append((container, current[0].id))
+            to_start.append((container, current[0]))
         elif len(current) > 1 and not any(s.running for s in current):
-            waiting.append(container)
-            error = "it has several containers and none of them is running"
+            result.waiting.append(container)
+            result.error = "it has several containers and none of them is running"
 
-    started: list[str] = []
     # A service can need another one's network, so retry while any one starts.
     progress = True
     while to_start and progress:
         progress = False
         for item in tuple(to_start):
-            container, container_id = item
+            container, state = item
+            paused = state.status == "paused"
+            start = docker.unpause_container if paused else docker.start_container
             try:
-                docker.start_container(
-                    container_id, timeout_seconds=_START_TIMEOUT_SECONDS
-                )
+                start(state.id, timeout_seconds=_START_TIMEOUT_SECONDS)
             except CommandError as exc:
-                error = (exc.result.stderr or "").strip() or str(exc)
+                result.error = (exc.result.stderr or "").strip() or str(exc)
+                result.action = "unpause" if paused else "start"
                 continue
             to_start.remove(item)
-            started.append(container["service"])
+            result.started.append(container["service"])
             progress = True
-    waiting.extend(container for container, _id in to_start)
-    return (
-        waiting,
-        tuple(dict.fromkeys(started)),
-        tuple(dict.fromkeys(leftover)),
-        error,
-    )
+    result.waiting.extend(container for container, _state in to_start)
+    return result
+
+
+def _held_by_unfinished_runs(
+    conn: sqlite3.Connection, run_id: int, project_name: str
+) -> set[str]:
+    """Return services another unfinished run recorded and still answers for."""
+    return {
+        container["service"]
+        for run in _load_runs(conn)
+        if run.id != run_id and not run.finished
+        for entry in run.stacks
+        if entry["project_name"] == project_name
+        for container in entry.get("containers", ())
+    }
 
 
 def _stopped_by_run(
@@ -414,9 +472,11 @@ def _stopped_by_run(
     A different start time means something started it again since, and a late
     stop means something else stopped it. Neither is this run's doing.
     """
-    if state.running or state.status not in {"exited", "dead"}:
-        return False
     if state.started_at != container["started_at"]:
+        return False
+    if state.status == "paused":
+        return bool(entry.get("pausing"))
+    if state.running or state.status not in {"exited", "dead"}:
         return False
     recorded_at = _parse_time(str(entry.get("recorded_at", "")))
     finished_at = _parse_time(state.finished_at)
@@ -485,15 +545,17 @@ def _service_names(run: _Run) -> tuple[str, ...]:
 
 
 def _label(stack_name: str, services: Sequence[str]) -> str:
-    return ", ".join(f"{stack_name}/{service}" for service in services)
+    return ", ".join(f"{stack_name}/{service}" for service in dict.fromkeys(services))
 
 
-def _start_command(entry: Mapping[str, Any], services: Sequence[str]) -> str:
+def _start_command(
+    entry: Mapping[str, Any], services: Sequence[str], action: str
+) -> str:
     return ComposeCli().display_command(
         entry["directory"],
         entry["file"],
-        services,
-        "start",
+        tuple(dict.fromkeys(services)),
+        action,
         project_directory=entry["project_directory"] or None,
     )
 

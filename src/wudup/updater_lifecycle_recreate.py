@@ -15,6 +15,11 @@ from .updater_models import StackStatus, UpResult
 class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
     def _recreate_and_verify_stack(self, state: _StackUpdateState) -> StackStatus:
         stack = state.stack
+        recorded = self._record_running_containers(state)
+        if not recorded.ok:
+            return self._handle_compose_up_failure(
+                state, _StopResult(), recorded, prepared=False,
+            )
         if state.compose_backup is not None:
             # A rollback compares with these: restoring the Compose file only
             # brings the old image back where the file named a different one.
@@ -48,11 +53,6 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
                     prepared=False,
                 )
 
-        recorded = self._record_running_containers(state)
-        if not recorded.ok:
-            return self._handle_compose_up_failure(
-                state, _StopResult(), recorded, prepared=False,
-            )
         stop_result = self._prepare_for_recreate(state)
         up_result = UpResult(True, False)
         if state.running_services:

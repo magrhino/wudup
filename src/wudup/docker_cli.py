@@ -306,6 +306,15 @@ class DockerCli:
             for details in map(_json_object, _nonblank_lines(result.stdout_lines))
         )
 
+    def unpause_container(
+        self, container: str, *, timeout_seconds: float | None = None,
+    ) -> CommandResult:
+        return self.runner.capture(
+            [self.executable, "unpause", container],
+            check=True,
+            timeout_seconds=timeout_seconds,
+        )
+
     def start_container(
         self, container: str, *, timeout_seconds: float | None = None,
     ) -> CommandResult:

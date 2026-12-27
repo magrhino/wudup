@@ -115,11 +115,7 @@ def _service_changes(
     services: Sequence[str] | None,
     with_dependencies: bool,
 ) -> list[_ServiceChange]:
-    config = _mapping(json.loads(
-        compose.config_json(
-            stack.directory, stack.file, project_directory=stack.project_directory,
-        ).stdout
-    ))
+    config = _compose_config(compose, stack)
     configured = _mapping(config.get("services"))
     if not configured:
         raise ValueError("Compose config has no services")
@@ -155,6 +151,23 @@ def _service_changes(
         for service in sorted(moves)
         if moves[service] or blanked[service]
     ]
+
+
+def _compose_config(compose: Any, stack: ComposeStack) -> Mapping[str, Any]:
+    return _mapping(json.loads(
+        compose.config_json(
+            stack.directory, stack.file, project_directory=stack.project_directory,
+        ).stdout
+    ))
+
+
+def services_with_dependencies(
+    compose: Any, stack: ComposeStack, services: Sequence[str]
+) -> tuple[str, ...]:
+    """Return ``services`` and what ``up`` without ``--no-deps`` can recreate."""
+    return _with_dependencies(
+        services, _mapping(_compose_config(compose, stack).get("services"))
+    )
 
 
 def _with_dependencies(

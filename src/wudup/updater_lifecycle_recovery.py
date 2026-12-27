@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from . import run_recovery
 from .command import CommandError
 from .compose import ComposeStack
+from .recreate_settings import services_with_dependencies
 from .updater_lifecycle_state import _RunnerDelegatingMixin, _StackUpdateState
 from .updater_models import Match, StackStatus, UpResult
 
@@ -21,13 +22,20 @@ class _LifecycleRecoveryMixin(_RunnerDelegatingMixin):
         """
         if self.audit_conn is None or self.audit_run_id is None:
             return UpResult(True, False)
+        services = (*state.running_services, *state.running_stop_services)
         try:
+            if state.running_services and not state.scope.up_no_deps:
+                # Compose then also recreates dependencies that changed.
+                services = services_with_dependencies(
+                    self.compose, state.stack, services
+                )
             run_recovery.record_running_containers(
                 self.audit_conn,
                 self.audit_run_id,
                 state.stack,
-                {*state.running_services, *state.running_stop_services},
+                services,
                 self.docker,
+                pausing=self.options.mode == "pause",
             )
         except (CommandError, ValueError, TypeError) as exc:
             self.log.error(
