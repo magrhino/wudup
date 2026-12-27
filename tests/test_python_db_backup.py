@@ -14,7 +14,13 @@ from tests.web_test_helpers import _web_env
 
 from wudup import db_backup, web_startup
 from wudup import web as web_module
-from wudup.db import SCHEMA_VERSION, DatabaseError, init_db, open_db
+from wudup.db import (
+    _MIGRATIONS_BY_TARGET_VERSION,
+    SCHEMA_VERSION,
+    DatabaseError,
+    init_db,
+    open_db,
+)
 
 
 def _set_marker(conn: sqlite3.Connection, value: str) -> None:
@@ -210,6 +216,39 @@ def test_second_startup_waits_and_does_not_back_up_the_upgraded_database(
             init_db(conn)
     assert len(copies) == 1
     assert _version(_backup(db_path)) == 14
+
+
+def test_interrupted_upgrades_keep_the_original_version_and_its_backup(
+    db_path: Path,
+) -> None:
+    _old_database(db_path)
+    with open_db(db_path) as conn:
+        with conn:
+            conn.execute("DROP INDEX idx_update_events_service_latest")
+            conn.execute("DROP INDEX idx_release_note_cache_identity_digest")
+            conn.execute("ALTER TABLE release_note_cache DROP COLUMN target_digest")
+            conn.execute("DELETE FROM schema_migrations WHERE version >= 13")
+        conn.execute("PRAGMA user_version = 12")
+
+    # Each attempt gets one step further before it stops.
+    for failing_step in (14, 15, 15):
+        def stop(_conn: sqlite3.Connection) -> None:
+            raise sqlite3.OperationalError("interrupted")
+
+        with patch.dict(_MIGRATIONS_BY_TARGET_VERSION, {failing_step: stop}):
+            with open_db(db_path) as conn, pytest.raises(
+                sqlite3.OperationalError, match="interrupted"
+            ):
+                init_db(conn)
+        assert _version(db_path) == 12
+        assert _names(db_path) == {_backup(db_path, 12).name}
+
+    with open_db(db_path) as conn:
+        init_db(conn)
+        assert _marker(conn) == "before upgrade"
+    assert _version(db_path) == SCHEMA_VERSION
+    assert _names(db_path) == {_backup(db_path, 12).name}
+    assert _version(_backup(db_path, 12)) == 12
 
 
 def _start(tmp_path: Path, monkeypatch, db_path: Path) -> int:

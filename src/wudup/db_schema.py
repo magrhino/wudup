@@ -471,13 +471,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
             if version < SCHEMA_VERSION:
                 back_up_before_upgrade(conn, version)
             _backfill_schema_migrations(conn, version)
-        for target_version in range(version + 1, SCHEMA_VERSION + 1):
-            with _migration_transaction(conn):
-                if _user_version(conn) >= target_version:
-                    continue
-                migration = _MIGRATIONS_BY_TARGET_VERSION[target_version]
-                migration(conn)
-        _validate_schema(conn)
+            # One transaction for every step: an interrupted upgrade stays at the
+            # version that was backed up, which its previous image can still open.
+            for target_version in range(version + 1, SCHEMA_VERSION + 1):
+                _MIGRATIONS_BY_TARGET_VERSION[target_version](conn)
+            _validate_schema(conn)
         return
 
     if version != 0:
@@ -1439,7 +1437,7 @@ def _migrate_v14_to_v15(conn: sqlite3.Connection) -> None:
     _record_schema_migration(conn, 15)
 
 
-# init_schema runs each migration inside _migration_transaction.
+# init_schema runs all pending migrations inside one _migration_transaction.
 _MIGRATIONS_BY_TARGET_VERSION: dict[int, Migration] = {
     2: _migrate_v1_to_v2,
     3: _migrate_v2_to_v3,

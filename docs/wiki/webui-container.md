@@ -82,22 +82,19 @@ stops with a message instead. Either use the newer image again, or go back to
 the older image with a backup:
 
 1. Run `docker compose stop wudup`.
-2. In `WEBUI_LOG_DIR`, move all database files into a new directory. This
-   includes any `-wal` and `-shm` files; an old one left next to a restored
-   database can damage it. You may need `sudo` for this step and the next.
+2. In `WEBUI_LOG_DIR`, run this command with the name of your backup. It moves
+   all database files into a new directory, then copies the backup into place
+   with its owner and permissions. If you need root access, open a root shell
+   first.
 
    ```bash
-   mkdir old-database && mv wudup.sqlite* old-database/
+   old="old-database-$(date +%Y%m%d-%H%M%S)" && mkdir "$old" && mv wudup.sqlite* "$old"/ && cp -p "$old"/wudup.sqlite.schema-v14.bak wudup.sqlite
    ```
 
-3. Copy the backup into place, keeping its owner and permissions:
-
-   ```bash
-   cp -p old-database/wudup.sqlite.schema-v14.bak wudup.sqlite
-   ```
-
-4. For a downgrade, set the older image tag in the Compose file.
-5. Run `docker compose up -d wudup`.
+   Do not leave the old `-wal` or `-shm` files next to a restored database; they
+   can damage it. If the command fails, fix the cause before you continue.
+3. For a downgrade, set the older image tag in the Compose file.
+4. Run `docker compose up -d wudup`.
 
 Changes made after the backup, including run history and settings, are not in
 the restored database. The same steps recover from a damaged database; if the
