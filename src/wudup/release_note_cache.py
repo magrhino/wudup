@@ -279,7 +279,11 @@ def _cache_stale(info: ReleaseNoteInfo, now: str) -> bool:
     retryable_security = info.security.reason_code in SECURITY_RETRYABLE_REASON_CODES
     ttl = (
         ERROR_CACHE_TTL_SECONDS
-        if info.status == "error" or retryable_security or info.upstream_lookup_failed
+        if info.status == "error"
+        # Notes kept after a failed refresh are ready but carry its error.
+        or info.error
+        or retryable_security
+        or info.upstream_lookup_failed
         else SUCCESS_CACHE_TTL_SECONDS
     )
     return (current - updated).total_seconds() >= ttl

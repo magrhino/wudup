@@ -150,6 +150,19 @@ def _markdown_headings(lines: list[str]) -> list[tuple[int, int, str]]:
     return headings
 
 
+class ChangelogTooLargeError(ValueError):
+    """The linked changelog is over the size bound."""
+
+
+def changelog_failure_is_lasting(exc: Exception) -> bool:
+    """Return whether asking for the same changelog again would fail the same way."""
+
+    if isinstance(exc, urllib.error.HTTPError):
+        # 3xx here is a redirect WUDup refuses to follow.
+        return 300 <= exc.code < 400 or exc.code in {404, 410, 451}
+    return isinstance(exc, ChangelogTooLargeError)
+
+
 def fetch_changelog_text(url: str) -> str:
     """Fetch a raw GitHub changelog over HTTPS with size, time, and host bounds."""
 
@@ -166,10 +179,10 @@ def fetch_changelog_text(url: str) -> str:
     with opener.open(request, timeout=CHANGELOG_TIMEOUT_SECONDS) as response:
         length = response.headers.get("Content-Length") or "0"
         if length.isdigit() and int(length) > CHANGELOG_MAX_BYTES:
-            raise ValueError("changelog is larger than 512 KiB")
+            raise ChangelogTooLargeError("changelog is larger than 512 KiB")
         data = response.read(CHANGELOG_MAX_BYTES + 1)
     if len(data) > CHANGELOG_MAX_BYTES:
-        raise ValueError("changelog is larger than 512 KiB")
+        raise ChangelogTooLargeError("changelog is larger than 512 KiB")
     if length.isdigit() and len(data) < int(length):
         raise ValueError(
             f"changelog download ended early ({len(data)} of {length} bytes)"

@@ -275,10 +275,13 @@ def _notification_description_lines(
 
 
 def _status_line(settings: WebSettings, note: NotificationReleaseNote) -> str:
-    if note.status == "ready":
-        return "Release metadata is ready in WUDup."
     if note.provider == LINK_ONLY_PROVIDER:
         return "Release notes are published on the upstream site; the link is included."
+    if note.error and note.status in {"ready", "not_found"}:
+        error = _redact_sensitive_text(settings, note.error)
+        return f"Release notes may be out of date. {error}"
+    if note.status == "ready":
+        return "Release metadata is ready in WUDup."
     if note.status == "not_found":
         return "A matching GitHub release was not found; project links are included."
     if note.status == "missing":

@@ -43,6 +43,7 @@ class IntegrationUpdate(BaseModel):
     kind: str = ""
     breaking: bool = False
     security: IntegrationSecurity = "unknown"
+    release_stale: bool = False
     fixes: IntegrationSeverityCounts | None = None
     scan: str = "unknown"
     auto: bool = False
@@ -88,6 +89,7 @@ class IntegrationSummaryResponse(BaseModel):
 
 class IntegrationRelease(BaseModel):
     tag: str = ""
+    stale: bool = False
     title: str = ""
     published_at: str = ""
     breaking: bool = False
