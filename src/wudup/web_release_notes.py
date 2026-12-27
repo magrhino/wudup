@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
+import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import asdict, dataclass
@@ -59,8 +62,15 @@ from .wud_file import WudTarget
 
 LOGGER = logging.getLogger(__name__)
 DOCKER_STDERR_LOG_LIMIT = 500
+SOURCE_LABEL_ERROR_LOG_INTERVAL_SECONDS = 3600.0
+SOURCE_LABEL_ERROR_LOG_LIMIT = 256
 RELEASE_NOTES_DISABLED_DETAIL = "Release-note notifications are disabled."
 SourceLabelReader = Callable[[str], tuple[str, CommandError | None]]
+
+# When each (image, cause) was last logged, oldest first. Only log times are
+# kept: Docker state is read again on every poll.
+_logged_source_label_errors: OrderedDict[tuple[str, str], float] = OrderedDict()
+_logged_source_label_errors_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -347,6 +357,9 @@ def release_note_source_resolver(
     def source_label(image: str) -> tuple[str, CommandError | None]:
         if image not in label_cache:
             value, error = docker.try_image_label(image, OCI_SOURCE_LABEL)
+            if error is not None and image_not_pulled(error):
+                # Expected until the update pulls the image.
+                error = None
             label_cache[image] = (value, error)
         return label_cache[image]
 
@@ -476,11 +489,36 @@ def ghcr_release_source(image: str) -> str:
     return f"https://github.com/{repo}"
 
 
+def image_not_pulled(error: CommandError) -> bool:
+    return "no such image" in error.result.stderr.lower()
+
+
+def source_label_error_log_due(image: str, cause: str) -> bool:
+    """Limit the same failure for the same image to one log line per interval."""
+    key = (image, cause)
+    now = time.monotonic()
+    with _logged_source_label_errors_lock:
+        logged_at = _logged_source_label_errors.get(key)
+        if (
+            logged_at is not None
+            and now - logged_at < SOURCE_LABEL_ERROR_LOG_INTERVAL_SECONDS
+        ):
+            return False
+        _logged_source_label_errors[key] = now
+        _logged_source_label_errors.move_to_end(key)
+        while len(_logged_source_label_errors) > SOURCE_LABEL_ERROR_LOG_LIMIT:
+            _logged_source_label_errors.popitem(last=False)
+    return True
+
+
 def log_source_label_error(
     settings: WebSettings,
     target: WudTarget,
     error: CommandError,
 ) -> None:
+    stderr = sanitize_stderr(settings, error.result.stderr.strip() or "<empty>")
+    if not source_label_error_log_due(target.first, stderr):
+        return
     LOGGER.error(
         "WebUI release-note fallback: Docker inspect failed for %s; "
         "cannot read %s, so GitHub release links may be unavailable. "
@@ -488,10 +526,7 @@ def log_source_label_error(
         target.first,
         OCI_SOURCE_LABEL,
         error.result.display,
-        sanitize_stderr(
-            settings,
-            error.result.stderr.strip() or "<empty>",
-        ),
+        stderr,
     )
 
 
