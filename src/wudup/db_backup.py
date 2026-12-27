@@ -7,13 +7,17 @@ import os
 import re
 import sqlite3
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
 from .db_errors import DatabaseError, DatabaseUpgradeError
+from .file_ops import fsync_directory
 
 LOGGER = logging.getLogger(__name__)
+# Raises unless the tables match the given schema version. Passed in because
+# db_schema.py, which owns the schemas, imports this module.
+SchemaCheck = Callable[[sqlite3.Connection, int], None]
 KEPT_BACKUPS = 2
 RESTORE_STEPS = (
     "To restore, stop WUDup, move the database file and any -wal, -shm, and "
@@ -46,23 +50,50 @@ def connection_path(conn: sqlite3.Connection) -> Path | None:
     return Path(filename) if filename else None
 
 
-def newest_backup(db_path: Path, *, max_version: int) -> Path | None:
-    """Return the newest backup whose schema this WUDup version can open."""
+def newest_backup(db_path: Path, *, check_schema: SchemaCheck) -> Path | None:
+    """Return the newest intact backup that this WUDup version can open."""
 
     try:
         backups = _backups_newest_first(db_path)
     except OSError:
         return None
-    return next((path for version, path in backups if version <= max_version), None)
+    for version, path in backups:
+        try:
+            _check_backup(path, version, check_schema)
+        except Exception as exc:  # noqa: BLE001 - any failure only skips this file
+            # This runs while explaining another error, which must still be shown.
+            LOGGER.warning("Skipped unusable database backup %s: %s", path.name, exc)
+        else:
+            return path
+    return None
+
+
+def _check_backup(path: Path, version: int, check_schema: SchemaCheck) -> None:
+    """Raise unless the file is an intact database of the version in its name."""
+
+    # immutable reads this one file only, as a restore would, and never creates
+    # or changes -wal, -shm, or -journal files.
+    uri = f"{path.absolute().as_uri()}?mode=ro&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        with closing(conn.execute("PRAGMA user_version")) as cursor:
+            actual = int(cursor.fetchone()[0])
+        if actual != version:
+            raise DatabaseError(f"its schema version is {actual}, not {version}")
+        check_schema(conn, version)
+        _quick_check(conn)
 
 
 def newer_schema_error(
-    conn: sqlite3.Connection, version: int, *, supported_version: int
+    conn: sqlite3.Connection,
+    version: int,
+    *,
+    supported_version: int,
+    check_schema: SchemaCheck,
 ) -> DatabaseUpgradeError:
     """Explain a database this version cannot read and name a usable backup."""
 
     path = connection_path(conn)
-    backup = newest_backup(path, max_version=supported_version) if path else None
+    backup = newest_backup(path, check_schema=check_schema) if path else None
     restore = (
         f"restore the backup {backup.name} from the same folder"
         if backup
@@ -138,6 +169,8 @@ def back_up_database(db_path: Path, version: int) -> Path:
         _create_private_file(partial, like=db_path)
         _copy_database(db_path, partial)
         os.replace(partial, backup)
+        # Without this, a power cut could keep the upgrade but lose the backup.
+        fsync_directory(backup.parent)
     except BaseException:
         with suppress(OSError):
             _remove_partial(partial)
@@ -166,10 +199,14 @@ def _copy_database(source_path: Path, target_path: Path) -> None:
         source.backup(target)
         # Leave one self-contained file that needs no WAL to restore.
         target.execute("PRAGMA journal_mode = DELETE").close()
-        with closing(target.execute("PRAGMA quick_check(1)")) as cursor:
-            result = str(cursor.fetchone()[0])
-        if result != "ok":
-            raise DamagedDatabaseError(result)
+        _quick_check(target)
+
+
+def _quick_check(conn: sqlite3.Connection) -> None:
+    with closing(conn.execute("PRAGMA quick_check(1)")) as cursor:
+        result = str(cursor.fetchone()[0])
+    if result != "ok":
+        raise DamagedDatabaseError(result)
 
 
 def _remove_partial(partial: Path) -> None:
@@ -184,7 +221,11 @@ def _backups_newest_first(db_path: Path) -> list[tuple[int, Path]]:
         match = pattern.fullmatch(path.name)
         if match is None:
             continue
-        metadata = path.lstat()
+        try:
+            metadata = path.lstat()
+        except FileNotFoundError:
+            # Another startup replaced or removed it after the listing.
+            continue
         if stat.S_ISREG(metadata.st_mode):
             found.append((metadata.st_mtime_ns, int(match[1]), path))
     return [(version, path) for _, version, path in sorted(found, reverse=True)]

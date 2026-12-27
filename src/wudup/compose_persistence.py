@@ -20,7 +20,6 @@ restored file is known to be on disk.
 
 from __future__ import annotations
 
-import errno
 import fcntl
 import hashlib
 import logging
@@ -31,6 +30,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .file_ops import fsync_directory as _fsync_directory
 from .updater_models import ComposeTagRewriteError
 
 LOGGER = logging.getLogger(__name__)
@@ -54,28 +54,10 @@ def _compose_write_lock(compose_path: Path) -> Iterator[None]:
         os.close(fd)
 
 
-# Filesystems that cannot sync a directory report one of these; the rename is
-# then as durable as that filesystem allows, so there is nothing left to do.
-_DIRECTORY_SYNC_UNSUPPORTED = frozenset(
-    {errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
-)
-
-
 def _fsync_path(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def _fsync_directory(directory: Path) -> None:
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    except OSError as exc:
-        if exc.errno not in _DIRECTORY_SYNC_UNSUPPORTED:
-            raise
     finally:
         os.close(fd)
 

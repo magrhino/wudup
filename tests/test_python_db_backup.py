@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 import re
 import sqlite3
@@ -21,6 +22,8 @@ from wudup.db import (
     init_db,
     open_db,
 )
+from wudup.db_schema import validate_schema_version
+from wudup.file_ops import fsync_directory
 
 
 def _set_marker(conn: sqlite3.Connection, value: str) -> None:
@@ -60,6 +63,20 @@ def _version(path: Path) -> int:
 
 def _backup(path: Path, version: int = 14) -> Path:
     return path.with_name(f"{path.name}.schema-v{version}.bak")
+
+
+def _write_backup(path: Path, version: int = 14) -> Path:
+    """Leave a real backup, as an earlier upgrade from this version would."""
+
+    backup = _backup(path, version)
+    source = path.with_name("backup-source.sqlite")
+    _old_database(source)
+    with closing(sqlite3.connect(source)) as conn:
+        conn.execute(f"PRAGMA user_version = {version}")
+    db_backup._copy_database(source, backup)
+    for suffix in db_backup._SIDECAR_SUFFIXES:
+        Path(f"{source}{suffix}").unlink(missing_ok=True)
+    return backup
 
 
 def _names(path: Path) -> set[str]:
@@ -266,9 +283,9 @@ def test_startup_with_a_newer_database_says_how_to_recover(
         init_db(conn)
         conn.execute("PRAGMA user_version = 99")
     # A backup this version cannot read either must not be suggested.
-    _backup(db_path, 98).write_bytes(b"too new")
+    _write_backup(db_path, 98)
     if with_backup:
-        _backup(db_path).write_bytes(b"usable")
+        _write_backup(db_path)
 
     assert _start(tmp_path, monkeypatch, db_path) == 1
 
@@ -290,7 +307,7 @@ def test_startup_with_a_damaged_database_names_the_backup(
     if version == SCHEMA_VERSION:
         with open_db(db_path) as conn:
             init_db(conn)
-    _backup(db_path).write_bytes(b"usable")
+    saved = _write_backup(db_path).read_bytes()
     data = db_path.read_bytes()
     damaged = b"not a database " * 500 if damage == "not-sqlite" else data[: len(data) // 2]
     db_path.write_bytes(damaged)
@@ -302,14 +319,14 @@ def test_startup_with_a_damaged_database_names_the_backup(
     assert f"restore the backup {_backup(db_path).name}" in stderr
     assert "Traceback" not in stderr
     assert db_path.read_bytes() == damaged
-    assert _backup(db_path).read_bytes() == b"usable"
+    assert _backup(db_path).read_bytes() == saved
 
 
 def test_damage_found_while_copying_is_not_reported_as_a_full_disk(
     tmp_path: Path, monkeypatch, capsys, db_path: Path
 ) -> None:
     _old_database(db_path)
-    _backup(db_path).write_bytes(b"usable")
+    saved = _write_backup(db_path).read_bytes()
     with patch.object(
         db_backup, "_copy_database", side_effect=db_backup.DamagedDatabaseError("bad page")
     ):
@@ -317,7 +334,7 @@ def test_damage_found_while_copying_is_not_reported_as_a_full_disk(
     stderr = capsys.readouterr().err
     assert "its database is damaged" in stderr
     assert "free space" not in stderr
-    assert _backup(db_path).read_bytes() == b"usable"
+    assert _backup(db_path).read_bytes() == saved
     assert _version(db_path) == 14
 
 
@@ -457,3 +474,129 @@ def test_failed_commit_is_reported_as_a_failed_upgrade(db_path: Path) -> None:
     assert _backup(db_path).name in str(caught.value)
     assert "disk is full" in str(caught.value)
     assert _version(db_path) == 14
+
+
+def _damage_backup(backup: Path, damage: str) -> None:
+    data = backup.read_bytes()
+    if damage == "empty":
+        backup.write_bytes(b"")
+    elif damage == "garbage":
+        backup.write_bytes(b"not a database " * 500)
+    elif damage == "truncated":
+        backup.write_bytes(data[: len(data) // 2])
+    elif damage == "unreadable":
+        backup.chmod(0)
+    else:
+        with closing(sqlite3.connect(backup)) as conn:
+            if damage == "wrong version":
+                conn.execute("PRAGMA user_version = 15")
+            else:
+                conn.execute("DROP TABLE web_settings")
+
+
+@pytest.mark.parametrize("with_older", [True, False])
+@pytest.mark.parametrize(
+    "damage",
+    ["empty", "garbage", "truncated", "unreadable", "wrong version", "missing table"],
+)
+@pytest.mark.parametrize("problem", ["newer", "damaged"])
+def test_startup_only_recommends_an_intact_backup(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+    db_path: Path,
+    problem: str,
+    damage: str,
+    with_older: bool,
+) -> None:
+    if damage == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root can read every file")
+    with open_db(db_path) as conn:
+        init_db(conn)
+        conn.execute("PRAGMA user_version = 99")
+    if problem == "damaged":
+        db_path.write_bytes(b"not a database " * 500)
+    bad = _write_backup(db_path, 14)
+    _damage_backup(bad, damage)
+    if with_older:
+        # Formats 13 and 14 have the same tables.
+        os.utime(_write_backup(db_path, 13), (1_000_000, 1_000_000))
+
+    assert _start(tmp_path, monkeypatch, db_path) == 1
+
+    stderr = capsys.readouterr().err
+    assert bad.name not in stderr
+    assert (_backup(db_path, 13).name in stderr) is with_older
+    if not with_older:
+        no_backup = {
+            "newer": "restore a copy of the database made before the upgrade",
+            "damaged": "restore your own copy of the database",
+        }
+        assert no_backup[problem] in stderr
+    assert "Traceback" not in stderr
+
+
+def test_checking_backups_changes_nothing_in_the_folder(db_path: Path) -> None:
+    backup = _write_backup(db_path)
+    with closing(sqlite3.connect(backup)) as conn:
+        # Opening a WAL database normally creates -wal and -shm files.
+        conn.execute("PRAGMA journal_mode = WAL")
+    before = {
+        item.name: (item.read_bytes(), item.stat().st_mtime_ns)
+        for item in db_path.parent.iterdir()
+    }
+
+    found = db_backup.newest_backup(db_path, check_schema=validate_schema_version)
+
+    assert found == backup
+    assert before == {
+        item.name: (item.read_bytes(), item.stat().st_mtime_ns)
+        for item in db_path.parent.iterdir()
+    }
+
+
+def _fail_directory_sync(code: int):
+    real_fsync = os.fsync
+
+    def fsync(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(code, os.strerror(code))
+        real_fsync(fd)
+
+    return patch("wudup.file_ops.os.fsync", side_effect=fsync)
+
+
+def test_failed_folder_sync_stops_the_upgrade_and_keeps_every_backup(
+    db_path: Path,
+) -> None:
+    _old_database(db_path)
+    for version in (12, 13):
+        _backup(db_path, version).write_bytes(b"old")
+    with _fail_directory_sync(errno.EIO), open_db(db_path) as conn:
+        with pytest.raises(DatabaseError, match="did not upgrade it") as caught:
+            init_db(conn)
+    assert os.strerror(errno.EIO) in str(caught.value)
+    assert _version(db_path) == 14
+    assert _names(db_path) == {_backup(db_path, v).name for v in (12, 13, 14)}
+
+    with open_db(db_path) as conn:
+        init_db(conn)
+    assert _version(db_path) == SCHEMA_VERSION
+
+
+def test_folder_is_synced_after_the_rename_even_if_that_is_unsupported(
+    db_path: Path,
+) -> None:
+    _old_database(db_path)
+    synced = []
+
+    def sync(folder: Path) -> None:
+        synced.append((folder, _names(db_path)))
+        fsync_directory(folder)
+
+    with _fail_directory_sync(errno.EINVAL), patch.object(
+        db_backup, "fsync_directory", side_effect=sync
+    ), open_db(db_path) as conn:
+        init_db(conn)
+    assert synced == [(db_path.parent, {_backup(db_path).name})]
+    assert _version(db_path) == SCHEMA_VERSION

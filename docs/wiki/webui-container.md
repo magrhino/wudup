@@ -102,6 +102,13 @@ Changes made after the backup, including run history and settings, are not in
 the restored database. The same steps recover from a damaged database; if the
 image stays the same, WUDup upgrades the restored copy again at startup.
 
+Restoring also brings back the logins from that time, so a password, browser
+session, or read-only API token that you changed or revoked since the backup may
+work again. If that matters, before step 4 run
+[Admin Recovery](#admin-recovery) for each admin and
+[revoke the token](#read-only-api-token-recovery). Open the printed admin link
+after step 4 to set a new password.
+
 ## Pending Updates
 
 The WebUI derives pending updates from WUD's `/api/containers` metadata over

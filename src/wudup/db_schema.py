@@ -468,7 +468,10 @@ def init_schema(conn: sqlite3.Connection) -> None:
             expected_schema = _EXPECTED_SCHEMAS_BY_VERSION.get(version)
             if expected_schema is None:
                 raise newer_schema_error(
-                    conn, version, supported_version=SCHEMA_VERSION
+                    conn,
+                    version,
+                    supported_version=SCHEMA_VERSION,
+                    check_schema=validate_schema_version,
                 )
 
             _validate_schema(conn, expected_schema=expected_schema)
@@ -758,6 +761,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
             "PRAGMA user_version = 15"
         )
 
+
+
+def validate_schema_version(conn: sqlite3.Connection, version: int) -> None:
+    """Raise unless the tables match a schema version this WUDup can open."""
+
+    expected_schema = _EXPECTED_SCHEMAS_BY_VERSION.get(version)
+    if expected_schema is None:
+        raise DatabaseError(f"Unsupported database schema version: {version}")
+    _validate_schema(conn, expected_schema=expected_schema)
 
 
 def _schema_is_current(conn: sqlite3.Connection) -> bool:

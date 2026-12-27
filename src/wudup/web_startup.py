@@ -15,7 +15,7 @@ from fastapi import FastAPI
 
 from .db_backup import RESTORE_STEPS, is_damaged_database_error, newest_backup
 from .db_errors import DatabaseError, DatabaseUpgradeError
-from .db_schema import SCHEMA_VERSION
+from .db_schema import validate_schema_version
 from .web_auth import _setup_url, weak_auth_token_warning
 from .web_models import WebSettings
 
@@ -82,7 +82,7 @@ def startup_failure_message(settings: WebSettings, exc: Exception) -> str:
         return f"WUDup could not start. {exc}\nDatabase file: {db_path}"
     damaged = is_damaged_database_error(exc)
     if damaged or isinstance(exc, DatabaseError):
-        backup = newest_backup(db_path, max_version=SCHEMA_VERSION)
+        backup = newest_backup(db_path, check_schema=validate_schema_version)
         restore = (
             f"restore the backup {backup.name} from the same folder"
             if backup
