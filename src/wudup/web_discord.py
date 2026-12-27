@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -573,6 +574,50 @@ _INVALID_WEBHOOK_URL_DETAIL = (
     "the Discord webhook URL is not valid. "
     "Check that it is a complete https:// URL without spaces"
 )
+
+
+def _delivery_failure_reason(exc: BaseException) -> str:
+    """Say in plain language why a delivery failed and what to do about it."""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code in {401, 403, 404}:
+            return (
+                f"Discord does not accept this webhook (HTTP {exc.code}). It was "
+                "probably deleted or its URL is wrong. Create a new webhook in "
+                "Discord, save its URL in Settings or DISCORD_WEBHOOK, then send a "
+                "test notification"
+            )
+        if exc.code == 429:
+            return (
+                "Discord is limiting how often this webhook can send (HTTP 429). "
+                "Wait before sending again"
+            )
+        if exc.code >= 500:
+            return (
+                f"Discord had a server problem (HTTP {exc.code}). Try again later"
+            )
+        return (
+            f"Discord refused the message (HTTP {exc.code}). Send a test "
+            "notification from Settings to check the webhook"
+        )
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, ConnectionError)):
+        cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        return (
+            "WUDup could not reach Discord. Check the WUDup container's internet "
+            f"access and DNS ({cause})"
+        )
+    return str(exc)
+
+
+def _retry_after_seconds(exc: BaseException) -> float:
+    """Return how long Discord asked us to wait, or 0 when it did not say."""
+    if not isinstance(exc, urllib.error.HTTPError) or exc.code != 429:
+        return 0.0
+    retry_after = exc.headers.get("Retry-After") if exc.headers else None
+    try:
+        seconds = float(retry_after or 0)
+    except ValueError:
+        return 0.0
+    return seconds if math.isfinite(seconds) and seconds > 0 else 0.0
 
 
 def _test_discord_payload() -> dict[str, object]:
