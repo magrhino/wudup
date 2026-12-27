@@ -20,6 +20,7 @@ from . import (
     web_job_registry,
     web_jobs,
     web_pending_sources,
+    web_scheduler_blockers,
     web_scheduler_scope,
 )
 from .command import CommandRunner
@@ -73,10 +74,6 @@ AUTO_UPDATE_HOLD_OTHER_MODE = (
     "Services scheduled at the same time with a different update mode ran first."
 )
 AUTO_UPDATE_HOLD_SUBMIT_FAILED = "The update job could not be started."
-AUTO_UPDATE_HOLD_PLAN_BLOCKED = (
-    "The update plan could not be applied automatically; open Pending updates "
-    "to review it."
-)
 AUTO_UPDATE_HOLD_WUD_UNAVAILABLE = (
     "WUDup could not get the list of updates from WUD. Check that WUD is running "
     "and that WUDup can reach it."
@@ -454,19 +451,21 @@ def _auto_update_candidate(
             )
             result = (selection, plan, pending_source)
             break
-        # A blocked plan must not starve due slots in other update modes.
-        reason = AUTO_UPDATE_HOLD_PLAN_BLOCKED
         if outside:
-            reason = web_scheduler_scope.outside_scope_reason(outside)
-            LOGGER.error("scheduled auto-update refused: %s", reason)
-        checked.update(
-            (schedule_key, reason)
-            for schedule_key in selection.schedule_keys
+            LOGGER.error(
+                "scheduled auto-update refused: %s",
+                web_scheduler_scope.outside_scope_reason(outside),
+            )
+        # Leave out only the blocked stacks, then plan again for the healthy
+        # stacks and other update modes. Each pass refuses at least one slot.
+        refused = web_scheduler_blockers.refused_schedule_keys(
+            settings, plan, selection, grouping, scope
         )
+        checked.update(refused)
         remaining = {
             service_key: policy
             for service_key, policy in remaining.items()
-            if policy.schedule_key not in selection.schedule_keys
+            if policy.schedule_key not in refused
         }
     # The check completed: hold only slots that had an update but could not
     # start now. Slots with nothing to apply are released. An error above

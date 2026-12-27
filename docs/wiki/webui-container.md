@@ -185,6 +185,9 @@ In these cases WUDup keeps trying for up to an hour, then records a
   service's network.
 - Two stack folders have the same name and the same service, so WUDup cannot
   tell which one the policy is for. Rename one of the folders.
+- A problem in the stack blocks its update, such as an invalid port. The reason
+  names the stack or service. Nothing in that stack is updated by that run, but
+  other stacks scheduled for the same time still are.
 
 If an update job disappears after a WebUI restart, its recovery notice links to
 the related run when known. Otherwise, review History to identify the update.

@@ -35,6 +35,15 @@ and release-note metadata; WUDup does not generate or summarize prose with AI.
 Use the delivery mode setting to choose API polling on detection or on-demand
 sends from preview/apply flows.
 
+If a scheduled send fails, WUDup keeps the notifications pending and waits
+before trying again: 2 minutes at first, doubling up to 1 hour, or longer when
+Discord asks for it. Repeated failures share one History entry that shows the
+reason, the number of failed attempts, and the next attempt. A failure that
+continues for more than a day starts a new entry and a new round of waits, so it
+stays visible in History. After you fix the
+webhook, send a test notification from Settings to resume scheduled sends on the
+next check. Manual sends and tests never wait.
+
 Release-note prioritization starts only after WUD reports an actionable update.
 It does not discover candidates independently or change WUD's watch behavior.
 Existing Docker Hub deployments should set
@@ -76,7 +85,10 @@ GitHub token) and appends the section whose heading names the release version.
 Breaking-change and security detection then read those changes, the summary
 gains a `changelog` link, and full-verbosity notifications include the section.
 If the file cannot be loaded or has no heading for the version, the release
-notes keep the GitHub release text and WUDup logs why.
+notes keep the GitHub release text and WUDup logs why. Changelog text WUDup
+already loaded for the same release is kept, with its warnings, even if the file
+is later removed or the release is edited. An outdated warning can therefore stay
+until the next release or until the changelog section loads again.
 
 ## Security Evidence
 
@@ -123,7 +135,8 @@ cannot be reached. If one advisory does prove exposure, the result
 remains verified and notes that additional lookup was incomplete.
 
 Verified Critical/High items are sent through the configured Discord webhook
-on the next scheduler cycle even when delivery mode is `on_demand`, and they
+on the next scheduler cycle (unless scheduled sends are waiting after a failure)
+even when delivery mode is `on_demand`, and they
 are ordered before ordinary release notifications in `on_detection` mode.
 Their stable history key includes the update identity, release, severity,
 advisory IDs, current version/digest, and target version/digest. A successful
@@ -248,6 +261,11 @@ point at a custom LinuxServer.io upstream map. WebUI-sent Discord notifications
 use `DISCORD_WEBHOOK` first. When it is not set, the Settings page can save a
 Discord webhook URL in SQLite. Settings responses only report whether that
 stored webhook is configured; the raw URL is not returned to the browser.
+
+When a refresh fails, WUDup keeps the last good notes for the same update,
+including the breaking and security flags, and marks them `May be out of date`
+with the reason, in the WebUI and in Discord. It tries again after 15 minutes. An update whose notes were
+never loaded shows the error instead.
 
 ## Secrets And Logs
 

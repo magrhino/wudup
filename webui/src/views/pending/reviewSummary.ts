@@ -148,6 +148,8 @@ function releaseEvidence(
     unresolved: [],
     gaps: [],
   };
+  // The backend keeps the last good notes when a refresh fails and says why in `error`.
+  if (note.error) evidence.gaps.push(`release notes may be out of date. ${note.error}`);
   if (note.security.outcome === "verified_critical_high") {
     evidence.unresolved.push(`release advisory (${note.security.severity}) — ${note.security.reason}`);
   }

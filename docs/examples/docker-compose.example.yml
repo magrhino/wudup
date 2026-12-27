@@ -1,7 +1,8 @@
 # You most likely want to run docker-compose.hardened.yml instead of this one, which has more secure defaults.
 services:
   wud:
-    image: getwud/wud:latest
+    image: getwud/wud:9.11.0
+    restart: unless-stopped
     environment:
       # WUD 9 requires an administrator, including on private Docker networks.
       # WUD reads its password from the wud_api_password secret below.

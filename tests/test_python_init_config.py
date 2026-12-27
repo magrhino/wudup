@@ -15,6 +15,7 @@ from unittest import mock
 from ruamel.yaml import YAML
 
 from wudup.init_config import (
+    PROFILES,
     InitConfigError,
     InitPrompter,
     _add_wud_health_dependency,
@@ -62,6 +63,58 @@ class InitConfigTests(unittest.TestCase):
         self.assertNotIn("WUDUP_LEGACY_SCRIPTS", content)
         self.assertNotIn("WUDUP_TRIGGER_TOKEN=", content)
         self.assertNotIn("WUDUP_TRIGGER_TOKEN_FILE=", content)
+
+    def test_log_dir_is_always_written_as_a_bind_mount_path(self) -> None:
+        cases = (
+            (None, "./logs"),
+            ("logs", "./logs"),
+            ("./logs", "./logs"),
+            ("state/logs", "./state/logs"),
+            ("../logs", "../logs"),
+            ("~/logs", "~/logs"),
+            ("/srv/wudup/logs", "/srv/wudup/logs"),
+        )
+        for profile in PROFILES:
+            for log_dir, expected in cases:
+                with self.subTest(profile=profile, log_dir=log_dir):
+                    values = self._env_values(profile=profile, log_dir=log_dir)
+                    self.assertEqual(values["WEBUI_LOG_DIR"], expected)
+
+    def test_hardened_defaults_to_read_only_loopback(self) -> None:
+        values = self._env_values(profile="hardened")
+
+        self.assertEqual(values["WEBUI_HTTP_BIND"], "127.0.0.1")
+        self.assertEqual(values["WUD_WEB_PORT"], "7417")
+        self.assertEqual(values["WUD_WEB_MUTATIONS_ENABLED"], "false")
+        self.assertEqual(values["WUD_WEB_PUBLIC_ORIGIN"], "")
+
+    def test_hardened_writes_each_web_option(self) -> None:
+        origin = "http://wud.lan:7417"
+        cases: tuple[tuple[dict[str, object], str, str], ...] = (
+            ({"enable_web_mutations": True}, "WUD_WEB_MUTATIONS_ENABLED", "true"),
+            (
+                {"web_exposure": "lan", "public_origin": origin},
+                "WEBUI_HTTP_BIND",
+                "0.0.0.0",
+            ),
+            ({"web_bind": "192.0.2.10"}, "WEBUI_HTTP_BIND", "192.0.2.10"),
+            ({"web_port": "8081"}, "WUD_WEB_PORT", "8081"),
+            ({"public_origin": origin}, "WUD_WEB_PUBLIC_ORIGIN", origin),
+            ({"allowed_hosts": "wud.lan"}, "WUD_WEB_ALLOWED_HOSTS", "wud.lan"),
+            (
+                {"trusted_proxies": "192.0.2.1/32"},
+                "WUD_WEB_TRUSTED_PROXIES",
+                "192.0.2.1/32",
+            ),
+        )
+        for options, name, expected in cases:
+            with self.subTest(options=options):
+                values = self._env_values(profile="hardened", **options)
+                self.assertEqual(values[name], expected)
+
+    def test_hardened_lan_requires_public_origin_in_non_interactive_mode(self) -> None:
+        with self.assertRaisesRegex(InitConfigError, "--public-origin"):
+            self._env_values(profile="hardened", web_exposure="lan")
 
     def test_webui_lan_requires_public_origin_in_non_interactive_mode(self) -> None:
         with self.assertRaisesRegex(InitConfigError, "--public-origin"):
@@ -642,22 +695,25 @@ class InitConfigTests(unittest.TestCase):
         "docker compose unavailable",
     )
     def test_generated_env_reaches_wudup_through_the_compose_examples(self) -> None:
-        for profile in ("webui", "hardened"):
+        examples = {
+            "webui": "docker-compose.webui.yml",
+            "hardened": "docker-compose.hardened.yml",
+            "helper": "docker-compose.example.yml",
+        }
+        for profile, example in examples.items():
+            is_web = profile != "helper"
             with self.subTest(profile=profile):
                 answers = answers_from_namespace(
                     self._args(
                         profile=profile,
                         config_file=str(self.root / f"{profile}.env"),
-                        # A relative log dir renders as a named volume (#949).
-                        log_dir=str(self.root / "logs"),
                         compose_override=str(
                             self.root / f"docker-compose.{profile}.override.yml"
                         ),
-                        web_exposure="lan" if profile == "webui" else None,
-                        public_origin="http://wud.lan:7417"
-                        if profile == "webui"
-                        else None,
-                        enable_web_mutations=True,
+                        web_exposure="lan" if is_web else None,
+                        web_port="8081" if is_web else None,
+                        public_origin="http://wud.lan:8081" if is_web else None,
+                        enable_web_mutations=is_web,
                         no_doctor=True,
                     ),
                     environ=self._env(),
@@ -671,7 +727,7 @@ class InitConfigTests(unittest.TestCase):
                     "--env-file",
                     str(answers.config_file),
                     "-f",
-                    str(REPO_ROOT / "docs" / "examples" / f"docker-compose.{profile}.yml"),
+                    str(REPO_ROOT / "docs" / "examples" / example),
                 ]
                 if answers.compose_override is not None:
                     command.extend(("-f", str(answers.compose_override)))
@@ -681,16 +737,29 @@ class InitConfigTests(unittest.TestCase):
                     text=True,
                     check=True,
                 )
-                environment = json.loads(result.stdout)["services"]["wudup"][
-                    "environment"
-                ]
+                service = json.loads(result.stdout)["services"]["wudup"]
+                environment = service["environment"]
+                logs = [v for v in service["volumes"] if v["target"] == "/logs"]
+                self.assertEqual([v["type"] for v in logs], ["bind"])
                 self.assertEqual(environment["WUD_API_AUTH_BASIC_USER"], "admin")
                 self.assertEqual(environment["WUD_TIMEZONE"], "UTC")
-                if profile == "webui":
+                if is_web:
+                    self.assertEqual(
+                        [
+                            (port["host_ip"], port["published"], port["target"])
+                            for port in service["ports"]
+                        ],
+                        [("0.0.0.0", "8081", 8081)],
+                    )
                     self.assertEqual(environment["WUD_WEB_MUTATIONS_ENABLED"], "true")
                     self.assertEqual(
-                        environment["WUD_WEB_PUBLIC_ORIGIN"], "http://wud.lan:7417"
+                        environment["WUD_WEB_PUBLIC_ORIGIN"], "http://wud.lan:8081"
                     )
+
+    def _env_values(self, **overrides: object) -> dict[str, str]:
+        answers = answers_from_namespace(self._args(**overrides), environ=self._env())
+        lines = generate_files(answers)[0].content.splitlines()
+        return dict(line.split("=", 1) for line in lines if not line.startswith("#"))
 
     def _env(self) -> dict[str, str]:
         return {"HOME": str(self.root), "PATH": ""}
