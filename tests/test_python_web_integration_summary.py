@@ -346,6 +346,7 @@ def test_summary_joins_release_notes_scans_and_policies(monkeypatch) -> None:
         "kind": "minor",
         "breaking": False,
         "security": "critical_high",
+        "release_stale": False,
         "fixes": {"critical": 1, "high": 1},
         "scan": "complete",
         "auto": True,
@@ -466,6 +467,18 @@ def test_security_and_breaking_issues_have_stable_ids(monkeypatch) -> None:
     assert [issue.id for issue in second.issues] == [issue for issue, _, _ in issues]
     skipped = {item.service: item.skipped for item in first.updates.items}
     assert skipped == {"skip/app": True, "media/jellyfin": False, "web/nginx": False}
+
+
+def test_summary_marks_flags_from_kept_notes_as_stale(monkeypatch) -> None:
+    _install(
+        monkeypatch,
+        pending=_pending({"web": [_item(1, "repo/app", services=["app"])]}),
+        notes=[_note(1, "repo/app", breaking=True, error="failed")],
+    )
+
+    [update] = summary_module.integration_summary(SETTINGS).updates.items
+
+    assert (update.breaking, update.release_stale) == (True, True)
 
 
 def test_release_is_stale_when_its_last_refresh_failed() -> None:

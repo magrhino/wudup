@@ -70,11 +70,24 @@ def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> 
             f"Could not load the upstream release notes for {info.upstream_repo} "
             "from GitHub. WUDup tries again after 15 minutes."
         )
-    if (
-        cached.security.outcome == "verified_critical_high"
-        and info.security.reason_code == "advisory_lookup_failed"
+    if info.changelog_lookup_failed and any(
+        link.kind == "changelog" for link in cached.links
     ):
-        return info.security.reason
+        return (
+            f"Could not load the changelog linked from the {info.upstream_repo} "
+            "release. WUDup tries again after 15 minutes."
+        )
+    if _verified_security_lost(cached.security, info.security):
+        token_note = (
+            f" {GITHUB_TOKEN_REJECTED_MESSAGE}"
+            if GITHUB_TOKEN_REJECTED_MESSAGE in info.security.reason
+            else ""
+        )
+        return (
+            "Could not check every GitHub security advisory for the "
+            f"{info.upstream_repo} release.{token_note} "
+            "WUDup tries again after 15 minutes."
+        )
     return ""
 
 
@@ -113,6 +126,17 @@ def keep_last_good_notes(
             ),
         ),
     )
+
+
+def _verified_security_lost(
+    cached: ReleaseSecurityAssessment, fresh: ReleaseSecurityAssessment
+) -> bool:
+    if cached.outcome != "verified_critical_high" or not fresh.lookup_failed:
+        return False
+    # A partial result can still be verified with a lower severity or fewer
+    # advisories, which changes the notification key. Accept it only when the
+    # cached one was partial too.
+    return fresh.outcome != "verified_critical_high" or not cached.lookup_failed
 
 
 def _same_release(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> bool:

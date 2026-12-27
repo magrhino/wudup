@@ -139,6 +139,7 @@ def assess_release_security(
                 ),
                 advisory_ids=advisory_ids,
                 lookup_truncated=lookup_truncated,
+                lookup_failed=lookup_failed,
             ),
             links,
         )
@@ -155,6 +156,7 @@ def assess_release_security(
                 ),
                 advisory_ids=advisory_ids,
                 lookup_truncated=True,
+                lookup_failed=lookup_failed,
             ),
             links,
         )
@@ -170,6 +172,7 @@ def assess_release_security(
                     f"{token_note}"
                 ),
                 advisory_ids=advisory_ids,
+                lookup_failed=True,
             ),
             links,
         )
@@ -272,6 +275,7 @@ def security_assessment_from_mapping(value: object) -> ReleaseSecurityAssessment
             else []
         ),
         lookup_truncated=bool(value.get("lookup_truncated")),
+        lookup_failed=bool(value.get("lookup_failed")),
     )
 
 

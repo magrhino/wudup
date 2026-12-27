@@ -63,7 +63,7 @@ Other things to know:
       {"service": "media/jellyfin", "image": "jellyfin/jellyfin",
        "current": "10.10.3", "target": "10.10.4",
        "kind": "patch", "breaking": false, "security": "critical_high",
-       "fixes": {"critical": 1, "high": 3}, "scan": "complete",
+       "release_stale": false, "fixes": {"critical": 1, "high": 3}, "scan": "complete",
        "auto": true, "skipped": false}
     ],
     "more": 0,
@@ -94,6 +94,8 @@ Other things to know:
     an update whose `service` is empty; never treat it as a service key.
   - `security` comes from release notes: `critical_high` (a verified
     critical or high advisory), `review`, `none`, or `unknown`.
+  - `release_stale` is true when the last release-note refresh failed, so
+    `breaking` and `security` may be out of date.
   - `fixes` counts critical and high findings the target image fixes compared
     with the running image. It is `null` when that comparison is unknown.
   - `scan` is the cached security scan state, such as `complete`,

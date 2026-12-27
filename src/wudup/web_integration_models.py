@@ -43,6 +43,7 @@ class IntegrationUpdate(BaseModel):
     kind: str = ""
     breaking: bool = False
     security: IntegrationSecurity = "unknown"
+    release_stale: bool = False
     fixes: IntegrationSeverityCounts | None = None
     scan: str = "unknown"
     auto: bool = False

@@ -51,6 +51,8 @@ class ReleaseSecurityAssessment:
     reason: str = "No security urgency signal was found in the release notes."
     advisory_ids: list[str] = field(default_factory=list)
     lookup_truncated: bool = False
+    # At least one advisory request failed, whatever the outcome.
+    lookup_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,9 @@ class ReleaseNoteInfo:
     # GitHub could not be asked for the upstream notes, so ``body`` is only the
     # LinuxServer part and the cache should look again soon.
     upstream_lookup_failed: bool = False
+    # Set on a fresh result only, never cached: the changelog linked from the
+    # release could not be fetched, so ``body`` and the flags miss its text.
+    changelog_lookup_failed: bool = False
 
 
 @dataclass(frozen=True)

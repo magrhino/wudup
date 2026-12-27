@@ -25,6 +25,10 @@ from wudup.release_notes import (
     refresh_release_notes,
 )
 from wudup.web_discord import _status_line
+from wudup.web_notification_reasons import (
+    _notification_digest_reason,
+    _NotificationTarget,
+)
 from wudup.web_release_notification_state import notification_identity
 from wudup.wud_file import parse_wud_text
 
@@ -54,6 +58,8 @@ class FakeGitHub:
     def __init__(self, body: str = f"Breaking: new port. Fixes {GHSA}.") -> None:
         self.failures: dict[str, Exception] = {}
         self.calls = 0
+        self.changelog = ""
+        self.advisories: dict[str, dict[str, Any]] = {}
         self.releases: dict[str, dict[str, Any]] = {
             "acme/app/releases/tags/1.2.1": self.release("acme/app", "1.2.1", body),
             "linuxserver/docker-radarr/releases/tags/5.1.0-ls1": self.release(
@@ -73,13 +79,19 @@ class FakeGitHub:
             "body": body,
         }
 
+    def get_text(self, url: str) -> str:
+        for part, error in self.failures.items():
+            if part in url:
+                raise error
+        return self.changelog
+
     def get(self, url: str) -> object:
         self.calls += 1
         for part, error in self.failures.items():
             if part in url:
                 raise error
         if "advisories" in url:
-            return ADVISORY
+            return self.advisories.get(url.rsplit("/", 1)[-1].upper(), ADVISORY)
         return next(
             (value for part, value in self.releases.items() if url.endswith(part)),
             NOT_FOUND,
@@ -105,7 +117,9 @@ class FailedRefreshTests(unittest.TestCase):
             conn,
             parse_wud_text(f"{line}\n").targets,
             {},
-            client=GitHubClient(fetch_json=self.github.get),
+            client=GitHubClient(
+                fetch_json=self.github.get, fetch_text=self.github.get_text
+            ),
             now=f"2026-01-01T{time}+00:00",
             redact_error=lambda text: text.replace("s3cret", "[redacted]"),
         )
@@ -218,6 +232,47 @@ class FailedRefreshTests(unittest.TestCase):
             self.github.failures["advisories"] = TimeoutError("timed out")
             self.assert_kept(self.refresh(conn, "06:00:00"), good)
 
+    def test_capped_and_failed_advisory_lookup_keeps_verified_flag(self) -> None:
+        ids = " ".join(f"GHSA-aaaa-bbbb-ccc{n}" for n in range(5))
+        self.github = FakeGitHub(f"Breaking: new port. Fixes {ids}.")
+        with self.db() as conn:
+            good = self.refresh(conn, "00:00:00")
+            self.assertEqual(good.security.outcome, "verified_critical_high")
+            self.github.failures["advisories"] = TimeoutError("timed out")
+            self.assert_kept(self.refresh(conn, "06:00:00"), good)
+
+    def test_partly_failed_advisory_lookup_keeps_severity_and_key(self) -> None:
+        other = "GHSA-dddd-eeee-ffff"
+        self.github = FakeGitHub(f"Fixes {GHSA} and {other}.")
+        self.github.advisories[other.upper()] = {**ADVISORY, "ghsa_id": other, "severity": "high"}
+        with self.db() as conn:
+            good = self.refresh(conn, "00:00:00")
+            self.assertEqual(good.security.severity, "critical")
+            self.github.failures[GHSA.upper()] = TimeoutError("timed out")
+            self.assert_kept(self.refresh(conn, "06:00:00"), good)
+
+        # A result that was partial from the start is not marked out of date forever.
+        with self.db() as conn:
+            first = self.refresh(conn, "00:00:00")
+            self.assertEqual(first.security.severity, "high")
+            again = self.refresh(conn, "06:00:00")
+            self.assertEqual((again.error, self.key(again)), ("", self.key(first)))
+
+    def test_failed_changelog_fetch_keeps_its_flags(self) -> None:
+        self.github = FakeGitHub(
+            "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"
+        )
+        self.github.changelog = f"## 1.2.1\n\n- Breaking: new port. Fixes {GHSA}.\n"
+        with self.db() as conn:
+            good = self.refresh(conn, "00:00:00")
+            self.assertEqual(
+                (good.breaking, good.security.outcome), (True, "verified_critical_high")
+            )
+            self.github.failures["raw.githubusercontent.com"] = TimeoutError("timed out")
+            self.assert_kept(self.refresh(conn, "06:00:00"), good)
+            self.github.failures.clear()
+            self.assertEqual(self.refresh(conn, "06:15:00").error, "")
+
     def test_failed_lsio_upstream_lookup_keeps_full_notes(self) -> None:
         with self.db() as conn:
             good = self.refresh(conn, "00:00:00", LSIO_LINE)
@@ -246,6 +301,24 @@ class FailedRefreshTests(unittest.TestCase):
             "wudup.web_discord._redact_sensitive_text", lambda _settings, text: text
         ):
             self.assertIn("may be out of date", _status_line(settings, kept))
+
+    def test_digest_reason_marks_kept_notes(self) -> None:
+        self.github = FakeGitHub("Routine fixes.")
+        with self.db() as conn:
+            good = self.refresh(conn, "00:00:00")
+            self.github.failures[""] = TimeoutError("timed out")
+            kept = self.refresh(conn, "06:00:00")
+        [target] = parse_wud_text(f"{GITHUB_LINE}\n").targets
+        row = _NotificationTarget(target=target, service_key="web/app")
+        good_reason, kept_reason = (
+            _notification_digest_reason(
+                row, note, None, current_version="1.2.0", target_version="1.2.1"
+            )
+            for note in (good, kept)
+        )
+        self.assertEqual(good_reason[:2], ("routine", "patch_bump"))
+        self.assertEqual(kept_reason[:2], ("needs_review", "release_notes_stale"))
+        self.assertTrue(kept_reason[2].endswith("(notes may be out of date)"))
 
 
 if __name__ == "__main__":
