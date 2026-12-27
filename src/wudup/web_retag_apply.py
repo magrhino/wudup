@@ -25,6 +25,8 @@ from .compose_rewrite import (
 from .config import UpdaterConfig
 from .db import utc_timestamp
 from .docker_cli import DockerCli
+from .file_ops import OwnerConfig
+from .run_lock import RunLock, acquire_run_lock
 from .updater_lifecycle_health import (
     CONTAINER_SUMMARY_FORMAT,
     HEALTH_LOG_FORMAT,
@@ -128,6 +130,7 @@ def _run_retag_apply_job(
         started_at=utc_timestamp(),
     )
     run_id: int | None = None
+    run_lock: RunLock | None = None
     build: _RetagPlanBuild | None = None
     preflight = True
     successful_updates: tuple[_RetagPlanUpdate, ...] = ()
@@ -166,7 +169,13 @@ def _run_retag_apply_job(
             ),
         )
         preflight = False
-        run_id = web_retag_audit._insert_retag_audit_run(settings, build, status="running")
+        run_lock = acquire_run_lock(
+            settings.config.db_path,
+            OwnerConfig(settings.config.out_uid, settings.config.out_gid),
+        )
+        run_id = web_retag_audit._insert_retag_audit_run(
+            settings, build, status="running", run_lock=run_lock
+        )
         _apply_retag_updates(
             settings,
             build,
@@ -174,6 +183,8 @@ def _run_retag_apply_job(
             apply_condition,
             job_id,
             effective_config=effective_config,
+            record=web_retag_audit.RetagRunRecord(settings, run_id),
+            run_lock=run_lock,
         )
     except Exception as exc:  # noqa: BLE001 - the apply job records all failures.
         if isinstance(exc, _RetagApplyFailed):
@@ -192,6 +203,8 @@ def _run_retag_apply_job(
             )
             if audit_error:
                 error += f"; {audit_error}"
+        if run_lock is not None:
+            run_lock.release()
         web_job_registry._append_apply_job_progress(
             jobs,
             apply_condition,
@@ -210,6 +223,8 @@ def _run_retag_apply_job(
         return
 
     audit_error = _finish_retag_audit(settings, run_id, build, status="success")
+    if run_lock is not None:
+        run_lock.release()
     web_job_registry._append_apply_job_progress(
         jobs,
         apply_condition,
@@ -248,7 +263,7 @@ def _finish_retag_audit(
 ) -> str:
     """Finish the audit run and return any error, so the job still becomes terminal.
 
-    Nothing closes an unfinished audit run later, so a failed write gets one retry.
+    A run left unfinished is later closed as cut off, so a failed write gets one retry.
     """
     audit_error = ""
     for _attempt in range(2):
@@ -304,9 +319,13 @@ def _apply_retag_updates(
     job_id: str,
     *,
     effective_config: Callable[[WebSettings], UpdaterConfig],
+    record: web_retag_audit.RetagRunRecord,
+    run_lock: RunLock | None,
 ) -> tuple[_RetagPlanUpdate, ...]:
     env = settings.command_env
     runner = CommandRunner(env=env) if env is not None else CommandRunner()
+    if run_lock is not None:
+        runner.inherited_descriptors = (run_lock.descriptor,)
     compose = ComposeCli(runner=runner)
     docker = DockerCli(runner=runner)
     config = effective_config(settings)
@@ -338,6 +357,7 @@ def _apply_retag_updates(
             approved_source_hash=build.compose_hashes.get(
                 str(stack.directory / stack.file), ""
             ),
+            record=record,
         )
     return tuple(successful_updates)
 
@@ -355,6 +375,7 @@ def _apply_retag_stack(
     successful_updates: list[_RetagPlanUpdate],
     *,
     approved_source_hash: str,
+    record: web_retag_audit.RetagRunRecord,
 ) -> None:
     """Apply one stack, recording success only after persistence and cleanup."""
     services = _retag_stack_services(stack_updates, stack)
@@ -394,6 +415,7 @@ def _apply_retag_stack(
                 "after the plan was approved, so it was not rewritten. Preview "
                 "the retag again and apply the new plan"
             )
+        record.compose_backup(stack, backup)
         if stack_updates[0].digest_pin:
             applied = apply_compose_digest_pins(
                 compose_path,
@@ -451,6 +473,9 @@ def _apply_retag_stack(
             services=services,
         )
 
+        record.running_containers(
+            stack, services, docker, pausing=config.update_mode == "pause"
+        )
         services_recreated = True
         _recreate_retag_services(
             compose,
@@ -468,6 +493,7 @@ def _apply_retag_stack(
         if backup is not None:
             _delete_path(backup)
             backup = None
+        record.stack_finished(stack)
         successful_updates.extend(stack_updates)
     except Exception as exc:
         rollback_summary = ""

@@ -43,6 +43,7 @@ from . import (
     web_retag_targets,
     web_retags,
     web_rollback,
+    web_run_recovery,
     web_runs,
     web_scheduler,
     web_security,
@@ -93,6 +94,7 @@ def create_app(
     web_scheduler.initialize_auto_update_scheduler_state(app.state)
     web_wud_api.initialize_pending_observation_cache(active_settings)
     web_wud_api.startup_probe(active_settings)
+    web_run_recovery.recover_at_startup(active_settings)
     if not active_settings.dev_no_auth:
         app.state.web_setup_claim = web_auth._prepare_web_auth_state(
             active_settings

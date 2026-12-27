@@ -42,6 +42,7 @@ from .updater_lifecycle_health import (
 from .updater_lifecycle_health import (
     _updated_images as _updated_images,
 )
+from .updater_lifecycle_recovery import _LifecycleRecoveryMixin
 from .updater_lifecycle_recreate import _LifecycleRecreateMixin
 from .updater_lifecycle_rewrite import _LifecycleRewriteMixin
 from .updater_lifecycle_rollback import (
@@ -88,6 +89,7 @@ class StackLifecycleExecutor(
     _LifecycleRewriteMixin,
     _LifecycleRollbackMixin,
     _LifecycleRecreateMixin,
+    _LifecycleRecoveryMixin,
     _LifecycleHealthMixin,
     _UpdateScopeMixin,
     _LifecycleDigestMixin,
@@ -124,6 +126,7 @@ class StackLifecycleExecutor(
                 )
             raise
         self._discard_compose_backup(state, status)
+        self._finish_stack_record(stack)
         return status
 
     def _run_stack_update_steps(self, state: _StackUpdateState) -> StackStatus:
@@ -410,6 +413,10 @@ class StackLifecycleExecutor(
                 (running if state_values == {"running"} else stopped).append(service)
         except (CommandError, ValueError) as exc:
             return self._runtime_state_unverified(stack, matches, services, exc)
+
+        status = self._refuse_services_awaiting_restart(stack, matches, stopped)
+        if status is not None:
+            return status
 
         # History records services whose start failed as not running before
         # the update; the update starts them.

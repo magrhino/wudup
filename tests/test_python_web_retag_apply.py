@@ -32,15 +32,23 @@ from tests.web_test_helpers import (
 )
 
 from wudup import (
+    run_recovery,
     web_job_registry,
     web_retag_apply,
     web_retag_audit,
     web_retag_runtime,
 )
 from wudup import web_retags as web_retags_module
-from wudup.compose import ComposeDiscoveryError, ComposeStack, ServiceImage
+from wudup.command import CommandRunner
+from wudup.compose import (
+    ComposeCli,
+    ComposeDiscoveryError,
+    ComposeStack,
+    ServiceImage,
+)
 from wudup.db import open_db
 from wudup.digest_provenance import DigestTagProvenance
+from wudup.docker_cli import DockerCli
 from wudup.updater_digest_pin import digest_pin_update_from_values
 from wudup.web_models import RetagPlanResponse, WebApplyJob
 from wudup.web_retag_plans import RetagPlanBuild, RetagPlanUpdate
@@ -1357,3 +1365,76 @@ def test_retag_apply_unpauses_before_rollback_when_pause_mode_up_fails(
     unpause = call_index("compose -f docker-compose.yml unpause app")
     rollback_up = call_index(up_call, start=first_up + 1)
     assert pause < first_up < unpause < rollback_up
+
+
+def test_retag_cut_off_after_its_stop_is_recovered(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A finished retag keeps no record; one killed after its stop is recovered."""
+    fixture = _make_retag_fixture(
+        tmp_path,
+        env={
+            "WUD_WEB_MUTATIONS_ENABLED": "true",
+            "WUD_UPDATE_MODE": "stop",
+            "WUD_MAX_WAIT": "0",
+        },
+    )
+    (fixture.fake_root / "track-state").touch()
+    runtime = fixture.fake_root / "compose-runtime.tsv"
+    db_path = tmp_path / "state" / "wud.sqlite"
+    settings = fixture.client.app.state.web_settings
+    docker = DockerCli(runner=CommandRunner(env=settings.command_env))
+    metadata_at_up: list[str] = []
+    runtime_at_up: list[str] = []
+    real_up = ComposeCli.up
+
+    def up(compose: ComposeCli, *args: object, **kwargs: object) -> object:
+        # While the retag is alive, recovery must leave it alone.
+        run_recovery.recover_cut_off_runs(
+            db_path, docker=docker, log=web_retag_apply.LOGGER
+        )
+        with open_db(db_path) as conn:
+            run = conn.execute(
+                "SELECT * FROM update_runs WHERE mode = 'web-retag'"
+            ).fetchone()
+        assert run["finished_at"] is None
+        metadata_at_up.append(run["metadata_json"])
+        runtime_at_up.append(runtime.read_text(encoding="utf-8"))
+        return real_up(compose, *args, **kwargs)
+
+    monkeypatch.setattr(ComposeCli, "up", up)
+    headers = _csrf_headers(fixture.client)
+    plan = _create_retag_plan(fixture.client, headers)
+    response = _apply_retag_plan(fixture.client, headers, plan)
+    job = _wait_apply_job(fixture.client, response.json()["job_id"])
+
+    assert job["status"] == "success", job["error"]
+    assert "exited" in runtime_at_up[0]
+    with open_db(db_path) as conn:
+        finished = conn.execute(
+            "SELECT metadata_json FROM update_runs WHERE id = ?", (job["run_id"],)
+        ).fetchone()["metadata_json"]
+        assert "unfinished_stacks" not in finished
+        assert "run_lock" not in finished
+        # Put back what a kill at that point would have left behind.
+        conn.execute(
+            "UPDATE update_runs SET status = 'running', finished_at = NULL, "
+            "metadata_json = ? WHERE id = ?",
+            (metadata_at_up[0], job["run_id"]),
+        )
+        conn.commit()
+    runtime.write_text(runtime_at_up[0], encoding="utf-8")
+    (fixture.fake_root / "containers" / "cid-app.started-at").unlink()
+
+    run_recovery.recover_cut_off_runs(
+        db_path, docker=docker, log=web_retag_apply.LOGGER
+    )
+
+    assert "\tstart cid-app\n" in _fake_docker_calls(fixture.fake_root)
+    with open_db(db_path) as conn:
+        run = conn.execute(
+            "SELECT * FROM update_runs WHERE id = ?", (job["run_id"],)
+        ).fetchone()
+    assert run["status"] == "failure"
+    assert "stack/app" in json.loads(run["metadata_json"])["error"]

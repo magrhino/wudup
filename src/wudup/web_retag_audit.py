@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
+from . import run_recovery
+from .compose import ComposeStack
 from .db import (
     init_db,
     insert_update_event,
@@ -16,6 +21,8 @@ from .db import (
 )
 from .db_schema import EXPECTED_SCHEMA
 from .digest_provenance import DigestTagProvenance
+from .docker_cli import DockerCli
+from .run_lock import RunLock
 from .web_database import immediate_transaction as _immediate_transaction
 from .web_metadata import json_object as _json_object
 from .web_models import WebSettings
@@ -35,6 +42,8 @@ from .web_retag_plans import (
     retag_update_identity as _retag_update_identity,
 )
 
+LOGGER = logging.getLogger(__name__)
+
 # Every column, so a rollback restores whole rows as the schema grows.
 _KNOWN_IMAGE_COLUMNS = tuple(column[0] for column in EXPECTED_SCHEMA["known_images"])
 
@@ -46,6 +55,48 @@ class RetagKnownImageChange:
     service_key: str
     previous: tuple[object, ...] | None
     recorded: tuple[object, ...]
+
+
+@dataclass(frozen=True)
+class RetagRunRecord:
+    """Saves what a retag is about to change, for recovery if it is cut off."""
+
+    settings: WebSettings
+    run_id: int
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        config = self.settings.config
+        with open_db(config.db_path, owner_uid=config.out_uid) as conn:
+            yield conn
+
+    def compose_backup(self, stack: ComposeStack, backup: Path) -> None:
+        with self._connection() as conn:
+            run_recovery.record_compose_backup(conn, self.run_id, stack, backup)
+
+    def running_containers(
+        self,
+        stack: ComposeStack,
+        services: Sequence[str],
+        docker: DockerCli,
+        *,
+        pausing: bool,
+    ) -> None:
+        with self._connection() as conn:
+            run_recovery.record_running_containers(
+                conn, self.run_id, stack, services, docker, pausing=pausing
+            )
+
+    def stack_finished(self, stack: ComposeStack) -> None:
+        try:
+            with self._connection() as conn:
+                run_recovery.clear_stack(conn, self.run_id, stack)
+        except (OSError, sqlite3.Error) as exc:
+            # The retag itself worked, and finishing the run drops the record.
+            LOGGER.warning(
+                "retag run %s: could not update the run history after a stack "
+                "finished: %s", self.run_id, exc,
+            )
 
 
 def _record_successful_retag_known_images(
@@ -153,6 +204,7 @@ def _insert_retag_audit_run(
     build: _RetagPlanBuild,
     *,
     status: str,
+    run_lock: RunLock | None = None,
 ) -> int:
     with open_db(settings.config.db_path, owner_uid=settings.config.out_uid) as conn:
         init_db(conn)
@@ -162,7 +214,9 @@ def _insert_retag_audit_run(
             dry_run=False,
             mode="web-retag",
             wud_file=str(settings.config.wud_out_file),
-            metadata_json=_json_object(_retag_audit_metadata(build, status=status)),
+            metadata_json=run_recovery.run_metadata(
+                _json_object(_retag_audit_metadata(build, status=status)), run_lock
+            ),
         )
 
 

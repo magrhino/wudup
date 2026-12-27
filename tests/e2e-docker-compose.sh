@@ -332,6 +332,15 @@ if [[ "${1:-}" == "compose" && -n "${E2E_RETAG_AFTER_COMPOSE_PULL:-}" ]]; then
   done
 fi
 
+# Optionally kill the updater's container after its Compose stop and before its
+# Compose up, like a host crash or an expired stop timeout.
+if [[ "${1:-}" == "compose" && -n "${E2E_KILL_CONTAINER_ON_UP:-}" &&
+      " $* " == *" up "* && " $* " != *" --help "* ]]; then
+  "$docker_path" kill --signal KILL "$E2E_KILL_CONTAINER_ON_UP"
+  sleep 30
+  exit 1
+fi
+
 exec "$docker_path" "$@"
 EOF
   chmod +x "$DOCKER_WRAPPER_DIR/docker"
@@ -829,6 +838,62 @@ run_tag_update_rollback_e2e(){
     failure
 }
 
+run_killed_updater_recovery_e2e(){
+  local updater_name="wudup-e2e-killed-${GITHUB_RUN_ID:-local}-$$" rc status
+  local updater_args=(
+    -v /var/run/docker.sock:/var/run/docker.sock
+    -v "$STACK_DIR:$STACK_DIR"
+    -v "$OUT_VOLUME:/out"
+    -v "$LOG_VOLUME:/logs"
+    -e WUDUP_BANNER=false
+    -e WUD_DB_PATH=/logs/e2e-killed.sqlite
+    -e OUT_UID="$(id -u)"
+    -e OUT_GID="$(id -g)"
+  )
+  local updater_command=(
+    docker-update-from-wud
+    --base "$STACK_DIR"
+    --file /out/images.todo
+    --log-dir /logs
+    --mode stop
+    --max-wait 30
+    --yes
+    --no-color
+  )
+
+  reset_basic_stack
+  write_volume_file "$OUT_VOLUME" images.todo "$APP_IMAGE"
+  set +e
+  docker run --rm --name "$updater_name" \
+    "${updater_args[@]}" \
+    -v "$DOCKER_WRAPPER_DIR:/e2e-bin:ro" \
+    -e PATH=/e2e-bin:/app/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    -e E2E_KILL_CONTAINER_ON_UP="$updater_name" \
+    "$IMAGE" "${updater_command[@]}"
+  rc=$?
+  set -e
+  [[ "$rc" -eq 137 ]] || fail "expected the updater to be killed with exit 137, got $rc"
+  status="$(docker inspect -f '{{.State.Status}}' "$(compose ps -a -q app)")"
+  [[ "$status" == "exited" ]] || fail "expected the killed update to leave app stopped, got $status"
+  assert_volume_sqlite_scalar "$LOG_VOLUME" e2e-killed.sqlite \
+    "$LATEST_RUN_STATUS_QUERY" \
+    started
+
+  write_volume_file "$OUT_VOLUME" images.todo "$APP_IMAGE"
+  run docker run --rm "${updater_args[@]}" "$IMAGE" "${updater_command[@]}"
+
+  wait_for_container_version new
+  assert_volume_sqlite_scalar "$LOG_VOLUME" e2e-killed.sqlite \
+    "SELECT group_concat(status) FROM (SELECT status FROM update_runs ORDER BY id)" \
+    failure,success
+  assert_volume_sqlite_scalar "$LOG_VOLUME" e2e-killed.sqlite \
+    "SELECT instr(metadata_json, 'Started again after an update left it stopped') > 0 FROM update_runs ORDER BY id LIMIT 1" \
+    1
+  assert_volume_sqlite_scalar "$LOG_VOLUME" e2e-killed.sqlite \
+    "SELECT group_concat(status || ':' || status_reason) FROM (SELECT * FROM pending_updates ORDER BY id)" \
+    failed:run-abandoned,resolved:updated
+}
+
 main(){
   need_cmd docker
 
@@ -855,6 +920,7 @@ main(){
   run_updater_e2e
   run_digest_pin_e2e
   run_stack_recreate_label_e2e
+  run_killed_updater_recovery_e2e
   run_preflight_failure_e2e
   run_registry_retag_guard_e2e
   run_tag_update_rollback_e2e

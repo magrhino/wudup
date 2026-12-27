@@ -323,9 +323,11 @@ class UpdateFromWudTagUpdateTests(UpdateFromWudRunnerTestCase):
             for path in (self.fake_root / "manifests").glob("*.fail"):
                 path.unlink()
 
-        with mock.patch(
-            "wudup.updater_preflight.time.sleep", side_effect=throttle_ends,
-        ) as sleep:
+        # Replace only this module's clock: subprocess also calls time.sleep while
+        # it waits for a command that has a timeout.
+        with mock.patch("wudup.updater_preflight.time") as preflight_time:
+            sleep = preflight_time.sleep
+            sleep.side_effect = throttle_ends
             status, stdout, stderr = self.run_direct(allow_tag_updates=True)
 
         self.assertEqual(status, 0, stderr + stdout)

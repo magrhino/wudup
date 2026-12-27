@@ -15,6 +15,11 @@ from .updater_models import StackStatus, UpResult
 class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
     def _recreate_and_verify_stack(self, state: _StackUpdateState) -> StackStatus:
         stack = state.stack
+        recorded = self._record_running_containers(state)
+        if not recorded.ok:
+            return self._handle_compose_up_failure(
+                state, _StopResult(), recorded, prepared=False,
+            )
         if state.compose_backup is not None:
             # A rollback compares with these: restoring the Compose file only
             # brings the old image back where the file named a different one.
@@ -276,10 +281,9 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
     def _restart_services_stopped_for_update(self, state: _StackUpdateState) -> str:
         """Start services that stop mode stopped before a failed recreate.
 
-        This is the only recovery attempt: leaving them stopped would make the
-        next run treat them as intentionally stopped and never start them
-        again. If it fails, the run stays failed, the pending entry is kept,
-        and the operator gets the exact command to start them by hand.
+        This is the only attempt in this run. If it fails, the run stays
+        failed, the pending entry is kept, the operator gets the exact command
+        to start them by hand, and the next run tries again.
         """
         if self.options.mode != "stop":
             return ""

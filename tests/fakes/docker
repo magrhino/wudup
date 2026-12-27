@@ -281,6 +281,12 @@ service_cids(){
     if [[ "$include_all" -eq 1 && -f "$ROOT/stacks/$id/cids-all-$service.txt" ]]; then
       file="$ROOT/stacks/$id/cids-all-$service.txt"
     fi
+    if [[ "$include_all" -eq 0 && -f "$ROOT/track-state" ]] &&
+      awk -v project="$id" -v service="$service" 'BEGIN {FS="\t"}
+        $3 == project && $4 == service && $6 != "" && $6 != "running" && $6 != "paused" {found = 1}
+        END {exit !found}' "$ROOT/compose-runtime.tsv"; then
+      return 0
+    fi
     [[ -f "$file" ]] && cat "$file"
   else
     file="$ROOT/stacks/$id/cids.txt"
@@ -365,6 +371,81 @@ leave_created_containers(){
       mv "$runtime.tmp" "$runtime"
     fi
   done
+}
+
+# Compose service containers of a project: "cid<TAB>service<TAB>state" lines.
+project_containers(){
+  local project="$1" runtime="$ROOT/compose-runtime.tsv" row_project
+  local directory service state cid id
+  [[ -f "$runtime" ]] || return 0
+  while IFS=$'\t' read -r directory _ row_project service _ state; do
+    [[ -z "$project" || "$row_project" == "$project" ]] || continue
+    [[ -f "$directory/.fake-docker-id" ]] || continue
+    id="$(cat "$directory/.fake-docker-id")"
+    while IFS= read -r cid; do
+      printf '%s\t%s\t%s\n' "$cid" "$service" "${state:-running}"
+    done < <(service_cids "$id" "$service" 1)
+  done < "$runtime"
+}
+
+# With the track-state file, stop/start/up change what ps and inspect report.
+set_service_state(){
+  local id="$1" state="$2" runtime="$ROOT/compose-runtime.tsv" service cid now
+  shift 2
+  [[ -f "$ROOT/track-state" && -f "$runtime" ]] || return 0
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  for service in "$@"; do
+    [[ "$service" == -* ]] && continue
+    awk -v project="$id" -v service="$service" -v state="$state" 'BEGIN {FS=OFS="\t"}
+      $3 == project && $4 == service {print $1, $2, $3, $4, $5, state; next}
+      {print}' "$runtime" > "$runtime.tmp"
+    mv "$runtime.tmp" "$runtime"
+    while IFS= read -r cid; do
+      if [[ "$state" == "running" ]]; then
+        printf '%s.%05dZ\n' "${now%Z}" "$$" > "$ROOT/containers/$cid.started-at"
+      else
+        printf '%s\n' "$now" > "$ROOT/containers/$cid.finished-at"
+      fi
+    done < <(service_cids "$id" "$service" 1)
+  done
+}
+
+inspect_run_states(){
+  local target cid service state started finished
+  for target in "$@"; do
+    while IFS=$'\t' read -r cid service state; do
+      [[ "$cid" == "$target" ]] || continue
+      started="2026-01-01T00:00:00Z"
+      finished="0001-01-01T00:00:00Z"
+      [[ -f "$ROOT/containers/$cid.started-at" ]] && started="$(cat "$ROOT/containers/$cid.started-at")"
+      [[ -f "$ROOT/containers/$cid.finished-at" ]] && finished="$(cat "$ROOT/containers/$cid.finished-at")"
+      printf '{"Id":"%s","Service":"%s","Status":"%s","Running":%s,"StartedAt":"%s","FinishedAt":"%s"}\n' \
+        "$cid" "$service" "$state" "$([[ "$state" == running || "$state" == paused ]] && echo true || echo false)" \
+        "$started" "$finished"
+      break
+    done < <(project_containers "")
+  done
+}
+
+# Handles docker start and docker unpause, named by the first argument.
+start_cmd(){
+  local target="$2" cid service state directory project row_service
+  log_call "$1 $target"
+  if [[ -f "$ROOT/start_fail" ]]; then
+    cat "$ROOT/start_fail" >&2
+    return 1
+  fi
+  while IFS=$'\t' read -r directory _ project row_service _ state; do
+    while IFS=$'\t' read -r cid service _; do
+      [[ "$cid" == "$target" && "$service" == "$row_service" ]] || continue
+      cd "$directory"
+      set_service_state "$(stack_id)" running "$service"
+      printf '%s\n' "$target"
+      return 0
+    done < <(project_containers "$project")
+  done < "$ROOT/compose-runtime.tsv"
+  printf 'Error: No such container: %s\n' "$target" >&2
+  return 1
 }
 
 emit_failure_output(){
@@ -472,6 +553,7 @@ compose_cmd(){
         emit_failure_output "$id" stop
         return 18
       fi
+      set_service_state "$id" exited "$@"
       return 0
       ;;
     start)
@@ -479,6 +561,7 @@ compose_cmd(){
         emit_failure_output "$id" start
         return 25
       fi
+      set_service_state "$id" running "$@"
       return 0
       ;;
     down)
@@ -503,6 +586,12 @@ compose_cmd(){
           no_start=1
         fi
       done
+      # Mimic a SIGKILL of the whole updater between its stop and its up.
+      if [[ -f "$ROOT/kill-updater-on-up" ]]; then
+        rm "$ROOT/kill-updater-on-up"
+        kill -KILL "$PPID"
+        return 1
+      fi
       if [[ "$no_start" -eq 0 && -f "$ROOT/stacks/$id/up_start_fail" ]]; then
         leave_created_containers "$id" "$file" "$@"
         emit_failure_output "$id" up
@@ -516,6 +605,7 @@ compose_cmd(){
       if [[ "$no_start" -eq 1 ]]; then
         return 0
       fi
+      set_service_state "$id" running "$@"
       run_post_up_hook "$id" "$file" "$@"
       return 0
       ;;
@@ -524,6 +614,7 @@ compose_cmd(){
         emit_failure_output "$id" pause
         return 20
       fi
+      set_service_state "$id" paused "$@"
       return 0
       ;;
     unpause)
@@ -531,6 +622,7 @@ compose_cmd(){
         emit_failure_output "$id" unpause
         return 21
       fi
+      set_service_state "$id" running "$@"
       return 0
       ;;
     ps)
@@ -571,6 +663,11 @@ inspect_cmd(){
   fi
   target="${1:-}"
   log_call "inspect $target"
+
+  if [[ "$format" == *'.State.StartedAt'* ]]; then
+    inspect_run_states "$@"
+    return 0
+  fi
 
   if [[ "$format" == *'.NetworkSettings.Networks'* ]]; then
     local dns_file
@@ -710,7 +807,16 @@ ps_cmd(){
     include_all=1
     shift
   fi
-  if [[ "${1:-}" == "--format" ]]; then
+  if [[ "${1:-}" == "--no-trunc" ]]; then
+    local arg project=""
+    for arg in "$@"; do
+      case "$arg" in
+        label=com.docker.compose.project=*) project="${arg##*=}" ;;
+        *) ;;
+      esac
+    done
+    project_containers "$project" | cut -f1,2 | sort -u
+  elif [[ "${1:-}" == "--format" ]]; then
     local format="${2:-}" runtime_file=""
     if [[ "$include_all" -eq 1 && "$format" == *'{{.State}}'* && -f "$ROOT/ps_hang" ]]; then
       kill -STOP "$$"
@@ -791,6 +897,7 @@ main(){
     ps) ps_cmd "$@" ;;
     pull) pull_cmd "$@" ;;
     restart) restart_cmd "$@" ;;
+    start|unpause) start_cmd "$cmd" "$@" ;;
     *) return 1 ;;
   esac
 }
