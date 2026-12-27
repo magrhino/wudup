@@ -70,7 +70,7 @@ def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> 
             f"Could not load the upstream release notes for {info.upstream_repo} "
             "from GitHub. WUDup tries again after 15 minutes."
         )
-    if info.changelog_lookup == "failed" and _has_changelog(cached):
+    if info.changelog_lookup_failed and _has_changelog(cached):
         return (
             f"Could not load the changelog linked from the {info.upstream_repo} "
             "release. WUDup tries again after 15 minutes."
@@ -89,19 +89,22 @@ def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> 
     return ""
 
 
-def restore_removed_changelog(
+def keep_earlier_changelog(
     cached: ReleaseNoteInfo, info: ReleaseNoteInfo
 ) -> ReleaseNoteInfo:
-    """Return ``info`` with the cached changelog text when its file is gone for good.
+    """Return ``info`` with the cached changelog text unless it has its own.
 
+    The changelog may be gone, or the release edited so that it is no longer read.
     GitHub answered and still offers the same release, so the notes are not out of
     date, but dropping the text would silently clear its warnings. Release text edited
-    since then is added, and flags found in either count. Apply this before the
-    security assessment, so advisories are still checked against the full text."""
+    since then is added, and flags found in either count, so an outdated warning can
+    stay until the next release. Apply this before the security assessment, so
+    advisories are still checked against the full text."""
 
     if (
         cached.status != "ready"
-        or info.changelog_lookup != "gone"
+        or info.changelog_lookup_failed
+        or _has_changelog(info)
         or cached.release_tag != info.release_tag
         or not _has_changelog(cached)
         or not _same_release(cached, info)

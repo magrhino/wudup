@@ -76,7 +76,10 @@ GitHub token) and appends the section whose heading names the release version.
 Breaking-change and security detection then read those changes, the summary
 gains a `changelog` link, and full-verbosity notifications include the section.
 If the file cannot be loaded or has no heading for the version, the release
-notes keep the GitHub release text and WUDup logs why.
+notes keep the GitHub release text and WUDup logs why. Changelog text WUDup
+already loaded for the same release is kept, with its warnings, even if the file
+is later removed or the release is edited. An outdated warning can therefore stay
+until the next release or until the changelog section loads again.
 
 ## Security Evidence
 

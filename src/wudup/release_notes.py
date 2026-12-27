@@ -27,9 +27,9 @@ from .release_note_cache import (
 from .release_note_failures import (
     can_keep_notes,
     incomplete_refresh_error,
+    keep_earlier_changelog,
     keep_last_good_notes,
     refresh_error_message,
-    restore_removed_changelog,
 )
 from .release_note_installed import drop_installed_breaking_wording
 from .release_note_models import (
@@ -455,7 +455,7 @@ def _fetch_release_note(
         return info
     info = drop_installed_breaking_wording(context, info, client)
     if cached is not None:
-        info = restore_removed_changelog(cached, info)
+        info = keep_earlier_changelog(cached, info)
     security, advisory_links = assess_release_security(context, info, client)
     return replace(
         info,

@@ -374,6 +374,44 @@ class FailedRefreshTests(unittest.TestCase):
                 self.refresh(conn, "23:59:59")
                 self.assertEqual(self.github.calls, calls)
 
+    def test_release_edited_to_skip_its_changelog_keeps_the_warnings(self) -> None:
+        link = "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"
+        for name, edited_body in (
+            ("link removed", "Released."),
+            ("over 200 characters", f"{'Thanks to everyone. ' * 15}\n\n{link}"),
+        ):
+            with self.subTest(name), self.db() as conn:
+                self.github = FakeGitHub(link)
+                self.github.changelog = (
+                    f"## 1.2.1\n\n- Breaking: new port. Fixes {GHSA}.\n"
+                )
+                good = self.refresh(conn, "00:00:00")
+                self.assertEqual(
+                    (good.breaking, good.security.outcome),
+                    (True, "verified_critical_high"),
+                )
+                self.github.failures["raw.githubusercontent.com"] = ChangelogTooLargeError()
+                self.refresh(conn, "06:00:00")
+                release = self.github.releases["acme/app/releases/tags/1.2.1"]
+                release["body"] = edited_body
+                edited = self.refresh(conn, "12:00:00")
+                self.assertEqual(
+                    (edited.error, edited.breaking, edited.security, self.key(edited)),
+                    ("", True, good.security, self.key(good)),
+                )
+                self.assertIn(edited_body.split("\n\n")[0].strip(), edited.body)
+
+                # Once the changelog loads again, its current text decides.
+                self.github.failures.clear()
+                release["body"] = link
+                self.github.changelog = "## 1.2.1\n\n- Routine fixes.\n"
+                loaded = self.refresh(conn, "18:00:00")
+                self.assertEqual(
+                    (loaded.error, loaded.breaking, loaded.security.outcome),
+                    ("", False, "ordinary"),
+                )
+                self.assertNotIn("new port", loaded.body)
+
     def test_lasting_changelog_failures_are_told_apart(self) -> None:
         for code, lasting in ((302, True), (404, True), (403, False), (500, False)):
             error = urllib.error.HTTPError("https://x", code, "x", {}, io.BytesIO())
