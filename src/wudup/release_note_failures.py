@@ -89,22 +89,30 @@ def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> 
     return ""
 
 
-def keep_removed_changelog(
-    cached: ReleaseNoteInfo, info: ReleaseNoteInfo, timestamp: str
+def restore_removed_changelog(
+    cached: ReleaseNoteInfo, info: ReleaseNoteInfo
 ) -> ReleaseNoteInfo:
-    """Return ``cached`` when only its changelog has gone for good, else ``info``.
+    """Return ``info`` with the cached changelog text when its file is gone for good.
 
     GitHub answered and still offers the same release, so the notes are not out of
-    date. Dropping the changelog text would silently clear its warnings."""
+    date, but dropping the text would silently clear its warnings. Apply this before
+    the security assessment, so advisories are still checked against the full text."""
 
     if (
-        cached.status == "ready"
-        and info.changelog_lookup == "gone"
-        and _has_changelog(cached)
-        and _same_release(cached, info)
+        cached.status != "ready"
+        or info.changelog_lookup != "gone"
+        or cached.release_tag != info.release_tag
+        or not _has_changelog(cached)
+        or not _same_release(cached, info)
     ):
-        return replace(cached, refreshed_at=timestamp, error="")
-    return info
+        return info
+    return replace(
+        info,
+        body=cached.body,
+        breaking=cached.breaking,
+        breaking_reasons=cached.breaking_reasons,
+        links=[*info.links, *(link for link in cached.links if link.kind == "changelog")],
+    )
 
 
 def keep_last_good_notes(

@@ -28,8 +28,8 @@ from .release_note_failures import (
     can_keep_notes,
     incomplete_refresh_error,
     keep_last_good_notes,
-    keep_removed_changelog,
     refresh_error_message,
+    restore_removed_changelog,
 )
 from .release_note_installed import drop_installed_breaking_wording
 from .release_note_models import (
@@ -176,7 +176,7 @@ def refresh_release_notes(
             infos.append(cached)
             continue
         try:
-            info = _fetch_release_note(context, active_client, timestamp)
+            info = _fetch_release_note(context, active_client, timestamp, cached)
             error = incomplete_refresh_error(cached, info)
         except Exception as exc:  # noqa: BLE001 - surfaced as structured metadata.
             error = refresh_error_message(context, exc)
@@ -206,8 +206,6 @@ def refresh_release_notes(
                 timestamp,
                 security_unknown=legacy_metadata_cache,
             )
-        elif not legacy_metadata_cache:
-            info = keep_removed_changelog(cached, info, timestamp)
         _upsert_cache(conn, context, info, timestamp)
         infos.append(info)
     return infos
@@ -445,6 +443,7 @@ def _fetch_release_note(
     context: ReleaseNoteContext,
     client: GitHubClient,
     timestamp: str,
+    cached: ReleaseNoteInfo | None = None,
 ) -> ReleaseNoteInfo:
     if context.provider == "lsio":
         info = _fetch_lsio_release_note(context, client, timestamp)
@@ -455,6 +454,8 @@ def _fetch_release_note(
     if info.status != "ready":
         return info
     info = drop_installed_breaking_wording(context, info, client)
+    if cached is not None:
+        info = restore_removed_changelog(cached, info)
     security, advisory_links = assess_release_security(context, info, client)
     return replace(
         info,

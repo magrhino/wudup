@@ -13,7 +13,10 @@ from typing import Any
 
 from wudup import web_retags
 from wudup.db import init_db, open_db
-from wudup.release_note_changelog import ChangelogTooLargeError
+from wudup.release_note_changelog import (
+    ChangelogTooLargeError,
+    changelog_failure_is_lasting,
+)
 from wudup.release_note_models import ReleaseNoteInfo
 from wudup.release_note_providers import (
     GITHUB_TOKEN_REJECTED_MESSAGE,
@@ -302,6 +305,44 @@ class FailedRefreshTests(unittest.TestCase):
                 self.github.releases["acme/app/releases/tags/1.2.1"][
                     "html_url"
                 ] = good.links[0].url
+
+    def test_removed_changelog_text_is_still_checked_for_advisories(self) -> None:
+        self.github = FakeGitHub(
+            "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"
+        )
+        self.github.changelog = f"## 1.2.1\n\n- Fixes {GHSA}.\n"
+        self.github.advisories[GHSA.upper()] = NOT_FOUND
+        with self.db() as conn:
+            first = self.refresh(conn, "00:00:00")
+            self.assertEqual(first.security.reason_code, "advisory_unresolved")
+            self.github.failures["raw.githubusercontent.com"] = ChangelogTooLargeError()
+            self.github.advisories.clear()
+            verified = self.refresh(conn, "00:15:00")
+        self.assertEqual((verified.error, verified.body), ("", first.body))
+        self.assertEqual(verified.security.outcome, "verified_critical_high")
+
+    def test_removed_lsio_changelog_is_kept_only_for_the_same_upstream(self) -> None:
+        upstream = "Radarr/Radarr/releases/tags/v5.1.0"
+        self.github.releases[upstream]["body"] = (
+            "See the [changelog](https://github.com/Radarr/Radarr/blob/main/CHANGELOG.md)"
+        )
+        self.github.changelog = "## 5.1.0\n\n- Breaking: new port.\n"
+        with self.db() as conn:
+            good = self.refresh(conn, "00:00:00", LSIO_LINE)
+            self.assertTrue(good.breaking)
+            self.github.failures["raw.githubusercontent.com"] = ChangelogTooLargeError()
+            kept = self.refresh(conn, "06:00:00", LSIO_LINE)
+            self.assertEqual((kept.error, kept.breaking, kept.body), ("", True, good.body))
+            self.github.releases[upstream]["tag_name"] = "v5.1.0-moved"
+            moved = self.refresh(conn, "12:00:00", LSIO_LINE)
+            self.assertNotIn("new port", moved.body)
+
+    def test_lasting_changelog_failures_are_told_apart(self) -> None:
+        for code, lasting in ((302, True), (404, True), (403, False), (500, False)):
+            error = urllib.error.HTTPError("https://x", code, "x", {}, io.BytesIO())
+            self.addCleanup(error.close)
+            self.assertIs(changelog_failure_is_lasting(error), lasting, code)
+        self.assertFalse(changelog_failure_is_lasting(TimeoutError()))
 
     def test_failed_lsio_upstream_lookup_keeps_full_notes(self) -> None:
         with self.db() as conn:
