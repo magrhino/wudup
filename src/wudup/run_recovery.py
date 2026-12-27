@@ -81,10 +81,16 @@ def record_running_containers(
     """
     wanted = set(services)
     containers = [
-        {"service": state.service, "id": state.id, "started_at": state.started_at}
+        {
+            "service": state.service,
+            "id": state.id,
+            "started_at": state.started_at,
+            # Docker also calls a paused container running. Recreating it stops
+            # it, but a container the operator paused must not be unpaused.
+            "paused": state.status == "paused",
+        }
         for state in docker.compose_project_run_states(stack.project_name, wanted)
-        # Docker also calls a paused container running, but the run did not pause it.
-        if state.running and state.status != "paused"
+        if state.running
     ]
 
     def change(entry: dict[str, Any]) -> None:
@@ -395,8 +401,8 @@ class _StackResult:
     Compose command that would. ``held`` belongs to another unfinished run.
     """
 
-    waiting: list[dict[str, str]] = field(default_factory=list)
-    held: list[dict[str, str]] = field(default_factory=list)
+    waiting: list[dict[str, Any]] = field(default_factory=list)
+    held: list[dict[str, Any]] = field(default_factory=list)
     started: list[str] = field(default_factory=list)
     leftover: list[str] = field(default_factory=list)
     error: str = ""
@@ -406,7 +412,7 @@ class _StackResult:
 def _start_stack(
     conn: sqlite3.Connection, run: _Run, entry: Mapping[str, Any], docker: DockerCli
 ) -> _StackResult:
-    recorded: list[dict[str, str]] = entry["containers"]
+    recorded: list[dict[str, Any]] = entry["containers"]
     try:
         states = docker.compose_project_run_states(
             entry["project_name"],
@@ -422,7 +428,7 @@ def _start_stack(
     # anything, so a container seen stopped by another run is always listed.
     held = _held_by_unfinished_runs(conn, run.id, entry["project_name"])
     result = _StackResult()
-    to_start: list[tuple[dict[str, str], ContainerRunState]] = []
+    to_start: list[tuple[dict[str, Any], ContainerRunState]] = []
     for container in recorded:
         if container["service"] in held:
             # The other run may have recorded an older container, so keep this
@@ -479,7 +485,7 @@ def _held_by_unfinished_runs(
 
 
 def _stopped_by_run(
-    state: ContainerRunState, container: Mapping[str, str], entry: Mapping[str, Any]
+    state: ContainerRunState, container: Mapping[str, Any], entry: Mapping[str, Any]
 ) -> bool:
     """Return whether the recorded container is still as the run stopped it.
 
@@ -489,7 +495,7 @@ def _stopped_by_run(
     if state.started_at != container["started_at"]:
         return False
     if state.status == "paused":
-        return bool(entry.get("pausing"))
+        return bool(entry.get("pausing")) and not container.get("paused")
     if state.running or state.status not in {"exited", "dead"}:
         return False
     recorded_at = _parse_time(str(entry.get("recorded_at", "")))

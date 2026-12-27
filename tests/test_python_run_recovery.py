@@ -19,7 +19,7 @@ from tests.update_from_wud_helpers import UpdateFromWudRunnerTestCase
 
 from wudup import run_recovery, web_run_recovery
 from wudup.command import CommandError, CommandResult, CommandRunner
-from wudup.compose import ComposeCli
+from wudup.compose import ComposeCli, ComposeStack
 from wudup.db import init_db, insert_update_run, open_db
 from wudup.docker_cli import DockerCli
 from wudup.file_ops import OwnerConfig
@@ -411,14 +411,46 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
         self.assertEqual(self._state(), "running")
 
     def test_service_the_operator_paused_is_not_unpaused(self) -> None:
-        self._kill_update()
-        self._operator("start")
+        for paused_before_the_run in (True, False):
+            with self.subTest(paused_before_the_run=paused_before_the_run):
+                if paused_before_the_run:
+                    self._operator("pause")
+                self._record_app(pausing=paused_before_the_run)
+                if not paused_before_the_run:
+                    self._operator("pause")
+
+                self._start_webui(mutations=True)
+
+                self.assertNotIn("\tunpause cid-app\n", self.calls())
+                self.assertEqual(self._state(), "paused")
+                self._operator("unpause")
+
+    def test_paused_service_the_run_stopped_is_started(self) -> None:
         self._operator("pause")
+        self._record_app()
+        self._operator("stop")
 
         self._start_webui(mutations=True)
 
-        self.assertNotIn("\tunpause cid-app\n", self.calls())
-        self.assertEqual(self._state(), "paused")
+        self.assertIn(START_CALL, self.calls())
+        self.assertEqual(self._state(), "running")
+
+    def _record_app(self, *, pausing: bool = False) -> None:
+        """Leave a dead run that recorded the app service."""
+        stack = ComposeStack(
+            0, self.stack_dir, "docker-compose.yml", "app", (), (), project_name="app"
+        )
+        with (
+            mock.patch.dict(os.environ, self.env),
+            open_db(self.db_path) as conn,
+        ):
+            init_db(conn)
+            run_id = insert_update_run(
+                conn, mode="stop", metadata_json=json.dumps({"run_lock": "0" * 32})
+            )
+            run_recovery.record_running_containers(
+                conn, run_id, stack, ("app",), DockerCli(), pausing=pausing
+            )
 
     def test_dependencies_compose_can_recreate_are_recorded(self) -> None:
         services = {
