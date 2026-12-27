@@ -38,7 +38,9 @@ sends from preview/apply flows.
 If a scheduled send fails, WUDup keeps the notifications pending and waits
 before trying again: 2 minutes at first, doubling up to 1 hour, or longer when
 Discord asks for it. Repeated failures share one History entry that shows the
-reason, the number of failed attempts, and the next attempt. After you fix the
+reason, the number of failed attempts, and the next attempt. A failure that
+continues for more than a day starts a new entry and a new round of waits, so it
+stays visible in History. After you fix the
 webhook, send a test notification from Settings to resume scheduled sends on the
 next check. Manual sends and tests never wait.
 

@@ -425,7 +425,10 @@ def _scheduled_failure_streak(
         return None
     with open_db(db_path, owner_uid=settings.config.out_uid) as conn:
         init_db(conn)
-        return web_release_notification_backoff.current_failure_streak(conn)
+        return web_release_notification_backoff.current_failure_streak(
+            conn,
+            now=utc_timestamp(),
+        )
 
 
 def _defer_scheduled_sends(

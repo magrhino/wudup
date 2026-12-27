@@ -7,6 +7,7 @@ import logging
 import urllib.error
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
@@ -370,3 +371,23 @@ def test_delivery_failure_reason_is_plain_language(
     error: OSError, expected: str
 ) -> None:
     assert expected in discord_module._delivery_failure_reason(error)
+
+
+def test_failure_a_day_later_gets_a_visible_history_row(scenario: _Scenario) -> None:
+    scenario.error = _http_error(404)
+    scenario.poll(30)
+    old_run = scenario.runs()[0]
+    old_run["metadata"]["failure_streak"]["first_failed_at"] = (
+        datetime.now(UTC) - timedelta(days=1, minutes=1)
+    ).isoformat()
+    with open_db(scenario.root / "state" / "wud.sqlite") as conn, conn:
+        conn.execute(
+            "UPDATE update_runs SET metadata_json = ? WHERE id = ?",
+            (json.dumps(old_run["metadata"]), old_run["id"]),
+        )
+
+    scenario.poll(60)
+
+    first, second = scenario.runs()
+    assert first == old_run
+    assert second["metadata"]["failure_streak"]["failed_attempts"] > 1
