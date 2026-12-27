@@ -65,6 +65,44 @@ exclusions, audit records, and managed preferences are stored in SQLite at
 container or the WebUI will require setup again and previous history will be
 lost.
 
+### Database Backup, Restore, And Downgrade
+
+When a new WUDup version needs to upgrade the database format, it first saves a
+copy next to the database, such as `wudup.sqlite.schema-v14.bak`. The number is
+the old format. WUDup keeps the two newest copies with the same `0600`
+permissions as the database. If it cannot make the copy, for example because the
+disk is full, it does not upgrade the database and the WebUI does not start.
+
+These copies are made only before a format upgrade. For regular backups, stop
+the container and copy the whole `WEBUI_LOG_DIR` directory. Backups contain the
+same private data as the database, so protect them the same way.
+
+An older WUDup image cannot open a database that a newer image has upgraded. It
+stops with a message instead. Either use the newer image again, or go back to
+the older image with a backup:
+
+1. Run `docker compose stop wudup`.
+2. In `WEBUI_LOG_DIR`, move all database files into a new directory. This
+   includes any `-wal` and `-shm` files; an old one left next to a restored
+   database can damage it. You may need `sudo` for this step and the next.
+
+   ```bash
+   mkdir old-database && mv wudup.sqlite* old-database/
+   ```
+
+3. Copy the backup into place, keeping its owner and permissions:
+
+   ```bash
+   cp -p old-database/wudup.sqlite.schema-v14.bak wudup.sqlite
+   ```
+
+4. For a downgrade, set the older image tag in the Compose file.
+5. Run `docker compose up -d wudup`.
+
+Changes made after the backup, including run history and settings, are not in
+the restored database. The same steps recover from a damaged database; if the
+image stays the same, WUDup upgrades the restored copy again at startup.
+
 ## Pending Updates
 
 The WebUI derives pending updates from WUD's `/api/containers` metadata over

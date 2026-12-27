@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import logging
 import socket
+import sqlite3
 import sys
 from contextlib import ExitStack
 from typing import Any
@@ -12,6 +13,9 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI
 
+from .db_backup import RESTORE_STEPS, is_damaged_database_error, newest_backup
+from .db_errors import DatabaseError, DatabaseUpgradeError
+from .db_schema import SCHEMA_VERSION
 from .web_auth import _setup_url, weak_auth_token_warning
 from .web_models import WebSettings
 
@@ -62,6 +66,39 @@ def run_web_server(app: FastAPI, *, host: str, port: int) -> None:
         uvicorn.Server(uvicorn.Config(app, host=host, port=port)).run(
             sockets=listeners,
         )
+
+
+def startup_failure_message(settings: WebSettings, exc: Exception) -> str:
+    """Explain why the WebUI could not start and what the operator can do."""
+
+    if not isinstance(exc, (sqlite3.Error, DatabaseError)):
+        return (
+            "WUDup could not start because it could not prepare its files. "
+            "Check that the WUDup folders exist and are writable. "
+            f"(Reason: {exc})"
+        )
+    db_path = settings.config.db_path
+    if isinstance(exc, DatabaseUpgradeError):
+        return f"WUDup could not start. {exc}\nDatabase file: {db_path}"
+    if isinstance(exc, DatabaseError) or is_damaged_database_error(exc):
+        backup = newest_backup(db_path, max_version=SCHEMA_VERSION)
+        restore = (
+            f"restore the backup {backup.name} from the same folder"
+            if backup
+            else "restore your own copy of the database"
+        )
+        return (
+            "WUDup could not start because its database is damaged or is not a "
+            f"WUDup database. You can {restore}. {RESTORE_STEPS} Without a backup, "
+            "move those files away and start WUDup again to begin with an empty "
+            f"database; the login, settings, and history are lost. (Reason: {exc})\nDatabase file: {db_path}"
+        )
+    return (
+        "WUDup could not start because it could not open its database. Check that "
+        "the database folder is writable, its disk has free space, and no other "
+        f"program is using the database, then start WUDup again. (Reason: {exc})\n"
+        f"Database file: {db_path}"
+    )
 
 
 def print_web_startup_summary(

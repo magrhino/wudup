@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 
+from .db_backup import back_up_before_upgrade, newer_schema_error
+from .db_errors import DatabaseError
 from .digest_provenance import DIGEST_PROVENANCE_SQL_COLUMNS
 
 SCHEMA_VERSION = 15
@@ -449,10 +451,6 @@ _SECURITY_SCAN_CACHE_SCHEMA_V10_SQL += _SECURITY_SCAN_CACHE_INDEXES_SQL
 _SECURITY_SCAN_CACHE_SCHEMA_SQL = _SECURITY_SCAN_CACHE_SCHEMA_V10_SQL
 
 
-class DatabaseError(RuntimeError):
-    """Raised when the SQLite schema cannot be initialized safely."""
-
-
 def init_schema(conn: sqlite3.Connection) -> None:
     """Create or validate the current database schema."""
 
@@ -465,9 +463,13 @@ def init_schema(conn: sqlite3.Connection) -> None:
             version = _user_version(conn)
             expected_schema = _EXPECTED_SCHEMAS_BY_VERSION.get(version)
             if expected_schema is None:
-                raise DatabaseError(f"Unsupported database schema version: {version}")
+                raise newer_schema_error(
+                    conn, version, supported_version=SCHEMA_VERSION
+                )
 
             _validate_schema(conn, expected_schema=expected_schema)
+            if version < SCHEMA_VERSION:
+                back_up_before_upgrade(conn, version)
             _backfill_schema_migrations(conn, version)
         for target_version in range(version + 1, SCHEMA_VERSION + 1):
             with _migration_transaction(conn):
