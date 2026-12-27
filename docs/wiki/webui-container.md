@@ -72,6 +72,8 @@ copy next to the database, such as `wudup.sqlite.schema-v14.bak`. The number is
 the old format. WUDup keeps the two newest copies with the same `0600`
 permissions as the database. If it cannot make the copy, for example because the
 disk is full, it does not upgrade the database and the WebUI does not start.
+If the upgrade itself fails, WUDup undoes it, so the previous image can still
+open the database.
 
 These copies are made only before a format upgrade. For regular backups, stop
 the container and copy the whole `WEBUI_LOG_DIR` directory. Backups contain the
@@ -91,7 +93,7 @@ the older image with a backup:
    old="old-database-$(date +%Y%m%d-%H%M%S)" && mkdir "$old" && mv wudup.sqlite* "$old"/ && cp -p "$old"/wudup.sqlite.schema-v14.bak wudup.sqlite
    ```
 
-   Do not leave the old `-wal` or `-shm` files next to a restored database; they
+   Do not leave old `-wal`, `-shm`, or `-journal` files next to a restored database; they
    can damage it. If the command fails, fix the cause before you continue.
 3. For a downgrade, set the older image tag in the Compose file.
 4. Run `docker compose up -d wudup`.

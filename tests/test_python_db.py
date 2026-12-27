@@ -944,7 +944,7 @@ class DatabaseTests(unittest.TestCase):
                 conn.commit()
                 conn.fail_on = "idx_release_note_cache_identity_digest"
 
-                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                with self.assertRaisesRegex(DatabaseError, "locked"):
                     init_db(conn)
 
                 self.assertFalse(conn.in_transaction)
@@ -972,7 +972,7 @@ class DatabaseTests(unittest.TestCase):
             conn.execute("PRAGMA user_version = 5")
             conn.fail_on = "CREATE TABLE IF NOT EXISTS auto_update_schedule_runs"
 
-            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+            with self.assertRaisesRegex(DatabaseError, "locked"):
                 init_db(conn)
 
             version = conn.execute("PRAGMA user_version").fetchone()[0]

@@ -80,13 +80,21 @@ def startup_failure_message(settings: WebSettings, exc: Exception) -> str:
     db_path = settings.config.db_path
     if isinstance(exc, DatabaseUpgradeError):
         return f"WUDup could not start. {exc}\nDatabase file: {db_path}"
-    if isinstance(exc, DatabaseError) or is_damaged_database_error(exc):
+    damaged = is_damaged_database_error(exc)
+    if damaged or isinstance(exc, DatabaseError):
         backup = newest_backup(db_path, max_version=SCHEMA_VERSION)
         restore = (
             f"restore the backup {backup.name} from the same folder"
             if backup
             else "restore your own copy of the database"
         )
+        if not damaged:
+            return (
+                "WUDup could not start because its database does not have the "
+                "tables this version expects. Another program or an unreleased "
+                f"WUDup version may have changed it. You can {restore}. "
+                f"{RESTORE_STEPS} (Reason: {exc})\nDatabase file: {db_path}"
+            )
         return (
             "WUDup could not start because its database is damaged or is not a "
             f"WUDup database. You can {restore}. {RESTORE_STEPS} Without a backup, "

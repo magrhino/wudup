@@ -7,16 +7,17 @@ import os
 import re
 import sqlite3
 import stat
-from contextlib import closing, suppress
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
-from .db_errors import DatabaseUpgradeError
+from .db_errors import DatabaseError, DatabaseUpgradeError
 
 LOGGER = logging.getLogger(__name__)
 KEPT_BACKUPS = 2
 RESTORE_STEPS = (
-    "To restore, stop WUDup, move the database file and any -wal and -shm files "
-    "next to it away, then copy the backup to the database file name."
+    "To restore, stop WUDup, move the database file and any -wal, -shm, and "
+    "-journal files next to it away, then copy the backup to the database file name."
 )
 _SIDECAR_SUFFIXES = ("", "-wal", "-shm", "-journal")
 
@@ -76,7 +77,7 @@ def newer_schema_error(
     )
 
 
-def back_up_before_upgrade(conn: sqlite3.Connection, version: int) -> None:
+def back_up_before_upgrade(conn: sqlite3.Connection, version: int) -> Path | None:
     """Back up a database file, or stop the upgrade with a clear error.
 
     Call it under the write lock, before the first schema change.
@@ -84,9 +85,9 @@ def back_up_before_upgrade(conn: sqlite3.Connection, version: int) -> None:
 
     path = connection_path(conn)
     if path is None:
-        return
+        return None
     try:
-        back_up_database(path, version)
+        return back_up_database(path, version)
     except (OSError, sqlite3.Error) as exc:
         if is_damaged_database_error(exc):
             raise
@@ -96,6 +97,28 @@ def back_up_before_upgrade(conn: sqlite3.Connection, version: int) -> None:
             "The database was not changed. Check that the database folder is "
             "writable and its disk has free space, then start WUDup again. "
             f"(Reason: {reason or exc})"
+        ) from exc
+
+
+@contextmanager
+def explain_failed_upgrade(backup: Path | None) -> Iterator[None]:
+    """Turn a failed migration step into an error that says how to continue.
+
+    Use it inside the migration transaction, which then rolls every step back.
+    """
+
+    try:
+        yield
+    except (sqlite3.Error, DatabaseError) as exc:
+        if is_damaged_database_error(exc):
+            raise
+        saved = f" A backup from before the upgrade is in {backup.name}." if backup else ""
+        raise DatabaseUpgradeError(
+            "The database upgrade failed and was undone, so the database is still "
+            "at its previous version with its data unchanged. Go back to the "
+            f"previous WUDup image, which can still open it.{saved} If the reason "
+            "is a full or read-only disk, fix that and start this version again "
+            f"instead. (Reason: {exc})"
         ) from exc
 
 

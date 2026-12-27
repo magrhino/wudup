@@ -7,7 +7,11 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 
-from .db_backup import back_up_before_upgrade, newer_schema_error
+from .db_backup import (
+    back_up_before_upgrade,
+    explain_failed_upgrade,
+    newer_schema_error,
+)
 from .db_errors import DatabaseError
 from .digest_provenance import DIGEST_PROVENANCE_SQL_COLUMNS
 
@@ -468,14 +472,17 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 )
 
             _validate_schema(conn, expected_schema=expected_schema)
-            if version < SCHEMA_VERSION:
-                back_up_before_upgrade(conn, version)
-            _backfill_schema_migrations(conn, version)
+            if version == SCHEMA_VERSION:
+                _backfill_schema_migrations(conn, version)
+                return
+            backup = back_up_before_upgrade(conn, version)
             # One transaction for every step: an interrupted upgrade stays at the
             # version that was backed up, which its previous image can still open.
-            for target_version in range(version + 1, SCHEMA_VERSION + 1):
-                _MIGRATIONS_BY_TARGET_VERSION[target_version](conn)
-            _validate_schema(conn)
+            with explain_failed_upgrade(backup):
+                _backfill_schema_migrations(conn, version)
+                for target_version in range(version + 1, SCHEMA_VERSION + 1):
+                    _MIGRATIONS_BY_TARGET_VERSION[target_version](conn)
+                _validate_schema(conn)
         return
 
     if version != 0:

@@ -237,7 +237,7 @@ def test_interrupted_upgrades_keep_the_original_version_and_its_backup(
 
         with patch.dict(_MIGRATIONS_BY_TARGET_VERSION, {failing_step: stop}):
             with open_db(db_path) as conn, pytest.raises(
-                sqlite3.OperationalError, match="interrupted"
+                DatabaseError, match="interrupted"
             ):
                 init_db(conn)
         assert _version(db_path) == 12
@@ -352,3 +352,90 @@ def test_startup_reports_a_failed_backup(
     assert "could not back up its database, so it did not upgrade it" in stderr
     assert "free space" in stderr
     assert _version(db_path) == 14
+
+
+def _failing_step(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM web_settings")
+    raise sqlite3.IntegrityError("UNIQUE constraint failed")
+
+
+def _incomplete_step(conn: sqlite3.Connection) -> None:
+    # The step "succeeds", so only the final schema check can notice.
+    conn.execute("PRAGMA user_version = 15")
+
+
+@pytest.mark.parametrize(
+    ("step", "reason"),
+    [
+        (_failing_step, "UNIQUE constraint failed"),
+        (_incomplete_step, "Missing expected table: release_skips"),
+    ],
+)
+def test_startup_reports_a_failed_upgrade_and_keeps_the_old_database(
+    tmp_path: Path, monkeypatch, capsys, db_path: Path, step, reason: str
+) -> None:
+    _old_database(db_path)
+    with patch.dict(_MIGRATIONS_BY_TARGET_VERSION, {15: step}):
+        assert _start(tmp_path, monkeypatch, db_path) == 1
+
+    stderr = capsys.readouterr().err
+    assert "The database upgrade failed and was undone" in stderr
+    assert "Go back to the previous WUDup image" in stderr
+    assert f"A backup from before the upgrade is in {_backup(db_path).name}" in stderr
+    assert reason in stderr
+    assert "damaged" not in stderr
+    assert "empty database" not in stderr
+    assert "Traceback" not in stderr
+    assert _version(db_path) == 14
+    with closing(sqlite3.connect(db_path)) as conn:
+        assert _marker(conn) == "before upgrade"
+
+
+def test_failed_upgrade_without_a_backup_file_does_not_name_one() -> None:
+    with open_db(":memory:") as conn:
+        init_db(conn)
+        _downgrade_to_v14(conn)
+        with patch.dict(_MIGRATIONS_BY_TARGET_VERSION, {15: _failing_step}):
+            with pytest.raises(DatabaseError, match="failed and was undone") as caught:
+                init_db(conn)
+    assert "A backup" not in str(caught.value)
+
+
+def test_damage_found_during_an_upgrade_step_is_still_reported_as_damage(
+    tmp_path: Path, monkeypatch, capsys, db_path: Path
+) -> None:
+    def damaged_step(_conn: sqlite3.Connection) -> None:
+        raise db_backup.DamagedDatabaseError("bad page")
+
+    _old_database(db_path)
+    with patch.dict(_MIGRATIONS_BY_TARGET_VERSION, {15: damaged_step}):
+        assert _start(tmp_path, monkeypatch, db_path) == 1
+    assert "its database is damaged" in capsys.readouterr().err
+    assert _version(db_path) == 14
+
+
+@pytest.mark.parametrize("version", [14, SCHEMA_VERSION])
+def test_startup_with_unexpected_tables_is_not_reported_as_damage(
+    tmp_path: Path, monkeypatch, capsys, db_path: Path, version: int
+) -> None:
+    _old_database(db_path)
+    with open_db(db_path) as conn:
+        if version == SCHEMA_VERSION:
+            init_db(conn)
+        with conn:
+            conn.execute("DROP TABLE snoozes")
+
+    assert _start(tmp_path, monkeypatch, db_path) == 1
+
+    stderr = capsys.readouterr().err
+    assert "does not have the tables this version expects" in stderr
+    assert "Missing expected table: snoozes" in stderr
+    assert "damaged" not in stderr
+    assert "empty database" not in stderr
+    assert "upgrade failed" not in stderr
+    assert _version(db_path) == version
+
+
+def test_restore_steps_name_every_database_side_file() -> None:
+    for suffix in db_backup._SIDECAR_SUFFIXES:
+        assert suffix in db_backup.RESTORE_STEPS
