@@ -6,7 +6,8 @@
 # containers, but does not give it full control over the host Docker daemon.
 services:
   wud:
-    image: getwud/wud:latest
+    image: getwud/wud:9.11.0
+    restart: unless-stopped
     environment:
       # WUD 9 requires an administrator, including on private Docker networks.
       # WUD reads its password from the wud_api_password secret below.
@@ -25,6 +26,7 @@ services:
 
   wudup:
     image: ${WUDUP_IMAGE:-ghcr.io/magrhino/wudup:latest}
+    restart: unless-stopped
     depends_on:
       wud:
         condition: service_healthy

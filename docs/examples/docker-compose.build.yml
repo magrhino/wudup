@@ -1,7 +1,8 @@
 # This is only if you want to build the WUDup image yourself. You can also just use the pre-built image from GHCR, which is what the docker-compose.hardened.yml example does.
 services:
   wud:
-    image: getwud/wud:latest
+    image: getwud/wud:9.11.0
+    restart: unless-stopped
     environment:
       # WUD 9 requires an administrator, including on private Docker networks.
       # WUD reads its password from the wud_api_password secret below.

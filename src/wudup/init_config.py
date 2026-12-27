@@ -22,6 +22,7 @@ from .config import DEFAULT_TIMEZONE
 from .naming import CONFIG_DIR_NAME, DB_FILENAME, DISPLAY_NAME, TECHNICAL_NAME
 
 PROFILES = ("webui", "helper", "hardened")
+WEB_PROFILES = frozenset({"webui", "hardened"})
 WEB_EXPOSURES = ("loopback", "lan", "reverse-proxy")
 DEFAULT_WEB_PORT = "7417"
 DEFAULT_STACK_ROOT = "/srv/docker"
@@ -172,7 +173,7 @@ def answers_from_namespace(
     allowed_hosts = str(getattr(args, "allowed_hosts", "") or "")
     trusted_proxies = str(getattr(args, "trusted_proxies", "") or "")
 
-    if profile == "webui":
+    if profile in WEB_PROFILES:
         web_bind, public_origin, allowed_hosts, trusted_proxies = _resolve_web_values(
             web_exposure=web_exposure,
             web_bind=web_bind,
@@ -348,17 +349,16 @@ def _container_env_values(answers: InitAnswers) -> list[tuple[str, str]]:
         # WUDUP_ENV_FILE names it; --env-file alone just fills in ${VAR}.
         ("WUDUP_ENV_FILE", str(answers.config_file.absolute())),
         ("HOST_DOCKER_BASE", str(answers.stack_root)),
-        ("WEBUI_LOG_DIR", str(answers.log_dir)),
+        ("WEBUI_LOG_DIR", _bind_mount_source(answers.log_dir)),
         ("WUD_TIMEZONE", DEFAULT_TIMEZONE),
         ("OUT_UID", answers.uid or DEFAULT_UID_GID),
         ("OUT_GID", answers.gid or DEFAULT_UID_GID),
     ]
-    if answers.profile in {"webui", "hardened"}:
-        values.append(("WUD_API_BASE_URL", "http://wud:3000"))
-        values.append(("WUD_API_STARTUP_WAIT_SECONDS", "5"))
-    if answers.profile == "webui":
+    if answers.profile in WEB_PROFILES:
         values.extend(
             (
+                ("WUD_API_BASE_URL", "http://wud:3000"),
+                ("WUD_API_STARTUP_WAIT_SECONDS", "5"),
                 ("WEBUI_HTTP_BIND", answers.web_bind),
                 ("WUD_WEB_PORT", answers.web_port),
                 ("WUD_WEB_MUTATIONS_ENABLED", _bool_text(answers.enable_web_mutations)),
@@ -369,6 +369,18 @@ def _container_env_values(answers: InitAnswers) -> list[tuple[str, str]]:
             )
         )
     return values
+
+
+def _bind_mount_source(path: Path) -> str:
+    """Format a host path so Compose never reads it as a named volume.
+
+    ``Path`` drops a leading ``./``, and Compose treats a mount source as a path
+    only when it is absolute or starts with ``.`` or ``~``.
+    """
+    source = str(path)
+    if path.is_absolute() or source.startswith((".", "~")):
+        return source
+    return f"./{source}"
 
 
 def _compose_override_content(answers: InitAnswers) -> str:
