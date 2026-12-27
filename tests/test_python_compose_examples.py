@@ -84,6 +84,23 @@ class ComposeExampleEnvFileTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotIn("env_file", _load(name)["services"]["wud"])
 
+    def test_wud_image_is_pinned_to_the_tested_version(self) -> None:
+        for name in COMPOSE_EXAMPLES:
+            with self.subTest(name=name):
+                self.assertEqual(
+                    _load(name)["services"]["wud"]["image"], "getwud/wud:9.11.0"
+                )
+
+    def test_only_long_running_services_restart(self) -> None:
+        # Outside the WebUI examples, wudup runs the one-shot doctor command.
+        for name in COMPOSE_EXAMPLES:
+            for service, config in _load(name)["services"].items():
+                with self.subTest(name=name, service=service):
+                    one_shot = service == "wudup" and name not in WEBUI_ENVIRONMENT
+                    self.assertEqual(
+                        config.get("restart"), None if one_shot else "unless-stopped"
+                    )
+
     def test_webui_examples_keep_only_fixed_environment(self) -> None:
         for name, expected in WEBUI_ENVIRONMENT.items():
             with self.subTest(name=name):
