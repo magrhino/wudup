@@ -16,6 +16,7 @@ from . import (
     web_discord,
     web_notification_reasons,
     web_pending_sources,
+    web_release_notification_backoff,
     web_release_notification_state,
     web_wud_api,
     web_wud_refresh,
@@ -101,6 +102,10 @@ SCHEDULER_ACTOR_TYPE = "release-notification-scheduler"
 LOGGER = logging.getLogger(__name__)
 
 
+class ReleaseNotificationSendFailed(HTTPException):
+    """A send that was attempted, recorded in History, and failed."""
+
+
 @dataclass(frozen=True)
 class _NotificationSource:
     targets: tuple[_NotificationTarget, ...]
@@ -181,7 +186,7 @@ def poll_wud_api_release_notifications(
     delivery_mode = effective_release_notification_config(settings).delivery_mode
     verified_only = delivery_mode == RELEASE_NOTIFICATIONS_DELIVERY_MODE_ON_DEMAND
     try:
-        require_release_notification_sendable(settings)
+        webhook = require_release_notification_sendable(settings)
     except HTTPException as exc:
         if (
             exc.status_code in {403, 422}
@@ -210,6 +215,11 @@ def poll_wud_api_release_notifications(
     line_numbers = [target.line_no for target in source.parsed.targets]
     if not line_numbers:
         return None
+    if web_release_notification_backoff.scheduled_send_waiting(
+        settings.config.db_path,
+        webhook,
+    ):
+        return None
 
     payload = ReleaseNotificationSendRequest(
         line_numbers=line_numbers,
@@ -224,6 +234,15 @@ def poll_wud_api_release_notifications(
             pending_source=source,
             verified_only=verified_only,
         )
+    except ReleaseNotificationSendFailed as exc:
+        # Expected while Discord is failing, so no traceback. The detail is
+        # already redacted.
+        LOGGER.warning(
+            "%s. WUDup keeps the pending notifications and retries less often until "
+            "sending works; see History for the next attempt.",
+            exc.detail,
+        )
+        return None
     except HTTPException as exc:
         if exc.status_code == 422 and exc.detail == NO_RELEASE_NOTIFICATIONS_AVAILABLE_DETAIL:
             return None
@@ -283,14 +302,23 @@ def send_release_notifications(
     audit_run_id = 0
     sent_batch_count = 0
     sent_count = 0
+    scheduled = actor_type == SCHEDULER_ACTOR_TYPE
+    streak: web_release_notification_backoff.FailureStreak | None = None
     try:
         sent_items: list[ReleaseNotificationItem] = []
-        audit_run_id = _insert_release_notification_audit_start(
-            settings,
-            request,
-            payload,
-            response,
-            actor_type=actor_type,
+        if scheduled:
+            streak = _scheduled_failure_streak(settings, webhook)
+        # A retry reuses the streak's History row until something is delivered.
+        audit_run_id = (
+            streak.run_id
+            if streak is not None
+            else _insert_release_notification_audit_start(
+                settings,
+                request,
+                payload,
+                response,
+                actor_type=actor_type,
+            )
         )
         response = _reserve_release_notification_history(
             settings,
@@ -298,18 +326,19 @@ def send_release_notifications(
             audit_run_id,
         )
         if response.sendable_count <= 0:
-            _finish_release_notification_audit(
-                settings,
-                audit_run_id,
-                response,
-                request=request,
-                payload=payload,
-                status="failure",
-                sent_count=0,
-                sent_batch_count=0,
-                error=NO_RELEASE_NOTIFICATIONS_AVAILABLE_DETAIL,
-                actor_type=actor_type,
-            )
+            if streak is None:
+                _finish_release_notification_audit(
+                    settings,
+                    audit_run_id,
+                    response,
+                    request=request,
+                    payload=payload,
+                    status="failure",
+                    sent_count=0,
+                    sent_batch_count=0,
+                    error=NO_RELEASE_NOTIFICATIONS_AVAILABLE_DETAIL,
+                    actor_type=actor_type,
+                )
             raise HTTPException(
                 status_code=422,
                 detail=NO_RELEASE_NOTIFICATIONS_AVAILABLE_DETAIL,
@@ -320,6 +349,15 @@ def send_release_notifications(
             sent_count += int(batch.get("count") or 0)
             batch_items = list(batch.get("items") or [])
             sent_items.extend(batch_items)
+            if streak is not None:
+                streak = None
+                audit_run_id = _insert_release_notification_audit_start(
+                    settings,
+                    request,
+                    payload,
+                    response,
+                    actor_type=actor_type,
+                )
             _record_release_notification_history(
                 settings,
                 batch_items,
@@ -338,8 +376,12 @@ def send_release_notifications(
             sent_batch_count=sent_batch_count,
             actor_type=actor_type,
         )
+        web_release_notification_backoff.resume_scheduled_sends(settings.config.db_path)
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         detail = _safe_release_notification_exception_detail(settings, exc, webhook)
+        failure_streak = (
+            _defer_scheduled_sends(settings, webhook, streak, exc) if scheduled else None
+        )
         if audit_run_id:
             sent_keys = {item.notification_key for item in sent_items}
             remaining_items = [
@@ -364,12 +406,51 @@ def send_release_notifications(
                 sent_count=sent_count,
                 sent_batch_count=sent_batch_count,
                 actor_type=actor_type,
+                # A partial send keeps its own row, so a retry cannot hide it.
+                failure_streak=None if sent_count else failure_streak,
             )
-        raise HTTPException(
+        raise ReleaseNotificationSendFailed(
             status_code=500,
             detail=detail,
         ) from exc
     return response.model_copy(update={"sent": True, "audit_run_id": audit_run_id})
+
+
+def _scheduled_failure_streak(
+    settings: WebSettings,
+    webhook: str,
+) -> web_release_notification_backoff.FailureStreak | None:
+    db_path = settings.config.db_path
+    if web_release_notification_backoff.webhook_changed_since_failure(db_path, webhook):
+        return None
+    with open_db(db_path, owner_uid=settings.config.out_uid) as conn:
+        init_db(conn)
+        return web_release_notification_backoff.current_failure_streak(
+            conn,
+            now=utc_timestamp(),
+        )
+
+
+def _defer_scheduled_sends(
+    settings: WebSettings,
+    webhook: str,
+    streak: web_release_notification_backoff.FailureStreak | None,
+    exc: BaseException,
+) -> dict[str, object]:
+    delay = web_release_notification_backoff.retry_delay_seconds(
+        1 if streak is None else streak.failed_attempts + 1,
+        web_discord._retry_after_seconds(exc),
+    )
+    web_release_notification_backoff.defer_scheduled_sends(
+        settings.config.db_path,
+        webhook,
+        delay,
+    )
+    return web_release_notification_backoff.failure_streak_metadata(
+        streak,
+        now=utc_timestamp(),
+        delay=delay,
+    )
 
 
 def api_test_release_notification_webhook(
@@ -398,6 +479,7 @@ def api_test_release_notification_webhook(
             destination,
         )
         web_discord._post_discord_payload(webhook.value, web_discord._test_discord_payload())
+        web_release_notification_backoff.resume_scheduled_sends(settings.config.db_path)
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         detail = _safe_release_notification_test_exception_detail(
             settings,
@@ -903,7 +985,11 @@ def _safe_release_notification_exception_detail(
     exc: BaseException,
     webhook_url: str,
 ) -> str:
-    detail = _redact_sensitive_text(settings, str(exc), extra_secrets=(webhook_url,))
+    detail = _redact_sensitive_text(
+        settings,
+        web_discord._delivery_failure_reason(exc),
+        extra_secrets=(webhook_url,),
+    )
     detail = _redact_unknown_absolute_paths(detail)
     return f"could not send Discord release-note notifications: {detail}"
 
@@ -913,7 +999,11 @@ def _safe_release_notification_test_exception_detail(
     exc: BaseException,
     webhook_url: str,
 ) -> str:
-    detail = _redact_sensitive_text(settings, str(exc), extra_secrets=(webhook_url,))
+    detail = _redact_sensitive_text(
+        settings,
+        web_discord._delivery_failure_reason(exc),
+        extra_secrets=(webhook_url,),
+    )
     detail = _redact_unknown_absolute_paths(detail)
     return f"could not send Discord test webhook: {detail}"
 
@@ -1113,6 +1203,7 @@ def _finish_release_notification_audit(
     sent_batch_count: int,
     error: str = "",
     actor_type: str | None = None,
+    failure_streak: Mapping[str, object] | None = None,
 ) -> None:
     now = utc_timestamp()
     metadata = _release_notification_audit_metadata(
@@ -1126,6 +1217,9 @@ def _finish_release_notification_audit(
         error=error,
         actor_type=actor_type,
     )
+    if failure_streak is not None:
+        metadata["failure_streak"] = dict(failure_streak)
+    event_metadata = json_object({**metadata, "items": _audit_items(response.items)})
     with open_db(settings.config.db_path, owner_uid=settings.config.out_uid) as conn:
         init_db(conn)
         with conn:
@@ -1140,6 +1234,19 @@ def _finish_release_notification_audit(
                 """,
                 (now, status, json_object(metadata), run_id),
             )
+            if failure_streak is not None:
+                updated = conn.execute(
+                    """
+                    UPDATE update_events
+                    SET created_at = ?,
+                        status = ?,
+                        metadata_json = ?
+                    WHERE run_id = ?
+                    """,
+                    (now, status, event_metadata, run_id),
+                )
+                if updated.rowcount:
+                    return
             conn.execute(
                 """
                 INSERT INTO update_events (
@@ -1158,7 +1265,7 @@ def _finish_release_notification_audit(
                     run_id,
                     now,
                     status,
-                    json_object({**metadata, "items": _audit_items(response.items)}),
+                    event_metadata,
                 ),
             )
 
@@ -1174,6 +1281,7 @@ def _safe_finish_release_notification_audit_failure(
     sent_count: int,
     sent_batch_count: int,
     actor_type: str | None = None,
+    failure_streak: Mapping[str, object] | None = None,
 ) -> None:
     try:
         _finish_release_notification_audit(
@@ -1187,6 +1295,7 @@ def _safe_finish_release_notification_audit_failure(
             sent_batch_count=sent_batch_count,
             error=error,
             actor_type=actor_type,
+            failure_streak=failure_streak,
         )
     except (OSError, sqlite3.Error, DatabaseError):
         LOGGER.exception("failed to finalize Discord release-note notification audit")

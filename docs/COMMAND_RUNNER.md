@@ -130,6 +130,12 @@ runtime config model. It writes env files and optional Compose overrides that
 use the same variables documented in [Configuration](CONFIGURATION.md), refuses
 to overwrite existing files unless `--backup-existing` is set, and keeps
 `WUD_WEB_MUTATIONS_ENABLED=false` unless `--enable-web-mutations` is supplied.
+The `webui` and `hardened` profiles both accept that flag and the WebUI access
+options: `--web-exposure`, `--web-bind`, `--web-port`, `--public-origin`,
+`--allowed-hosts`, and `--trusted-proxies`. A relative `--log-dir` (default
+`./logs`) is relative to the Compose project directory, which is the folder
+holding the first `-f` file unless you set `--project-directory`.
+
 The `wudup` CLI runs outside the container and needs Python 3.11 or newer. The
 WebUI does not need it: [Start The WebUI](DEPLOYMENT.md#start-the-webui) uses
 the downloaded env example instead.

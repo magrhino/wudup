@@ -35,6 +35,15 @@ and release-note metadata; WUDup does not generate or summarize prose with AI.
 Use the delivery mode setting to choose API polling on detection or on-demand
 sends from preview/apply flows.
 
+If a scheduled send fails, WUDup keeps the notifications pending and waits
+before trying again: 2 minutes at first, doubling up to 1 hour, or longer when
+Discord asks for it. Repeated failures share one History entry that shows the
+reason, the number of failed attempts, and the next attempt. A failure that
+continues for more than a day starts a new entry and a new round of waits, so it
+stays visible in History. After you fix the
+webhook, send a test notification from Settings to resume scheduled sends on the
+next check. Manual sends and tests never wait.
+
 Release-note prioritization starts only after WUD reports an actionable update.
 It does not discover candidates independently or change WUD's watch behavior.
 Existing Docker Hub deployments should set
@@ -126,7 +135,8 @@ cannot be reached. If one advisory does prove exposure, the result
 remains verified and notes that additional lookup was incomplete.
 
 Verified Critical/High items are sent through the configured Discord webhook
-on the next scheduler cycle even when delivery mode is `on_demand`, and they
+on the next scheduler cycle (unless scheduled sends are waiting after a failure)
+even when delivery mode is `on_demand`, and they
 are ordered before ordinary release notifications in `on_detection` mode.
 Their stable history key includes the update identity, release, severity,
 advisory IDs, current version/digest, and target version/digest. A successful
