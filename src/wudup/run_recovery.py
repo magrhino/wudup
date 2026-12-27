@@ -361,7 +361,14 @@ def _start_stopped_services(
                 "tries again at its next start or update."
             )
             log.error(f"[{label}] {message}")
-            remaining.append({**entry, "containers": result.waiting})
+        if result.held:
+            names = _label(label, [item["service"] for item in result.held])
+            log.warning(
+                f"[{label}] Another update is still working on {names}, so it was "
+                "left alone. WUDup checks it again at its next start or update."
+            )
+        if result.waiting or result.held:
+            remaining.append({**entry, "containers": [*result.waiting, *result.held]})
     if remaining:
         run.metadata[_STACKS_KEY] = remaining
     elif run.metadata.pop(_STACKS_KEY, None) is None:
@@ -382,10 +389,14 @@ def _start_stopped_services(
 
 @dataclass
 class _StackResult:
-    """Containers still to start, services started, services with a leftover new
-    container, and the last error with the Compose command that would fix it."""
+    """What became of a stack's recorded containers.
+
+    ``waiting`` could not be started: ``error`` says why and ``action`` is the
+    Compose command that would. ``held`` belongs to another unfinished run.
+    """
 
     waiting: list[dict[str, str]] = field(default_factory=list)
+    held: list[dict[str, str]] = field(default_factory=list)
     started: list[str] = field(default_factory=list)
     leftover: list[str] = field(default_factory=list)
     error: str = ""
@@ -414,6 +425,9 @@ def _start_stack(
     to_start: list[tuple[dict[str, str], ContainerRunState]] = []
     for container in recorded:
         if container["service"] in held:
+            # The other run may have recorded an older container, so keep this
+            # record and look again once that run has ended.
+            result.held.append(container)
             continue
         current = [s for s in states if s.service == container["service"]]
         same = next((s for s in current if s.id == container["id"]), None)

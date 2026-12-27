@@ -389,9 +389,14 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
             [run["status"] for run in self._runs()], ["failure", "started"]
         )
         self.assertIn("unfinished_stacks", self._metadata(1))
+        self.assertIn("unfinished_stacks", self._metadata(0))
 
-        os.close(lock.descriptor)
-        lock.descriptor = -1
+        # The other run ends without this service, so the first record counts.
+        with open_db(self.db_path) as conn, conn:
+            conn.execute(
+                "UPDATE update_runs SET status = 'success', finished_at = started_at, "
+                "metadata_json = '{}' WHERE id = 2"
+            )
         self._start_webui(mutations=True)
         self.assertEqual(self._state(), "running")
 
