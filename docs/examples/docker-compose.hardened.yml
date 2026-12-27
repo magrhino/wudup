@@ -53,7 +53,7 @@ services:
       - no-new-privileges:true
 
   wud:
-    image: getwud/wud:latest
+    image: getwud/wud:9.11.0
     restart: unless-stopped
     networks:
       - wudup-app
