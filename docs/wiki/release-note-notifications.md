@@ -117,7 +117,9 @@ advisory independently proves exposure, capped, rate-limited, timed-out, or
 failed lookups become `Needs review`. `advisory_lookup_failed`,
 `advisory_unresolved`, and `security_backfill_failed` use the 15-minute cache
 interval; capped `advisory_lookup_truncated` results retain the normal six-hour
-successful-release interval. If one advisory does prove exposure, the result
+successful-release interval. LinuxServer notes whose upstream release could not
+be looked up also use the 15-minute interval, and stay in place while GitHub
+cannot be reached. If one advisory does prove exposure, the result
 remains verified and notes that additional lookup was incomplete.
 
 Verified Critical/High items are sent through the configured Discord webhook

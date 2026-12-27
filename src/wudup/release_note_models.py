@@ -75,6 +75,9 @@ class ReleaseNoteInfo:
     security: ReleaseSecurityAssessment = field(
         default_factory=ReleaseSecurityAssessment
     )
+    # GitHub could not be asked for the upstream notes, so ``body`` is only the
+    # LinuxServer part and the cache should look again soon.
+    upstream_lookup_failed: bool = False
 
 
 @dataclass(frozen=True)
