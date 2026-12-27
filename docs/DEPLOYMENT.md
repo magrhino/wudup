@@ -297,4 +297,5 @@ keeps working as it is. When you switch to the current examples:
   direct `WUD_API_AUTH_BASIC_PASSWORD`, or an `Authorization` header in
   `WUD_API_HEADERS_FILE`. WUDup refuses to start when those are combined with
   the example's basic-auth lines.
-- The secret needs WUD 9.3.0 or newer; the examples use `getwud/wud:latest`.
+- The examples pin `getwud/wud:9.11.0`, the WUD version tested with WUDup; the
+  password-file secret needs WUD 9.3.0 or newer.

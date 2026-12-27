@@ -21,6 +21,13 @@ from wudup.release_notes import ReleaseNoteInfo as ReleaseNoteData
 from wudup.web_models import WudApiStatus
 
 
+@pytest.fixture(autouse=True)
+def _forget_logged_source_label_errors():
+    release_notes_module._logged_source_label_errors.clear()
+    yield
+    release_notes_module._logged_source_label_errors.clear()
+
+
 def _release_client(tmp_path: Path, env: dict[str, str] | None = None):
     values = {
         "WUD_WEB_DEV_NO_AUTH": "true",
@@ -414,6 +421,117 @@ def test_release_notes_get_sanitizes_docker_inspect_stderr_in_log(
     assert "[REDACTED_PATH]" in caplog.text
     assert "[truncated]" in caplog.text
     assert "tail-marker" not in caplog.text
+
+
+class _LabelDocker:
+    """Docker fake whose image label results can change between polls."""
+
+    def __init__(self) -> None:
+        self.stderr: dict[str, str] = {}
+        self.labels: dict[str, str] = {}
+
+    def __call__(self, **_kwargs):
+        return self
+
+    def try_image_label(self, image: str, _label: str):
+        if image in self.labels:
+            return self.labels[image], None
+        result = CommandResult(
+            args=("docker", "image", "inspect", image),
+            cwd=None,
+            returncode=1,
+            stderr=self.stderr.get(
+                image, f"Error response from daemon: No such image: {image}"
+            ),
+        )
+        return "", CommandError(result)
+
+    def try_container_images(self):
+        return []
+
+
+@pytest.fixture
+def label_docker(monkeypatch) -> _LabelDocker:
+    docker = _LabelDocker()
+    monkeypatch.setattr(release_notes_module, "DockerCli", docker)
+    return docker
+
+
+def _poll(client) -> dict:
+    response = client.get("/api/v1/release-notes")
+    assert response.status_code == 200
+    return response.json()["items"][0]
+
+
+def test_release_notes_polls_ignore_unpulled_image_until_it_is_pulled(
+    tmp_path: Path,
+    label_docker: _LabelDocker,
+    caplog,
+) -> None:
+    image = f"example.invalid/acme/app:latest@sha256:{'d' * 64}"
+    client = _release_client(tmp_path)
+    (tmp_path / "state" / "images.todo").write_text(f"{image}\n", encoding="utf-8")
+
+    with caplog.at_level(logging.INFO, logger="wudup.web_release_notes"):
+        for _ in range(3):
+            assert _poll(client)["upstream_repo"] == ""
+        label_docker.labels["example.invalid/acme/app:latest"] = (
+            "https://github.com/acme/app"
+        )
+        item = _poll(client)
+
+    assert item["upstream_repo"] == "acme/app"
+    assert "Docker inspect failed" not in caplog.text
+
+
+def test_release_notes_polls_log_each_docker_failure_once_per_interval(
+    tmp_path: Path,
+    label_docker: _LabelDocker,
+    monkeypatch,
+    caplog,
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr(
+        release_notes_module, "time", SimpleNamespace(monotonic=lambda: now)
+    )
+    image = f"example.invalid/acme/app:latest@sha256:{'e' * 64}"
+    client = _release_client(tmp_path)
+    (tmp_path / "state" / "images.todo").write_text(f"{image}\n", encoding="utf-8")
+
+    def messages() -> list[str]:
+        return [
+            record.getMessage()
+            for record in caplog.records
+            if "Docker inspect failed" in record.getMessage()
+        ]
+
+    # The tagged candidate is only missing, so it must not hide the real failure.
+    label_docker.stderr[image] = "permission denied"
+    with caplog.at_level(logging.ERROR, logger="wudup.web_release_notes"):
+        for _ in range(3):
+            _poll(client)
+        assert len(messages()) == 1
+        assert "permission denied" in messages()[0]
+
+        label_docker.stderr[image] = "Cannot connect to the Docker daemon"
+        _poll(client)
+        _poll(client)
+        assert len(messages()) == 2
+        assert "Cannot connect to the Docker daemon" in messages()[1]
+
+        now += release_notes_module.SOURCE_LABEL_ERROR_LOG_INTERVAL_SECONDS
+        _poll(client)
+        assert len(messages()) == 3
+
+
+def test_source_label_error_log_memory_is_bounded() -> None:
+    limit = release_notes_module.SOURCE_LABEL_ERROR_LOG_LIMIT
+
+    for index in range(limit + 10):
+        assert release_notes_module.source_label_error_log_due(f"app-{index}", "x")
+
+    assert len(release_notes_module._logged_source_label_errors) == limit
+    assert not release_notes_module.source_label_error_log_due(f"app-{limit}", "x")
 
 
 def test_release_notes_refresh_requires_csrf(tmp_path: Path) -> None:
