@@ -13,6 +13,7 @@ from typing import Any
 
 from wudup import web_retags
 from wudup.db import init_db, open_db
+from wudup.release_note_changelog import ChangelogTooLargeError
 from wudup.release_note_models import ReleaseNoteInfo
 from wudup.release_note_providers import (
     GITHUB_TOKEN_REJECTED_MESSAGE,
@@ -272,6 +273,35 @@ class FailedRefreshTests(unittest.TestCase):
             self.assert_kept(self.refresh(conn, "06:00:00"), good)
             self.github.failures.clear()
             self.assertEqual(self.refresh(conn, "06:15:00").error, "")
+
+    def test_removed_changelog_keeps_flags_without_marking_them_stale(self) -> None:
+        self.github = FakeGitHub(
+            "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"
+        )
+        self.github.changelog = f"## 1.2.1\n\n- Breaking: new port. Fixes {GHSA}.\n"
+        gone = urllib.error.HTTPError("https://x", 404, "Not Found", {}, io.BytesIO())
+        self.addCleanup(gone.close)
+        for error in (gone, ChangelogTooLargeError("too large")):
+            with self.subTest(error=error), self.db() as conn:
+                self.github.failures.clear()
+                good = self.refresh(conn, "00:00:00")
+                self.assertTrue(good.breaking)
+                self.github.failures["raw.githubusercontent.com"] = error
+                kept = self.refresh(conn, "06:00:00")
+                self.assertEqual(
+                    (kept.error, kept.breaking, kept.body, kept.security, self.key(kept)),
+                    ("", True, good.body, good.security, self.key(good)),
+                )
+                calls = self.github.calls
+                self.refresh(conn, "11:59:59")
+                self.assertEqual(self.github.calls, calls)
+
+                # Another release never inherits the removed changelog's text.
+                self.github.releases["acme/app/releases/tags/1.2.1"]["html_url"] += "-new"
+                self.assertFalse(self.refresh(conn, "12:00:00").breaking)
+                self.github.releases["acme/app/releases/tags/1.2.1"][
+                    "html_url"
+                ] = good.links[0].url
 
     def test_failed_lsio_upstream_lookup_keeps_full_notes(self) -> None:
         with self.db() as conn:

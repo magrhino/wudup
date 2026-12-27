@@ -116,7 +116,7 @@ def _link_tag(info: ReleaseNoteInfo, kind: str) -> str:
 
 
 def _notes_text(client: GitHubClient, repo: str, release: Mapping[str, Any]) -> str:
-    body, _links, _failed = _release_body_with_changelog(
+    body, _links, _lookup = _release_body_with_changelog(
         client, repo, str(release.get("body") or ""), str(release.get("tag_name") or "")
     )
     return body

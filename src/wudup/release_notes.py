@@ -28,6 +28,7 @@ from .release_note_failures import (
     can_keep_notes,
     incomplete_refresh_error,
     keep_last_good_notes,
+    keep_removed_changelog,
     refresh_error_message,
 )
 from .release_note_installed import drop_installed_breaking_wording
@@ -205,6 +206,8 @@ def refresh_release_notes(
                 timestamp,
                 security_unknown=legacy_metadata_cache,
             )
+        elif not legacy_metadata_cache:
+            info = keep_removed_changelog(cached, info, timestamp)
         _upsert_cache(conn, context, info, timestamp)
         infos.append(info)
     return infos

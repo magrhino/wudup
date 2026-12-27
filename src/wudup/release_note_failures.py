@@ -70,9 +70,7 @@ def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> 
             f"Could not load the upstream release notes for {info.upstream_repo} "
             "from GitHub. WUDup tries again after 15 minutes."
         )
-    if info.changelog_lookup_failed and any(
-        link.kind == "changelog" for link in cached.links
-    ):
+    if info.changelog_lookup == "failed" and _has_changelog(cached):
         return (
             f"Could not load the changelog linked from the {info.upstream_repo} "
             "release. WUDup tries again after 15 minutes."
@@ -89,6 +87,24 @@ def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> 
             "WUDup tries again after 15 minutes."
         )
     return ""
+
+
+def keep_removed_changelog(
+    cached: ReleaseNoteInfo, info: ReleaseNoteInfo, timestamp: str
+) -> ReleaseNoteInfo:
+    """Return ``cached`` when only its changelog has gone for good, else ``info``.
+
+    GitHub answered and still offers the same release, so the notes are not out of
+    date. Dropping the changelog text would silently clear its warnings."""
+
+    if (
+        cached.status == "ready"
+        and info.changelog_lookup == "gone"
+        and _has_changelog(cached)
+        and _same_release(cached, info)
+    ):
+        return replace(cached, refreshed_at=timestamp, error="")
+    return info
 
 
 def keep_last_good_notes(
@@ -137,6 +153,10 @@ def _verified_security_lost(
     # advisories, which changes the notification key. Accept it only when the
     # cached one was partial too.
     return fresh.outcome != "verified_critical_high" or not cached.lookup_failed
+
+
+def _has_changelog(info: ReleaseNoteInfo) -> bool:
+    return any(link.kind == "changelog" for link in info.links)
 
 
 def _same_release(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> bool:

@@ -21,6 +21,7 @@ ReleaseNoteStatus = Literal[
     "not_found",
     "error",
 ]
+ChangelogLookup = Literal["ok", "failed", "gone"]
 ReleaseSecurityOutcome = Literal[
     "verified_critical_high",
     "needs_review",
@@ -83,9 +84,10 @@ class ReleaseNoteInfo:
     # GitHub could not be asked for the upstream notes, so ``body`` is only the
     # LinuxServer part and the cache should look again soon.
     upstream_lookup_failed: bool = False
-    # Set on a fresh result only, never cached: the changelog linked from the
-    # release could not be fetched, so ``body`` and the flags miss its text.
-    changelog_lookup_failed: bool = False
+    # Set on a fresh result only, never cached. Unless "ok", ``body`` and the flags
+    # miss the text of the changelog linked from the release: "failed" may work
+    # later, "gone" will not.
+    changelog_lookup: ChangelogLookup = "ok"
 
 
 @dataclass(frozen=True)
