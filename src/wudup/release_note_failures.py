@@ -95,8 +95,9 @@ def restore_removed_changelog(
     """Return ``info`` with the cached changelog text when its file is gone for good.
 
     GitHub answered and still offers the same release, so the notes are not out of
-    date, but dropping the text would silently clear its warnings. Apply this before
-    the security assessment, so advisories are still checked against the full text."""
+    date, but dropping the text would silently clear its warnings. Release text edited
+    since then is added, and flags found in either count. Apply this before the
+    security assessment, so advisories are still checked against the full text."""
 
     if (
         cached.status != "ready"
@@ -106,11 +107,16 @@ def restore_removed_changelog(
         or not _same_release(cached, info)
     ):
         return info
+    # By paragraph, because LinuxServer notes have the changelog in the middle.
+    new_text = [
+        part for part in info.body.split("\n\n") if part.strip() not in cached.body
+    ]
+    reasons = list(dict.fromkeys([*info.breaking_reasons, *cached.breaking_reasons]))
     return replace(
         info,
-        body=cached.body,
-        breaking=cached.breaking,
-        breaking_reasons=cached.breaking_reasons,
+        body="\n\n".join([*new_text, cached.body]),
+        breaking=bool(reasons),
+        breaking_reasons=reasons,
         links=[*info.links, *(link for link in cached.links if link.kind == "changelog")],
     )
 

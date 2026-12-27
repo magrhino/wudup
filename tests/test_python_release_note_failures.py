@@ -337,6 +337,43 @@ class FailedRefreshTests(unittest.TestCase):
             moved = self.refresh(conn, "12:00:00", LSIO_LINE)
             self.assertNotIn("new port", moved.body)
 
+    def test_release_text_edited_after_its_changelog_is_removed_counts(self) -> None:
+        link = "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"
+        for name, section, edit, breaking, outcome in (
+            ("breaking", f"Fixes {GHSA}.", "Breaking: new port.", True, None),
+            ("security", "Breaking: new port.", f"Fixes {GHSA}.", True, None),
+            ("neutral", "Routine fixes.", "Thanks to everyone.", False, "ordinary"),
+        ):
+            with self.subTest(name), self.db() as conn:
+                self.github = FakeGitHub(link)
+                self.github.changelog = f"## 1.2.1\n\n- {section}\n"
+                good = self.refresh(conn, "00:00:00")
+                self.github.failures["raw.githubusercontent.com"] = ChangelogTooLargeError()
+
+                unchanged = self.refresh(conn, "06:00:00")
+                self.assertEqual(
+                    (unchanged.body, unchanged.breaking, self.key(unchanged)),
+                    (good.body, good.breaking, self.key(good)),
+                )
+
+                release = self.github.releases["acme/app/releases/tags/1.2.1"]
+                release["body"] = f"{edit}\n\n{link}"
+                edited = self.refresh(conn, "12:00:00")
+                self.assertEqual((edited.error, edited.breaking), ("", breaking))
+                self.assertEqual(
+                    edited.security.outcome, outcome or "verified_critical_high"
+                )
+                self.assertEqual(edited.body.count(edit), 1)
+                self.assertIn(section, edited.body)
+
+                # The added text is kept once, however often the notes are refreshed.
+                again = self.refresh(conn, "18:00:00")
+                self.assertEqual(again.body, edited.body)
+                self.assertEqual(self.key(again), self.key(edited))
+                calls = self.github.calls
+                self.refresh(conn, "23:59:59")
+                self.assertEqual(self.github.calls, calls)
+
     def test_lasting_changelog_failures_are_told_apart(self) -> None:
         for code, lasting in ((302, True), (404, True), (403, False), (500, False)):
             error = urllib.error.HTTPError("https://x", code, "x", {}, io.BytesIO())
