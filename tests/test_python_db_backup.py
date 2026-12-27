@@ -439,3 +439,21 @@ def test_startup_with_unexpected_tables_is_not_reported_as_damage(
 def test_restore_steps_name_every_database_side_file() -> None:
     for suffix in db_backup._SIDECAR_SUFFIXES:
         assert suffix in db_backup.RESTORE_STEPS
+
+
+class _FullDiskOnCommitConnection(sqlite3.Connection):
+    def commit(self) -> None:
+        if self.in_transaction:
+            raise sqlite3.OperationalError("database or disk is full")
+        super().commit()
+
+
+def test_failed_commit_is_reported_as_a_failed_upgrade(db_path: Path) -> None:
+    _old_database(db_path)
+    with closing(sqlite3.connect(db_path, factory=_FullDiskOnCommitConnection)) as conn:
+        with pytest.raises(DatabaseError, match="failed and was undone") as caught:
+            init_db(conn)
+        assert not conn.in_transaction
+    assert _backup(db_path).name in str(caught.value)
+    assert "disk is full" in str(caught.value)
+    assert _version(db_path) == 14

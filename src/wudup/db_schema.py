@@ -483,6 +483,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 for target_version in range(version + 1, SCHEMA_VERSION + 1):
                     _MIGRATIONS_BY_TARGET_VERSION[target_version](conn)
                 _validate_schema(conn)
+                # Commit here so a full disk at this point is explained too.
+                conn.commit()
         return
 
     if version != 0:
