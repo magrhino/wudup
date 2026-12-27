@@ -136,7 +136,7 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
         )
         error = self._metadata()["error"]
         self.assertIn("WUDup stopped before this update finished", error)
-        self.assertIn("Started again after the cut-off update: app/app.", error)
+        self.assertIn("Started again after an update left it stopped: app/app.", error)
         for index in (0, 1):
             self.assertNotIn("unfinished_stacks", self._metadata(index))
             self.assertNotIn("run_lock", self._metadata(index))
@@ -324,6 +324,202 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
         self.assertIn("so none was stopped", stdout + stderr)
         self.assertNotIn(" stop app", self.calls())
         self.assertEqual(self._state(), "running")
+
+    # --- failed updates that could not bring a service back ----------------
+
+    def _fail_update_and_restart(self, *args: str) -> str:
+        """Let the recreate and the restart after it both fail."""
+        failures = [
+            self.fake_root / "stacks" / "app" / name for name in ("up_fail", "start_fail")
+        ]
+        for failure in failures:
+            failure.touch()
+        result = self.run_python("--yes", *args)
+        for failure in failures:
+            failure.unlink()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self._state(), "exited")
+        self.assertEqual(self._runs()[-1]["status"], "failure")
+        (self.fake_root / "calls.log").write_text("", encoding="utf-8")
+        return result.stdout + result.stderr
+
+    def test_rerun_after_a_double_failure_starts_and_updates_the_service(self) -> None:
+        output = self._fail_update_and_restart()
+        self.assertIn("Service(s) app are still down after the failed update", output)
+        (entry,) = self._metadata()["unfinished_stacks"]
+        self.assertEqual([item["service"] for item in entry["containers"]], ["app"])
+
+        result = self.run_python("--yes")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(START_CALL, self.calls())
+        self.assertNotIn("--no-start", self.calls())
+        self.assertNotIn("will remain stopped", result.stdout)
+        self.assertEqual(self._state(), "running")
+        for index in (0, 1):
+            self.assertNotIn("unfinished_stacks", self._metadata(index))
+
+    def test_double_failure_of_a_tag_update_keeps_the_record(self) -> None:
+        self._pending_tag_update()
+        self._fail_update_and_restart("--allow-tag-updates")
+        (entry,) = self._metadata()["unfinished_stacks"]
+        self.assertNotIn("compose_backup", entry)
+
+        self._start_webui(mutations=True)
+
+        self.assertEqual(self._state(), "running")
+
+    def test_repeated_failures_after_a_double_failure_can_be_ended(self) -> None:
+        self._fail_update_and_restart()
+        start_fail = self.fake_root / "start_fail"
+        start_fail.write_text("port is already allocated\n", encoding="utf-8")
+        first = self._metadata()
+
+        for _attempt in range(2):
+            refused = self.run_python("--yes")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("could not start them again", refused.stdout + refused.stderr)
+            self.assertIn("docker compose rm", refused.stdout + refused.stderr)
+            self.assertEqual(self.wud_file.read_text(encoding="utf-8"), WUD_LINE)
+            self.assertEqual(self._metadata(), first)
+            self.assertNotIn("unfinished_stacks", self._metadata(-1))
+
+        # The operator removes the container to keep the service stopped.
+        cids = self.fake_root / "stacks" / "app" / "cids-app.txt"
+        cids.unlink()
+        runtime = self.fake_root / "compose-runtime.tsv"
+        row = runtime.read_text(encoding="utf-8")
+        runtime.write_text("", encoding="utf-8")
+        removed = self.run_python("--yes")
+        self.assertIn(
+            "up --no-start for a service you keep stopped",
+            removed.stdout + removed.stderr,
+        )
+        self.assertNotIn("unfinished_stacks", self._metadata())
+
+        cids.write_text("cid-new\n", encoding="utf-8")
+        (self.fake_root / "containers" / "cid-new.image-id").write_text(
+            "new\n", encoding="utf-8"
+        )
+        runtime.write_text(row.replace("exited", "created"), encoding="utf-8")
+        start_fail.unlink()
+        kept = self.run_python("--yes")
+
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertIn("will remain stopped", kept.stdout)
+        self.assertEqual(self._state(), "created")
+
+    def test_service_stopped_on_purpose_after_a_double_failure_stays_stopped(
+        self,
+    ) -> None:
+        self._fail_update_and_restart()
+        self._operator("start")
+        self._operator("stop")
+
+        result = self.run_python("--yes")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self._state(), "exited")
+        self.assertNotIn(START_CALL, self.calls())
+        self.assertNotIn("unfinished_stacks", self._metadata())
+
+    def test_service_already_stopped_is_not_recorded_by_a_failed_update(self) -> None:
+        self._operator("stop")
+        self._fail_update_and_restart()
+
+        self.assertNotIn("unfinished_stacks", self._metadata())
+
+    def test_failed_update_whose_service_runs_again_leaves_no_record(self) -> None:
+        up_fail = self.fake_root / "stacks" / "app" / "up_fail"
+        up_fail.touch()
+
+        for mode in ("stop", "live"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_python("--yes", "--mode", mode).returncode, 1)
+                self.assertEqual(self._state(), "running")
+                self.assertNotIn("unfinished_stacks", self._metadata(-1))
+
+    def test_record_is_kept_when_docker_cannot_be_asked_after_a_failure(self) -> None:
+        with mock.patch.object(
+            run_recovery, "_container_to_start", side_effect=ValueError("bad output")
+        ):
+            (self.fake_root / "stacks" / "app" / "up_fail").touch()
+            (self.fake_root / "stacks" / "app" / "start_fail").touch()
+            status, stdout, stderr = self.run_direct()
+
+        self.assertEqual(status, 1)
+        self.assertIn("Could not check which services are running", stdout + stderr)
+        self._start_webui(mutations=True)
+        self.assertEqual(self._state(), "running")
+
+    # --- recreating services after excluding a tag -------------------------
+
+    def _exclude_tag(self) -> tuple[str, ...]:
+        self._pending_tag_update()
+        return ("--exclude-tag-lines", "1", "--recreate-excluded-services")
+
+    def test_killed_exclusion_recreate_is_recovered(self) -> None:
+        self._kill_update(*self._exclude_tag(), state="running")
+        self._operator("stop")  # Compose stops the old container during up.
+
+        self._start_webui(mutations=True)
+
+        self.assertIn(START_CALL, self.calls())
+        self.assertEqual(self._state(), "running")
+        self.assertNotIn("unfinished_stacks", self._metadata())
+
+    def test_exclusion_recreate_leaves_a_stopped_service_stopped(self) -> None:
+        self._operator("stop")
+        self._kill_update(*self._exclude_tag())
+
+        self.assertNotIn("unfinished_stacks", self._metadata())
+        self._start_webui(mutations=True)
+
+        self.assertEqual(self._state(), "exited")
+        self.assertNotIn(START_CALL, self.calls())
+
+    def test_finished_exclusion_recreate_leaves_no_record(self) -> None:
+        result = self.run_python("--yes", *self._exclude_tag())
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(" up -d ", self.calls())
+        self.assertNotIn("unfinished_stacks", self._metadata())
+
+    def test_exclusion_recreate_changes_nothing_when_it_cannot_be_recorded(self) -> None:
+        self._pending_tag_update()
+        with mock.patch.object(
+            run_recovery, "record_running_containers", side_effect=ValueError("bad output")
+        ):
+            status, stdout, stderr = self.run_direct(
+                exclude_tag_lines="1", recreate_excluded_services=True
+            )
+
+        self.assertEqual(status, 1)
+        self.assertIn("so none was stopped", stdout + stderr)
+        self.assertNotIn(" up -d ", self.calls())
+
+    def test_failed_exclusion_recreate_is_not_adopted_by_the_same_run(self) -> None:
+        """An update of the same stack must not take the service for stopped."""
+        self.make_stack(
+            "duo", [("one", "repo/one:1.0", "cid-one"), ("two", "repo/two:latest", "cid-two")]
+        )
+        for image in ("repo/one:1.0", "repo/two:latest"):
+            self.set_image_state(image, "old", "sha256:old")
+        self.set_image_after_pull("repo/two:latest", "new", "sha256:new")
+        self.wud_file.write_text("repo/one:1.0 tag=2.0\nrepo/two:latest\n", encoding="utf-8")
+        real_up = ComposeCli.up
+
+        def up(compose: ComposeCli, *args: Any, **kwargs: Any) -> Any:
+            if args[2] != ("one",):
+                return real_up(compose, *args, **kwargs)
+            compose.stop(*args[:3])
+            raise CommandError(CommandResult(("docker",), 1, "", "port in use"))
+
+        with mock.patch.object(ComposeCli, "up", up):
+            self.run_direct(exclude_tag_lines="1", recreate_excluded_services=True)
+
+        (entry,) = self._metadata()["unfinished_stacks"]
+        self.assertEqual([item["service"] for item in entry["containers"]], ["one"])
 
     # --- overlapping processes ---------------------------------------------
 
@@ -537,7 +733,7 @@ class KilledUpdateTests(UpdateFromWudRunnerTestCase):
 
         self.assertEqual(status, 0)
         self.assertEqual(len(seen), 1)
-        self.assertIn("still running or was cut off", seen[0])
+        self.assertIn("is still running, was cut off", seen[0])
         self.assertNotIn("--no-start", self.calls())
         self.assertEqual(self._state(), "running")
         self.assertEqual([run["status"] for run in self._runs()], ["success", "failure"])

@@ -281,10 +281,9 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
     def _restart_services_stopped_for_update(self, state: _StackUpdateState) -> str:
         """Start services that stop mode stopped before a failed recreate.
 
-        This is the only recovery attempt: leaving them stopped would make the
-        next run treat them as intentionally stopped and never start them
-        again. If it fails, the run stays failed, the pending entry is kept,
-        and the operator gets the exact command to start them by hand.
+        This is the only attempt in this run. If it fails, the run stays
+        failed, the pending entry is kept, the operator gets the exact command
+        to start them by hand, and the next run tries again.
         """
         if self.options.mode != "stop":
             return ""

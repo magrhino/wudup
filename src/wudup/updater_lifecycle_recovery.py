@@ -20,26 +20,39 @@ class _LifecycleRecoveryMixin(_RunnerDelegatingMixin):
         Without the record, a run killed before ``compose up`` finished would
         leave services that look as if the operator had stopped them.
         """
+        return self._record_services_to_recreate(
+            state.stack,
+            (*state.running_services, *state.running_stop_services),
+            with_dependencies=bool(state.running_services)
+            and not state.scope.up_no_deps,
+            pausing=self.options.mode == "pause",
+        )
+
+    def _record_services_to_recreate(
+        self,
+        stack: ComposeStack,
+        services: Sequence[str],
+        *,
+        with_dependencies: bool,
+        pausing: bool = False,
+    ) -> UpResult:
         if self.audit_conn is None or self.audit_run_id is None:
             return UpResult(True, False)
-        services = (*state.running_services, *state.running_stop_services)
         try:
-            if state.running_services and not state.scope.up_no_deps:
+            if with_dependencies:
                 # Compose then also recreates dependencies that changed.
-                services = services_with_dependencies(
-                    self.compose, state.stack, services
-                )
+                services = services_with_dependencies(self.compose, stack, services)
             run_recovery.record_running_containers(
                 self.audit_conn,
                 self.audit_run_id,
-                state.stack,
+                stack,
                 services,
                 self.docker,
-                pausing=self.options.mode == "pause",
+                pausing=pausing,
             )
         except (CommandError, ValueError, TypeError) as exc:
             self.log.error(
-                f"[{state.stack.name}] Could not save which services are running "
+                f"[{stack.name}] Could not save which services are running "
                 f"before stopping them, so none was stopped: {exc}"
             )
             return UpResult(
@@ -47,17 +60,27 @@ class _LifecycleRecoveryMixin(_RunnerDelegatingMixin):
             )
         return UpResult(True, False)
 
-    def _forget_finished_stack(self, stack: ComposeStack) -> None:
+    def _finish_stack_record(self, stack: ComposeStack) -> None:
+        """Keep only what this run stopped and could not bring back."""
         if self.audit_conn is None or self.audit_run_id is None:
             return
         try:
-            run_recovery.clear_stack(self.audit_conn, self.audit_run_id, stack)
-        except sqlite3.Error as exc:
+            down = run_recovery.finish_stack(
+                self.audit_conn, self.audit_run_id, stack, self.docker
+            )
+        except (sqlite3.Error, CommandError, ValueError, TypeError) as exc:
             # A leftover record is harmless: it only covers containers that
             # are still exactly as this run stopped them.
             self.log.warning(
-                f"[{stack.name}] Could not update the run history after this "
-                f"stack finished: {exc}"
+                f"[{stack.name}] Could not check which services are running or "
+                f"update the run history after this stack finished: {exc}"
+            )
+            return
+        if down:
+            self.log.warning(
+                f"[{stack.name}] Service(s) {' '.join(down)} are still down after "
+                "the failed update. WUDup tries to start them at its next start "
+                "or update."
             )
 
     def _refuse_services_awaiting_restart(
@@ -66,11 +89,11 @@ class _LifecycleRecoveryMixin(_RunnerDelegatingMixin):
         matches: Sequence[Match],
         stopped: Sequence[str],
     ) -> StackStatus | None:
-        """Refuse to keep a service stopped that another update stopped."""
+        """Refuse to keep a service stopped that an update stopped."""
         if self.audit_conn is None:
             return None
         awaiting = run_recovery.services_awaiting_restart(
-            self.audit_conn, self.audit_run_id, stack, stopped
+            self.audit_conn, stack, stopped
         )
         if not awaiting:
             return None
@@ -82,9 +105,12 @@ class _LifecycleRecoveryMixin(_RunnerDelegatingMixin):
             project_directory=stack.project_directory,
         )
         message = (
-            f"Service(s) {' '.join(awaiting)} were stopped by another WUDup update "
-            "that is still running or was cut off, so this update was not applied. "
-            f"Wait for that update, or start them with: {command}. Then retry."
+            f"Service(s) {' '.join(awaiting)} were stopped by a WUDup update that "
+            "is still running, was cut off, or could not start them again, so this "
+            "update was not applied. Wait for that update if it is still running, "
+            f"or start them with: {command}. Then retry. To keep one stopped "
+            "instead, remove its container with docker compose rm and rerun the "
+            "update before you create the container again."
         )
         self.log.error(f"[{stack.name}] {message}")
         self._record_failure(
@@ -98,8 +124,8 @@ class _LifecycleRecoveryMixin(_RunnerDelegatingMixin):
         self._progress(
             "preflight",
             "failure",
-            f"[{stack.name}] {' '.join(awaiting)} stopped by another WUDup "
-            "update that is still running or was cut off; the update was not applied.",
+            f"[{stack.name}] {' '.join(awaiting)} stopped by a WUDup "
+            "update that has not brought them back; the update was not applied.",
             stack=stack.name,
             services=awaiting,
             matches=matches,

@@ -580,6 +580,29 @@ def _recreate_preserving_runtime_state(
             "yourself so WUD sees the new label."
         )
         return False
+    no_deps = no_deps or bool(stopped)
+    if running and not runner.lifecycle._record_services_to_recreate(
+        stack, running, with_dependencies=not no_deps
+    ).ok:
+        runner.log.error(
+            f"[{stack.name}] The wud.tag.exclude label was written, but service(s) "
+            f"{' '.join(services)} were not recreated; recreate them yourself so "
+            "WUD sees the new label."
+        )
+        return False
+    recreated = _recreate_services(runner, stack, running, stopped, no_deps=no_deps)
+    runner.lifecycle._finish_stack_record(stack)
+    return recreated
+
+
+def _recreate_services(
+    runner: Any,
+    stack: ComposeStack,
+    running: Sequence[str],
+    stopped: Sequence[str],
+    *,
+    no_deps: bool,
+) -> bool:
     runner.recreated_stacks.add(stack.index)
     if stopped:
         runner.log.info(
@@ -589,11 +612,7 @@ def _recreate_preserving_runtime_state(
         if not runner.lifecycle._run_compose_up_no_start(stack, stopped).ok:
             return False
     if running:
-        result = runner._run_compose_up(
-            stack,
-            running,
-            no_deps=no_deps or bool(stopped),
-        )
+        result = runner._run_compose_up(stack, running, no_deps=no_deps)
         if not result.ok or not (
             result.wait_handled or runner._wait_for_health(stack, running)
         ):

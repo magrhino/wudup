@@ -1,9 +1,9 @@
 """Find update runs that were cut off, close them, and start what they stopped.
 
 A running update records, in its ``update_runs`` metadata, the containers it is
-about to stop and the Compose backup it holds. The record is removed once the
-stack is finished, so one that remains says exactly what a killed run left
-behind. Only that record allows a service to be started again; anything else
+about to stop and the Compose backup it holds. Once the stack is finished, only
+containers the run could not bring back stay recorded, so what remains says
+exactly what a killed or failed run left behind. Only that record allows a service to be started again; anything else
 that is stopped was stopped by the operator and stays that way.
 """
 
@@ -94,8 +94,15 @@ def record_running_containers(
     ]
 
     def change(entry: dict[str, Any]) -> None:
+        recorded = {container["service"] for container in containers}
+        # An earlier step of this run may have failed to bring others back.
+        kept = [
+            container
+            for container in entry.get("containers", ())
+            if container["service"] not in recorded
+        ]
         entry["recorded_at"] = utc_timestamp()
-        entry["containers"] = containers
+        entry["containers"] = [*kept, *containers]
         entry["pausing"] = pausing
 
     if containers:
@@ -103,21 +110,52 @@ def record_running_containers(
 
 
 def clear_stack(conn: sqlite3.Connection, run_id: int, stack: ComposeStack) -> None:
-    """Forget a stack the run finished with, whatever the outcome."""
+    """Forget a stack the run finished with."""
     _change_stack(conn, run_id, stack, None)
 
 
-def services_awaiting_restart(
-    conn: sqlite3.Connection,
-    run_id: int | None,
-    stack: ComposeStack,
-    services: Iterable[str],
+def finish_stack(
+    conn: sqlite3.Connection, run_id: int, stack: ComposeStack, docker: DockerCli
 ) -> tuple[str, ...]:
-    """Return services another run stopped and has not brought back."""
+    """Forget a finished stack, except containers the run left down.
+
+    Returns the services that stay recorded, so a later run starts them. Raises
+    when Docker cannot be asked; the whole record is then kept.
+    """
+    run = _load_run(conn, run_id)
+    stacks = [] if run is None else run.stacks
+    entry = next((item for item in stacks if _is_entry_for(item, stack)), None)
+    if entry is None or not entry.get("containers"):
+        clear_stack(conn, run_id, stack)
+        return ()
+    if "compose_backup" in entry:
+        # The run itself has kept, restored or reported the Compose file.
+        _change_stack(conn, run_id, stack, lambda item: item.pop("compose_backup"))
+    states = docker.compose_project_run_states(
+        entry["project_name"],
+        {container["service"] for container in entry["containers"]},
+        timeout_seconds=_INSPECT_TIMEOUT_SECONDS,
+    )
+    down = [
+        container
+        for container in entry["containers"]
+        if _container_to_start(container, entry, states) is not None
+        or _has_only_stopped_duplicates(container, states)
+    ]
+    if not down:
+        clear_stack(conn, run_id, stack)
+        return ()
+    _change_stack(conn, run_id, stack, lambda item: item.update(containers=down))
+    return tuple(container["service"] for container in down)
+
+
+def services_awaiting_restart(
+    conn: sqlite3.Connection, stack: ComposeStack, services: Iterable[str]
+) -> tuple[str, ...]:
+    """Return services an update stopped and has not brought back."""
     held = {
         container["service"]
         for run in _load_runs(conn)
-        if run.id != run_id
         for entry in run.stacks
         if entry["project_name"] == stack.project_name
         for container in entry.get("containers", ())
@@ -153,7 +191,11 @@ def report_cut_off_runs(db_path: Path, log: RecoveryLog, *, why: str) -> None:
             services = _service_names(run)
             if run.finished and not services:
                 continue
-            message = f"Update run {run.id} was cut off before it finished."
+            message = (
+                f"Update run {run.id} failed."
+                if run.finished
+                else f"Update run {run.id} was cut off before it finished."
+            )
             if services:
                 message += (
                     f" It may have left these services stopped: {', '.join(services)}."
@@ -346,13 +388,13 @@ def _start_stopped_services(
         label = entry["stack"]
         if result.started:
             notes.append(
-                f"Started again after the cut-off update: "
+                f"Started again after an update left it stopped: "
                 f"{_label(label, result.started)}."
             )
             log.warning(f"[{label}] {notes[-1]}")
         if result.leftover:
             notes.append(
-                f"The cut-off update also left an unused new container for "
+                f"The update also left an unused new container for "
                 f"{_label(label, result.leftover)}. Remove it, or run docker compose up "
                 "in that stack, before updating it again."
             )
@@ -361,7 +403,7 @@ def _start_stopped_services(
             services = [item["service"] for item in result.waiting]
             command = _start_command(entry, services, result.action)
             message = (
-                f"{_label(label, services)} may still be stopped by the cut-off "
+                f"{_label(label, services)} may still be stopped by an earlier "
                 f"update, and WUDup could not start it: {result.error}. Fix that, "
                 f"then start it with: {command}. WUDup also "
                 "tries again at its next start or update."
@@ -435,17 +477,14 @@ def _start_stack(
             # record and look again once that run has ended.
             result.held.append(container)
             continue
-        current = [s for s in states if s.service == container["service"]]
-        same = next((s for s in current if s.id == container["id"]), None)
-        if same is not None:
-            if _stopped_by_run(same, container, entry):
-                to_start.append((container, same))
-                if any(s.status == "created" for s in current):
-                    result.leftover.append(same.service)
-        elif len(current) == 1 and current[0].status == "created":
-            # Compose had replaced the container but not started the new one.
-            to_start.append((container, current[0]))
-        elif len(current) > 1 and not any(s.running for s in current):
+        state = _container_to_start(container, entry, states)
+        if state is not None:
+            to_start.append((container, state))
+            if state.id == container["id"] and any(
+                s.status == "created" for s in states if s.service == state.service
+            ):
+                result.leftover.append(state.service)
+        elif _has_only_stopped_duplicates(container, states):
             result.waiting.append(container)
             result.error = "it has several containers and none of them is running"
 
@@ -482,6 +521,34 @@ def _held_by_unfinished_runs(
         if entry["project_name"] == project_name
         for container in entry.get("containers", ())
     }
+
+
+def _container_to_start(
+    container: Mapping[str, Any],
+    entry: Mapping[str, Any],
+    states: Sequence[ContainerRunState],
+) -> ContainerRunState | None:
+    """Return the container that brings a service back, if the run left it down."""
+    current = [s for s in states if s.service == container["service"]]
+    same = next((s for s in current if s.id == container["id"]), None)
+    if same is not None:
+        return same if _stopped_by_run(same, container, entry) else None
+    if len(current) == 1 and current[0].status == "created":
+        # Compose had replaced the container but not started the new one.
+        return current[0]
+    return None
+
+
+def _has_only_stopped_duplicates(
+    container: Mapping[str, Any], states: Sequence[ContainerRunState]
+) -> bool:
+    """Return whether several containers replaced the recorded one and none runs."""
+    current = [s for s in states if s.service == container["service"]]
+    return (
+        len(current) > 1
+        and all(s.id != container["id"] for s in current)
+        and not any(s.running for s in current)
+    )
 
 
 def _stopped_by_run(

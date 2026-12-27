@@ -887,7 +887,7 @@ run_killed_updater_recovery_e2e(){
     "SELECT group_concat(status) FROM (SELECT status FROM update_runs ORDER BY id)" \
     failure,success
   assert_volume_sqlite_scalar "$LOG_VOLUME" e2e-killed.sqlite \
-    "SELECT instr(metadata_json, 'Started again after the cut-off update') > 0 FROM update_runs ORDER BY id LIMIT 1" \
+    "SELECT instr(metadata_json, 'Started again after an update left it stopped') > 0 FROM update_runs ORDER BY id LIMIT 1" \
     1
   assert_volume_sqlite_scalar "$LOG_VOLUME" e2e-killed.sqlite \
     "SELECT group_concat(status || ':' || status_reason) FROM (SELECT * FROM pending_updates ORDER BY id)" \

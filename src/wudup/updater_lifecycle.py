@@ -126,7 +126,7 @@ class StackLifecycleExecutor(
                 )
             raise
         self._discard_compose_backup(state, status)
-        self._forget_finished_stack(stack)
+        self._finish_stack_record(stack)
         return status
 
     def _run_stack_update_steps(self, state: _StackUpdateState) -> StackStatus:
