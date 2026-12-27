@@ -48,6 +48,11 @@ class _LifecycleRecreateMixin(_RunnerDelegatingMixin):
                     prepared=False,
                 )
 
+        recorded = self._record_running_containers(state)
+        if not recorded.ok:
+            return self._handle_compose_up_failure(
+                state, _StopResult(), recorded, prepared=False,
+            )
         stop_result = self._prepare_for_recreate(state)
         up_result = UpResult(True, False)
         if state.running_services:

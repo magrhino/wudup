@@ -219,9 +219,18 @@ and the error names the services and the exact command to start them, such as
 `cd /stacks/app && docker compose -f docker-compose.yml start app`. Fix the
 reported error, run that command, then rerun the update. Start the services
 before the rerun, because the updater keeps services that are already stopped
-in that state. Known limitation: if the updater is killed or the host crashes
-after it stops the services and before they run again, nothing starts them
-again. Check the stack and run the same start command.
+in that state.
+
+If the updater is killed or the host crashes during an update, the next
+`docker-update-from-wud --yes` run or WebUI start cleans up. It marks the
+cut-off run as failed, explains why in the run metadata, and starts the
+services that run had stopped. Services you stopped yourself stay stopped. A
+dry run or a read-only WebUI only logs what it found. If a service cannot be
+started, the log gives the exact start command, and updates that would recreate
+that service are refused until it runs again. A cut-off tag update can also
+leave the new, unchecked tag in the Compose file. WUDup does not undo that, but
+the run metadata names the saved `.docker-compose.yml.backup.*` file to compare
+it with. Runs recorded by older versions are closed once they are a day old.
 
 An update is blocked before anything changes when recreating an app would move
 its data to another folder or volume, or blank one of its environment values.

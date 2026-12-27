@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
-from . import updater_preflight, updater_tag_exclusions
+from . import run_recovery, updater_audit, updater_preflight, updater_tag_exclusions
 from .command import CommandError, CommandResult
 from .compose import (
     ComposeBindMount,
@@ -13,7 +14,10 @@ from .compose import (
     ComposeStack,
     ServiceImage,
 )
+from .db import DatabaseError
 from .digest_verifier import DigestCheckResult, DigestResolveResult
+from .docker_cli import DockerCli
+from .file_ops import OwnerConfig, OwnerConfigError
 from .images import normalize_digest
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_lifecycle_state import _StackUpdateState
@@ -33,6 +37,7 @@ from .updater_models import (
     StackStatus,
     TagExclusionUpdate,
     TagUpdate,
+    UpdaterOptions,
     UpdateScope,
     UpResult,
 )
@@ -40,6 +45,7 @@ from .wud_file import ParsedWudFile, WudTarget
 
 if TYPE_CHECKING:
     from .updater_lifecycle import StackLifecycleExecutor
+    from .updater_logging import Logger
 
 _SERVICES_UNSET = object()
 
@@ -50,7 +56,12 @@ class _RunnerOperationsMixin:
     applied_digest_unpins: dict[tuple[int, int, str], DigestUnpinUpdate]
     expected_digest_outcomes: DigestRequirementOutcomes
     failures: list[FailureRecord]
+    docker: DockerCli
+    environ: Mapping[str, str]
     lifecycle: StackLifecycleExecutor
+    log: Logger
+    options: UpdaterOptions
+    owner: OwnerConfig
     preflight_digest_outcomes: DigestRequirementOutcomes
 
     if TYPE_CHECKING:
@@ -592,6 +603,35 @@ class _RunnerOperationsMixin:
 
     def _expected_digest_failed_in_stack(self, stack: ComposeStack) -> bool:
         return self.lifecycle._expected_digest_failed_in_stack(stack)
+
+    def _recover_cut_off_runs(self, *, confirmed: bool) -> None:
+        """Clean up after earlier runs that were killed; never stops this run."""
+        db_path = updater_audit.db_path(self.options, self.environ)
+        try:
+            if self.options.dry_run or not confirmed:
+                run_recovery.report_cut_off_runs(
+                    db_path,
+                    self.log,
+                    why=(
+                        "this is a dry run"
+                        if self.options.dry_run
+                        else "this run is not confirmed yet"
+                    ),
+                )
+                return
+            run_recovery.recover_cut_off_runs(
+                db_path,
+                docker=self.docker,
+                log=self.log,
+                owner_uid=self.owner.uid,
+            )
+            updater_audit.apply_sqlite_owner(db_path, self.owner)
+        except (OSError, sqlite3.Error, DatabaseError, OwnerConfigError) as exc:
+            self.log.warning(
+                "Could not check the update history for updates that were cut "
+                f"off: {exc}. Check that services from an earlier update are "
+                "running."
+            )
 
     def _mark_failed_lines_restored(self, failed_lines: Iterable[int]) -> None:
         restored = set(failed_lines)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from . import request_scope
@@ -37,6 +37,25 @@ CONTAINER_SETTINGS_FORMAT = (
     '"Binds":{{json .HostConfig.Binds}},'
     '"RequestedMounts":{{json .HostConfig.Mounts}}}'
 )
+
+CONTAINER_RUN_STATE_FORMAT = (
+    '{"Id":{{json .Id}},'
+    '"Service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+    '"Status":{{json .State.Status}},"Running":{{json .State.Running}},'
+    '"StartedAt":{{json .State.StartedAt}},"FinishedAt":{{json .State.FinishedAt}}}'
+)
+
+
+@dataclass(frozen=True)
+class ContainerRunState:
+    """When one Compose service container last started and stopped."""
+
+    id: str
+    service: str
+    status: str
+    running: bool
+    started_at: str
+    finished_at: str
 
 
 @dataclass(frozen=True)
@@ -233,6 +252,67 @@ class DockerCli:
     ) -> dict[str, object]:
         return _json_object(
             _first_nonblank(self.inspect(container, fmt, timeout_seconds=timeout_seconds))
+        )
+
+    def compose_project_run_states(
+        self,
+        project_name: str,
+        services: Iterable[str],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> tuple[ContainerRunState, ...]:
+        """Return the state of the containers of some services of a Compose project.
+
+        Raises ``CommandError`` when Docker fails and ``ValueError`` or ``TypeError``
+        when the output is not the expected JSON object.
+        """
+        if not project_name:
+            return ()
+        wanted = set(services)
+        listed = _nonblank_lines(self.runner.capture_lines(
+            [
+                self.executable, "ps", "--all", "--no-trunc",
+                "--filter", f"label=com.docker.compose.project={project_name}",
+                "--filter", "label=com.docker.compose.oneoff=False",
+                "--format", '{{.ID}}\t{{.Label "com.docker.compose.service"}}',
+            ],
+            check=True,
+            timeout_seconds=timeout_seconds,
+        ))
+        ids = [
+            container_id
+            for container_id, _tab, service in (row.partition("\t") for row in listed)
+            if service in wanted
+        ]
+        if not ids:
+            return ()
+        result = self.runner.capture(
+            [self.executable, "inspect", "-f", CONTAINER_RUN_STATE_FORMAT, *ids],
+            check=False,
+            timeout_seconds=timeout_seconds,
+        )
+        # A container removed since the list was read is simply left out.
+        if not result.ok and "no such" not in result.stderr.lower():
+            raise CommandError(result)
+        return tuple(
+            ContainerRunState(
+                id=str(details["Id"]),
+                service=str(details["Service"] or ""),
+                status=str(details["Status"]),
+                running=bool(details["Running"]),
+                started_at=str(details["StartedAt"]),
+                finished_at=str(details["FinishedAt"]),
+            )
+            for details in map(_json_object, _nonblank_lines(result.stdout_lines))
+        )
+
+    def start_container(
+        self, container: str, *, timeout_seconds: float | None = None,
+    ) -> CommandResult:
+        return self.runner.capture(
+            [self.executable, "start", container],
+            check=True,
+            timeout_seconds=timeout_seconds,
         )
 
     def try_container_image_id(self, container: str) -> str:
