@@ -256,6 +256,7 @@ def _update(entry: _PendingEntry, inputs: _SummaryInputs) -> IntegrationUpdate:
         kind=_kind(item),
         breaking=bool(note and note.breaking),
         security=_security(note),
+        release_stale=bool(note and note.error),
         fixes=_fixes(scan),
         scan=scan.state if scan is not None else "unknown",
         auto=bool(policy and policy.auto_update),
@@ -381,6 +382,7 @@ def _severity_counts(findings: Iterable[SecurityScanFinding]) -> IntegrationSeve
 def _release(note: ReleaseNoteInfo) -> IntegrationRelease:
     return IntegrationRelease(
         tag=_text(note.release_tag, TITLE_LIMIT),
+        stale=bool(note.error),
         title=_text(note.title, TITLE_LIMIT),
         published_at=note.published_at,
         breaking=note.breaking,

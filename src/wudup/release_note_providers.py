@@ -30,6 +30,7 @@ from .release_note_breaking import (
     has_breaking_wording,
 )
 from .release_note_changelog import (
+    changelog_failure_is_lasting,
     changelog_section_for_release,
     fetch_changelog_text,
 )
@@ -175,18 +176,31 @@ def _release_body_with_changelog(
     repo: str,
     body: str,
     release_tag: str,
-) -> tuple[str, list[ReleaseNoteLink]]:
-    """Append the linked changelog section when a release body only links to it."""
+) -> tuple[str, list[ReleaseNoteLink], bool]:
+    """Append the linked changelog section when a release body only links to it.
+
+    The last value is true when fetching that changelog may work later."""
+
+    lookup_failed = False
+
+    def fetch_text(url: str) -> str:
+        nonlocal lookup_failed
+        try:
+            return client.get_text(url)
+        except Exception as exc:
+            lookup_failed = not changelog_failure_is_lasting(exc)
+            raise
 
     # Resolve get_text only when a changelog link is fetched, so release lookups
     # that never reach a changelog work with any client exposing get_json.
     section = changelog_section_for_release(
-        repo, body, release_tag, fetch_text=lambda url: client.get_text(url)
+        repo, body, release_tag, fetch_text=fetch_text
     )
     if section is None:
-        return body, []
+        return body, [], lookup_failed
     combined = "\n\n".join(part for part in (body.strip(), section.body) if part)
-    return combined, [ReleaseNoteLink("Changelog", section.source_url, "changelog")]
+    links = [ReleaseNoteLink("Changelog", section.source_url, "changelog")]
+    return combined, links, lookup_failed
 
 
 def _github_release_link_tag(url: str) -> str:
@@ -220,7 +234,7 @@ def _fetch_github_release_note(
             refreshed_at=timestamp,
         )
     release_tag = str(release.get("tag_name") or "")
-    body, changelog_links = _release_body_with_changelog(
+    body, changelog_links, changelog_lookup_failed = _release_body_with_changelog(
         client, context.upstream_repo, str(release.get("body") or ""), release_tag
     )
     breaking, reasons = detect_breaking(
@@ -249,6 +263,7 @@ def _fetch_github_release_note(
         ],
         refreshed_at=timestamp,
         body=body,
+        changelog_lookup_failed=changelog_lookup_failed,
     )
 
 
@@ -319,7 +334,8 @@ def _fetch_lsio_release_note(
     except (OSError, ValueError) as exc:
         LOGGER.warning(
             "Could not look up the GitHub release for %s upstream version %s; "
-            "showing the LinuxServer release notes without upstream notes. "
+            "using the LinuxServer release notes without upstream notes, unless "
+            "WUDup already has both. "
             "WUDup asks again at a later release-note refresh. "
             "Detail: %s",
             context.upstream_repo,
@@ -330,7 +346,7 @@ def _fetch_lsio_release_note(
     if upstream_release is None:
         return lsio_info
     release_tag = str(upstream_release.get("tag_name") or "")
-    body, changelog_links = _release_body_with_changelog(
+    body, changelog_links, changelog_lookup_failed = _release_body_with_changelog(
         client,
         context.upstream_repo,
         str(upstream_release.get("body") or ""),
@@ -368,6 +384,7 @@ def _fetch_lsio_release_note(
         refreshed_at=timestamp,
         body="\n\n".join(part for part in (body, lsio_body) if part),
         classification=classification,
+        changelog_lookup_failed=changelog_lookup_failed,
     )
 
 

@@ -814,6 +814,8 @@ def _github_latest_info_warning(info: ReleaseNoteInfo) -> str:
     error = str(getattr(info, "error", ""))
     if status == "missing":
         return GITHUB_LATEST_MISSING_CACHE_WARNING
+    if error and status in {"ready", "not_found"}:
+        return error
     if provider == "lsio":
         return "LSIO latest release metadata did not include a Docker tag candidate."
     if provider == LINK_ONLY_PROVIDER:
