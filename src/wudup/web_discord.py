@@ -18,6 +18,7 @@ from typing import TypedDict
 
 from . import web_wud_api
 from .images import image_repo_ref, image_tag
+from .release_note_range import covered_releases_text
 from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .web_effective_settings import effective_release_notification_webhook
 from .web_models import (
@@ -248,6 +249,17 @@ def _notification_description_lines(
         lines.append(f"Upstream: `{upstream_repo}`")
     if tag:
         lines.append(f"Release: `{tag}`")
+    covered = covered_releases_text(note)
+    if covered:
+        if note.included_releases:
+            oldest = note.included_releases[-1].release_tag
+            covered = f"{covered}: `{oldest}` to `{note.release_tag}`"
+        lines.append(f"This update {covered}")
+    if note.included_incomplete:
+        lines.append(
+            "Not every release in between could be checked. See the project's "
+            "releases page."
+        )
     if image_rebuild:
         lines.append("Update type: LinuxServer.io rebuild")
         if build_suffix:
@@ -431,6 +443,8 @@ def _compact_digest_link_label(link: ReleaseNoteLink) -> str:
     label = link.label.lower()
     if "advisory" in kind or "ghsa" in label or "cve" in label:
         return link.label
+    if kind == "release_list":
+        return "all releases"
     if "changelog" in kind or "changelog" in label:
         return "changelog"
     if kind == "lsio_release" or "lsio release" in label:

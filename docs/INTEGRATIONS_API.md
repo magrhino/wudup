@@ -94,7 +94,8 @@ Other things to know:
     an update whose `service` is empty; never treat it as a service key.
   - `security` comes from release notes: `critical_high` (a verified
     critical or high advisory), `review`, `none`, or `unknown`.
-  - `release_stale` is true when the last release-note refresh failed, so
+  - `release_stale` is true when the last release-note refresh failed or not
+    every release the update includes could be checked, so
     `breaking` and `security` may be out of date.
   - `fixes` counts critical and high findings the target image fixes compared
     with the running image. It is `null` when that comparison is unknown.
@@ -138,7 +139,7 @@ not track that service.
 
 A tracked service without a pending update has `update_available: false` and
 no `target`, `release`, or `scan`. `release.stale` is true when the last
-release-note refresh failed, so the release details may be out of date.
+release-note refresh failed or was incomplete, so the release details may be out of date.
 
 ## Issues
 

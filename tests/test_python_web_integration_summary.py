@@ -488,6 +488,12 @@ def test_release_is_stale_when_its_last_refresh_failed() -> None:
     assert (fresh.stale, kept.stale, kept.breaking) == (False, True, True)
 
 
+def test_release_is_stale_when_included_releases_were_not_all_checked() -> None:
+    note = _note(1, "repo/app").model_copy(update={"included_incomplete": True})
+
+    assert summary_module._release(note).stale
+
+
 def test_failed_run_is_urgent_when_recent_and_digest_when_old(monkeypatch) -> None:
     failed = _run(
         812,

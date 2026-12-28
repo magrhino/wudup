@@ -13,11 +13,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from . import web_wud_api
+from .release_note_breaking import BREAKING_WORDING_REASON
 from .release_note_models import ReleaseNoteInfo as ReleaseNoteRecord
 from .release_note_models import ReleaseNoteLink as ReleaseNoteLinkRecord
 from .release_note_models import (
     ReleaseSecurityAssessment as ReleaseSecurityRecord,
 )
+from .release_note_range import covered_releases_text, release_names
 from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .web_models import ReleaseNoteInfo, ReleaseNoteLink, ReleaseSecurityAssessment
 from .wud_file import WudTarget, is_digest_target_line
@@ -63,6 +65,14 @@ def _notification_digest_reason(
         current_version=current_version,
         target_version=target_version,
     )
+    covered = covered_releases_text(note)
+    if covered:
+        label = f"{label}, {covered}"
+    if note.included_incomplete:
+        # Never call an update routine while releases in between are unchecked.
+        if category in {"routine", "worth_noting"}:
+            category, code = "needs_review", "release_range_incomplete"
+        label = f"{label}, not all checked"
     if (
         not note.error
         or note.status not in {"ready", "not_found"}
@@ -97,7 +107,7 @@ def _current_digest_reason(
         return (
             "needs_review",
             "breaking_change",
-            f"{provider_prefix}possible breaking change",
+            f"{provider_prefix}possible breaking change{_breaking_source(note)}",
         )
     if semver_diff == "major":
         return "needs_review", "major_bump", f"{provider_prefix}major version bump"
@@ -124,6 +134,14 @@ def _current_digest_reason(
     if note.provider == "lsio":
         return "worth_noting", "lsio_update", "LSIO image update"
     return _version_change_reason(target, metadata, semver_diff)
+
+
+def _breaking_source(note: NotificationReleaseNote) -> str:
+    """Name the releases when only the ones before the offered one are flagged."""
+    tags = [release.release_tag for release in note.included_releases if release.breaking]
+    if not tags or BREAKING_WORDING_REASON in note.breaking_reasons:
+        return ""
+    return f" in {release_names(tags)}"
 
 
 def _release_note_status_reason(

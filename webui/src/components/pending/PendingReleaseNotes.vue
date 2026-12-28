@@ -50,6 +50,18 @@ const rowContextHint = computed(() => {
   const releaseTag = props.releaseNote?.release_tag;
   return releaseTag ? `Upstream notes for ${releaseTag}` : "Upstream notes";
 });
+// Releases between the installed and the offered version, newest first.
+const included = computed(() => props.releaseNote?.status === "ready" ? props.releaseNote.included_releases ?? [] : []);
+// Checks may have missed a warning in a release between the two versions.
+const incomplete = computed(() => props.releaseNote?.status === "ready" && Boolean(props.releaseNote.included_incomplete));
+const coversLabel = computed(() => {
+  if (!included.value.length) return incomplete.value ? "May cover more releases" : "";
+  const atLeast = props.releaseNote?.included_truncated ? "at least " : "";
+  return `Covers ${atLeast}${included.value.length + 1} releases`;
+});
+const coversRange = computed(() => included.value.length
+  ? `${coversLabel.value}: ${included.value.at(-1)?.release_tag} to ${props.releaseNote?.release_tag}`
+  : coversLabel.value);
 // The backend keeps the last good notes when a refresh fails and says why in `error`.
 const staleReason = computed(() => props.releaseNote?.status === "ready" ? props.releaseNote.error : "");
 const unavailableReason = computed(() => props.releaseNoteReason || props.releaseNote?.error ||
@@ -121,6 +133,8 @@ function readChangelog(): Promise<void> {
       <template v-if="releaseNote?.status === 'ready'">
         <span v-if="rowContextHint" class="release-notes-reason"
           title="These notes are not confirmed for this candidate tag or digest.">{{ rowContextHint }}</span>
+        <span v-if="coversLabel" class="release-notes-reason">{{ coversLabel }}</span>
+        <span v-if="incomplete" class="release-notes-reason">Not all checked</span>
         <span v-if="staleReason" class="release-notes-reason" :title="staleReason">May be out of date</span>
       </template>
       <output v-else class="release-notes-reason">
@@ -150,6 +164,11 @@ function readChangelog(): Promise<void> {
               <strong>{{ contextLabel }}.</strong>
               {{ matched ? 'The release version matches this candidate tag.' : 'This release is general upstream information; it is not confirmed for this candidate or digest.' }}
             </p>
+            <p v-if="coversLabel" class="wrap-anywhere"><strong>{{ coversRange }}</strong></p>
+            <output v-if="incomplete" class="release-evidence">
+              <strong><AlertTriangle :size="14" aria-hidden="true" /> Not every release in between could be checked</strong>
+              <span>{{ releaseNote?.included_lookup_failed ? 'WUDup tries again after 15 minutes.' : "See the project's releases page." }}</span>
+            </output>
             <p v-if="releaseNote?.upstream_repo" class="wrap-anywhere">Source: {{ releaseNote.upstream_repo }}</p>
             <div class="candidate-release-actions">
               <a v-for="link in links" :key="link.url" class="release-note-link"
@@ -181,6 +200,21 @@ function readChangelog(): Promise<void> {
               :loading="changelogLoading" :disabled="changelogLoading" @click="readChangelog">
               {{ readChangelogLabel }}
             </n-button>
+            <section v-if="included.length" class="included-releases">
+              <h3>Earlier releases in this update</h3>
+              <details v-for="release in included" :key="release.release_tag" class="included-release">
+                <summary>
+                  <span class="wrap-anywhere">{{ release.release_tag }}<template v-if="release.title && release.title !== release.release_tag"> — {{ release.title }}</template></span>
+                  <n-tag v-if="release.breaking" size="small" type="warning">Possible breaking change</n-tag>
+                  <n-tag v-if="release.security_signal" size="small" type="warning">Mentions security</n-tag>
+                  <n-tag v-if="release.changelog_unread" size="small">Changelog not read</n-tag>
+                </summary>
+                <ReleaseNotesMarkdown v-if="release.body.trim()" class="release-panel-body" :source="release.body" :heading-level="4" breaks />
+                <p v-else>{{ release.body_omitted ? 'These notes are too long to show here.' : 'This release has no notes.' }}</p>
+                <a v-if="safeUrl(release.url)" class="release-note-link" :href="release.url"
+                  target="_blank" rel="noopener noreferrer">GitHub release <ExternalLink :size="14" aria-hidden="true" /></a>
+              </details>
+            </section>
             <div v-if="releaseNote" class="release-notes-cell">
               <n-tag size="small" :type="notificationStatusType" :title="notificationStatusDetail || undefined">{{ notificationStatusLabel }}</n-tag>
               <span v-if="notificationStatusDetail" class="release-notes-reason">{{ notificationStatusDetail }}</span>
@@ -347,6 +381,23 @@ function readChangelog(): Promise<void> {
   overflow-wrap: normal;
 }
 
+.included-release {
+  padding-block: 8px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.included-release summary {
+  cursor: pointer;
+}
+
+.included-release summary > :deep(*) {
+  margin-inline-end: 8px;
+}
+
+.included-release[open] > * + * {
+  margin-top: 8px;
+}
+
 .release-panel-content section {
   display: grid;
   gap: 8px;
@@ -357,6 +408,11 @@ function readChangelog(): Promise<void> {
   .candidate-release-actions a,
   .release-panel :deep(.n-button) {
     min-height: var(--size-touch-target);
+  }
+
+  .included-release summary {
+    min-height: var(--size-touch-target);
+    align-content: center;
   }
 
   .candidate-release-actions a {
