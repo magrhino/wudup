@@ -26,7 +26,7 @@ from wudup.release_note_range import (
     select_included_releases,
 )
 from wudup.release_notes import cached_release_notes, refresh_release_notes
-from wudup.web_discord import _digest_links
+from wudup.web_discord import _digest_links, _included_release_lines
 from wudup.web_models import ReleaseNoteInfo as ReleaseNoteResponse
 from wudup.web_notification_reasons import (
     _notification_digest_reason,
@@ -627,6 +627,33 @@ class IncludedReleaseNotificationTests(unittest.TestCase):
             self.reason(note),
             "possible breaking change in v2.0.1 and v2.0.0, covers 2 releases",
         )
+
+    def test_detailed_notification_says_what_the_update_covers(self) -> None:
+        note = ReleaseNoteInfo(
+            line_no=1, status="ready", provider="github", image_repo=REPO,
+            upstream_repo=REPO, release_tag="v1.8.1",
+        )
+        covered = [IncludedRelease("v1.8.0"), IncludedRelease("v1.7.9")]
+        unchecked = (
+            "Not every release in between could be checked. See the project's "
+            "releases page."
+        )
+        for changes, expected in (
+            ({}, []),
+            (
+                {"included_releases": covered},
+                ["This update covers 3 releases: `v1.7.9` to `v1.8.1`"],
+            ),
+            (
+                {"included_truncated": True},
+                ["This update may cover more releases", unchecked],
+            ),
+            ({"included_lookup_failed": True}, [unchecked]),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(
+                    _included_release_lines(replace(note, **changes)), expected
+                )
 
     def test_unchecked_releases_are_never_routine(self) -> None:
         note = ReleaseNoteInfo(
