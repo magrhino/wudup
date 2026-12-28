@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 from .release_note_cleanup import LEFT_OUT_NOTICE_RE, clean_release_notes
+from .release_note_providers import _block_header_text
 
 if TYPE_CHECKING:
     import anthropic
@@ -46,6 +47,11 @@ IMAGE_REBUILD_REASON = (
     "The image was rebuilt with the same app version, so these notes do not "
     "describe what changed."
 )
+APP_NOTES_MISSING_REASON = (
+    "These notes cover the container image, not the changes in the app itself."
+)
+
+UNREADABLE_ANSWER = "Claude returned an answer WUDup could not read. Try again later."
 
 SYSTEM_PROMPT = """\
 You help a self-hosting operator judge how risky it is to update one container \
@@ -85,11 +91,19 @@ OUTPUT_SCHEMA: dict[str, object] = {
 _URL_RE = re.compile(r"https?://\S+")
 _BOILERPLATE_RE = re.compile(
     r"full changelog|release notes|changelog|what'?s changed|"
-    r"linuxserver changes|remote changes",
+    r"linuxserver changes|remote changes|"
+    r"updating (?:external repo packages )?to \S+",
     re.IGNORECASE,
 )
 _NOT_ALPHANUMERIC_RE = re.compile(r"[\W_]+")
-_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+")
+# Includes unpaired surrogates, which SQLite cannot store.
+_CONTROL_RE = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]+"
+)
+# LinuxServer's own "Remote Changes" lines name a new version, not what changed.
+_VERSION_BUMP_RE = re.compile(
+    r"[\s*+•#-]*(?:updating\b|updated? dependencies\b)", re.IGNORECASE
+)
 _CLOSING_TAG_RE = re.compile(r"</\s*release_notes", re.IGNORECASE)
 
 
@@ -121,6 +135,7 @@ class ReleaseRiskRequest:
     key: str
     text: str
     partial: bool = False
+    app_notes_missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -153,8 +168,17 @@ class ReleaseRiskError(RuntimeError):
         self.output_tokens = output_tokens
 
 
-def release_risk_request(note: RiskNote, *, model: str) -> ReleaseRiskRequest | None:
-    """Return the request for one release, or None when its notes say too little."""
+def release_risk_request(
+    note: RiskNote,
+    *,
+    model: str,
+    app_notes_missing: bool = False,
+) -> ReleaseRiskRequest | None:
+    """Return the request for one release, or None when its notes say too little.
+
+    ``app_notes_missing`` marks notes that cover only the image packaging, which
+    can show a risk but never a low one.
+    """
 
     if note.status != "ready":
         return None
@@ -170,7 +194,7 @@ def release_risk_request(note: RiskNote, *, model: str) -> ReleaseRiskRequest | 
     )
     # Hash all of the notes, including any part that is too long to send.
     key = hashlib.sha256(
-        json.dumps([PROMPT_VERSION, model, header, notes]).encode("utf-8")
+        json.dumps([PROMPT_VERSION, model, header, notes, app_notes_missing]).encode("utf-8")
     ).hexdigest()
     partial = len(notes) > MAX_NOTES_CHARS
     limit_note = (
@@ -178,12 +202,43 @@ def release_risk_request(note: RiskNote, *, model: str) -> ReleaseRiskRequest | 
         if partial
         else ""
     )
+    if app_notes_missing:
+        limit_note += f"{APP_NOTES_MISSING_REASON}\n"
     content = _CLOSING_TAG_RE.sub("(release_notes", f"{header}\n\n{notes[:MAX_NOTES_CHARS]}")
     return ReleaseRiskRequest(
         key=key,
         text=f"{limit_note}<release_notes>\n{content}\n</release_notes>",
         partial=partial,
+        app_notes_missing=app_notes_missing,
     )
+
+
+def lsio_app_notes_missing(body: str, *, app_release_found: bool) -> bool:
+    """Return whether LinuxServer.io notes say too little about the app itself.
+
+    The app's own release text, when found, comes before LinuxServer's sections;
+    "Remote Changes" can also carry it. The rest is about the image.
+    """
+
+    kept: list[str] = []
+    lead: list[str] = []
+    in_remote_changes = False
+    seen_header = False
+    for line in body.splitlines():
+        header = _block_header_text(line).lower()
+        if header in {"ci report:", "linuxserver changes:", "remote changes:"}:
+            seen_header = True
+            in_remote_changes = header == "remote changes:"
+        elif _VERSION_BUMP_RE.match(line):
+            continue
+        elif in_remote_changes:
+            kept.append(line)
+        elif not seen_header:
+            lead.append(line)
+    # Without LinuxServer's headers the two parts cannot be told apart.
+    if app_release_found and seen_header:
+        kept.extend(lead)
+    return not _has_useful_detail(clean_release_notes("\n".join(kept)))
 
 
 def assess_release_risk(
@@ -196,6 +251,7 @@ def assess_release_risk(
 
     try:
         import anthropic
+        import httpx2  # The SDK's own HTTP client.
     except ImportError as exc:
         raise ReleaseRiskError(
             "The Claude client is not installed. Use the WUDup container image, or "
@@ -222,15 +278,22 @@ def assess_release_risk(
                 "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA},
             },
         )
+        return _validated_answer(response, request)
     except anthropic.APITimeoutError as exc:
         raise ReleaseRiskError(
             "Claude did not answer in time. Try again later.", counts=True
         ) from exc
     except anthropic.APIConnectionError as exc:
+        if isinstance(exc.__cause__, httpx2.ConnectError):
+            raise ReleaseRiskError(
+                "WUDup could not reach the Claude API. Check the container's internet "
+                "access, then try again.",
+                counts=False,
+            ) from exc
+        # The request may have arrived before the connection dropped.
         raise ReleaseRiskError(
-            "WUDup could not reach the Claude API. Check the container's internet "
-            "access, then try again.",
-            counts=False,
+            "The connection to Claude was lost before it answered. Try again later.",
+            counts=True,
         ) from exc
     except anthropic.APIStatusError as exc:
         LOGGER.warning(
@@ -240,15 +303,16 @@ def assess_release_risk(
             exc.request_id,
         )
         raise ReleaseRiskError(
-            _status_error_message(exc, config.model), counts=False
+            _status_error_message(exc, config.model),
+            # 4xx and 529 (overloaded) are rejections; other server errors can
+            # follow work that was already done.
+            counts=exc.status_code >= 500 and exc.status_code != 529,
         ) from exc
-    except anthropic.AnthropicError as exc:
+    except (anthropic.AnthropicError, AttributeError, TypeError, ValueError) as exc:
+        # The SDK neither wraps invalid JSON nor checks that a 200 response has
+        # the documented shape.
         LOGGER.warning("Claude release risk check failed: %s", type(exc).__name__)
-        raise ReleaseRiskError(
-            "Claude returned an answer WUDup could not read. Try again later.",
-            counts=True,
-        ) from exc
-    return _validated_answer(response, partial=request.partial)
+        raise ReleaseRiskError(UNREADABLE_ANSWER, counts=True) from exc
 
 
 def _status_error_message(exc: anthropic.APIStatusError, model: str) -> str:
@@ -281,11 +345,10 @@ def _status_error_message(exc: anthropic.APIStatusError, model: str) -> str:
 
 def _validated_answer(
     response: anthropic.types.Message,
-    *,
-    partial: bool,
+    request: ReleaseRiskRequest,
 ) -> ReleaseRiskAnswer:
-    input_tokens = response.usage.input_tokens
-    output_tokens = response.usage.output_tokens
+    input_tokens = int(response.usage.input_tokens)
+    output_tokens = int(response.usage.output_tokens)
 
     def failure(message: str) -> ReleaseRiskError:
         LOGGER.warning(
@@ -317,8 +380,11 @@ def _validated_answer(
     action = _answer_text(payload.get("required_action"))
     if level not in RISK_LEVELS or not reason or action is None:
         raise failure(unreadable)
+    level = _cautious_level(cast(RiskLevel, level), action, request)
+    if level == "unknown" and request.app_notes_missing:
+        reason = APP_NOTES_MISSING_REASON
     return ReleaseRiskAnswer(
-        level=_cautious_level(cast(RiskLevel, level), action=action, partial=partial),
+        level=level,
         reason=reason,
         required_action=action,
         input_tokens=input_tokens,
@@ -326,13 +392,17 @@ def _validated_answer(
     )
 
 
-def _cautious_level(level: RiskLevel, *, action: str, partial: bool) -> RiskLevel:
+def _cautious_level(
+    level: RiskLevel,
+    action: str,
+    request: ReleaseRiskRequest,
+) -> RiskLevel:
     if level != "low":
         return level
     if action:
         return "medium"
-    # The part that was not read could hold a breaking change.
-    return "unknown" if partial else level
+    # The notes that were not read could hold a breaking change.
+    return "unknown" if request.partial or request.app_notes_missing else level
 
 
 def _answer_text(value: object) -> str | None:

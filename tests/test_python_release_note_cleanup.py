@@ -254,6 +254,15 @@ def test_comments_are_removed_but_an_unclosed_one_hides_nothing() -> None:
     [
         (f"* Require auth by default by @a in {REPO}/pull/12", True),
         ("**LinuxServer Changes:**\n\n**Remote Changes:**\n\nUpdating to 5.2.4", False),
+        (
+            "**LinuxServer Changes:**\n\n**Remote Changes:**\n\nUpdating to 10.11.11ubu2604",
+            False,
+        ),
+        (
+            "**LinuxServer Changes:**\n\n**Remote Changes:**\n\nUpdating external repo packages to 3.4.11-r0",
+            False,
+        ),
+        ("Updating to 2.0 requires a new volume, so back up first.", True),
         (CHANGELOG, False),
         (
             "- chore(deps): bump undici from 1.0 to 1.1\n- fix(deps): bump vite from 8.0 to 8.1",

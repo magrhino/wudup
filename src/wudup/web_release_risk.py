@@ -26,6 +26,7 @@ from .release_risk import (
     ReleaseRiskError,
     ReleaseRiskRequest,
     assess_release_risk,
+    lsio_app_notes_missing,
     release_risk_request,
 )
 from .release_risk_store import (
@@ -144,7 +145,18 @@ def _request_for_note(
     # The notes describe the app version that is already running.
     if note.classification.change_type == "image_rebuild":
         return None
-    return release_risk_request(note, model=config.model)
+    link_kinds = {link.kind for link in note.links}
+    return release_risk_request(
+        note,
+        model=config.model,
+        app_notes_missing=(
+            "lsio_release" in link_kinds
+            and note.upstream_repo != note.image_repo
+            and lsio_app_notes_missing(
+                note.body, app_release_found="github_release" in link_kinds
+            )
+        ),
+    )
 
 
 def _risk_info(

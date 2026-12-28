@@ -207,7 +207,7 @@ WebUI cannot change them. Keep the defaults for a loopback, read-only first run.
 | `WUD_WEB_ALLOWED_ORIGINS` | same origin only | Comma-separated extra origins accepted by the CSRF/Origin checks for login, logout, and future mutating WebUI routes. |
 | `WUD_WEB_TRUSTED_PROXIES` | unset | Comma-separated proxy IP/CIDR/hostname entries whose `Forwarded` or `X-Forwarded-*` headers are trusted for client address and scheme/host detection. `X-Forwarded-*` values win when present, so a proxy that sets only `Forwarded` should also strip or overwrite client-sent `X-Forwarded-*` headers. Hostnames resolve once at WebUI startup. |
 | `WUD_WEB_SECURE_COOKIES` | `auto` | Cookie `Secure` mode: `auto` enables it for effective HTTPS origins, `true` always enables it, and `false` disables it for local HTTP testing. |
-| `WUD_WEB_MUTATIONS_ENABLED` | `false` | Enables browser plan/apply update mutations, candidate security scan refresh jobs, and Settings container restart when set to `true`. Leave unset or `false` for read-only WebUI deployments. |
+| `WUD_WEB_MUTATIONS_ENABLED` | `false` | Enables browser plan/apply update mutations, candidate security scan refresh jobs, [release risk checks](#release-risk-checks), and Settings container restart when set to `true`. Leave unset or `false` for read-only WebUI deployments. |
 
 ## Environment Overrides Of WebUI Settings
 
@@ -240,7 +240,7 @@ or Compose files is sent.
 |---|---|---|
 | `WUD_RELEASE_RISK_ENABLED` | `false` | Set `true` to turn checks on. Also needs a [Claude API key](#secrets). |
 | `WUD_RELEASE_RISK_MODEL` | `claude-haiku-5-5` | Claude model ID. Changing it makes earlier answers unused; check again to replace them. |
-| `WUD_RELEASE_RISK_MONTHLY_CALLS` | `200` | Most Claude requests per calendar month (UTC). `0` allows none. |
+| `WUD_RELEASE_RISK_MONTHLY_CALLS` | `200` | Most Claude requests per calendar month (UTC). Requests that fail after they may have reached Claude count too. `0` allows none. |
 
 - Checks run only when you select **Check risk**, which needs
   `WUD_WEB_MUTATIONS_ENABLED=true`. Loading a page or refreshing release notes

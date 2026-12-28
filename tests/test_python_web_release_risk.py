@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
@@ -18,8 +19,12 @@ from wudup.config import ConfigError
 from wudup.db import init_db, open_db
 from wudup.lsio_updates import LSIOUpdateClassification
 from wudup.release_note_cache import _upsert_cache
-from wudup.release_notes import ReleaseNoteInfo, release_note_contexts
-from wudup.release_risk import ReleaseRiskConfig, release_risk_request
+from wudup.release_notes import ReleaseNoteInfo, ReleaseNoteLink, release_note_contexts
+from wudup.release_risk import (
+    ReleaseRiskConfig,
+    lsio_app_notes_missing,
+    release_risk_request,
+)
 from wudup.web_config import load_web_settings
 from wudup.web_release_risk import configured_release_risk
 from wudup.wud_file import parse_wud_text
@@ -347,8 +352,20 @@ def _api_error(status: int, message: str = "nope") -> Callable[[Any], Any]:
         (_api_error(404), "no model named claude-haiku-5-5", 0),
         (_api_error(429), "Try again later", 0),
         (_api_error(529), "busy or unavailable", 0),
+        (_api_error(504), "busy or unavailable", 1),
         (_raise(httpx2.ConnectError("no route")), "could not reach", 0),
         (_raise(httpx2.ReadTimeout("slow")), "did not answer in time", 1),
+        (_raise(httpx2.ReadError("reset")), "connection to Claude was lost", 1),
+        (_raise(httpx2.RemoteProtocolError("closed")), "connection to Claude was lost", 1),
+        (lambda _request: httpx2.Response(200, text="<html>"), "could not read", 1),
+        (lambda _request: httpx2.Response(200, json={}), "could not read", 1),
+        (
+            lambda _request: httpx2.Response(
+                200, content=b"<html>", headers={"content-type": "application/json"}
+            ),
+            "could not read",
+            1,
+        ),
     ],
 )
 def test_api_failures_are_plain_retryable_and_leave_notes_working(
@@ -372,6 +389,20 @@ def test_api_failures_are_plain_retryable_and_leave_notes_working(
 
     claude.respond = lambda _request: httpx2.Response(200, json=_message())
     assert app.check(key).status_code == 200
+
+
+def test_answer_with_an_unstorable_character_is_still_saved(
+    tmp_path: Path, claude: FakeClaude
+) -> None:
+    app = _ready_app(tmp_path)
+    claude.respond = lambda _request: httpx2.Response(
+        200, json=_message({**ANSWER, "reason": "Removed\ud800 a setting."})
+    )
+
+    response = app.check(app.items()[0]["risk"]["key"])
+
+    assert response.status_code == 200
+    assert response.json()["risk"]["reason"] == "Removed a setting."
 
 
 def test_monthly_limit_stops_new_calls_but_keeps_stored_answers(
@@ -499,9 +530,9 @@ def test_check_requires_csrf_and_mutations(tmp_path: Path, claude: FakeClaude) -
     assert claude.requests == []
 
 
-def test_lsio_rebuild_of_the_running_version_is_not_sent(
-    tmp_path: Path, claude: FakeClaude
-) -> None:
+def _lsio_app(
+    tmp_path: Path, change_type: str, *link_kinds: str, body: str = NOTES
+) -> tuple[RiskApp, dict[str, Any]]:
     upstream_map = tmp_path / "upstreams.txt"
     upstream_map.write_text("linuxserver/docker-radarr: Radarr/Radarr\n", encoding="utf-8")
     env = {"WUD_WEB_UPSTREAM_MAP": str(upstream_map)}
@@ -522,13 +553,24 @@ def test_lsio_rebuild_of_the_running_version_is_not_sent(
                 image_repo=context.image_repo,
                 upstream_repo=context.upstream_repo,
                 release_tag="5.1.0",
-                body=NOTES,
+                body=body,
+                links=[
+                    ReleaseNoteLink(kind, "https://github.com/acme/app", kind)
+                    for kind in link_kinds
+                ],
                 classification=LSIOUpdateClassification(
-                    change_type="image_rebuild", reason="rebuilt"
+                    change_type=change_type, reason="test"
                 ),
             ),
             "2026-01-01T00:00:00+00:00",
         )
+    return app, placeholder
+
+
+def test_lsio_rebuild_of_the_running_version_is_not_sent(
+    tmp_path: Path, claude: FakeClaude
+) -> None:
+    app, placeholder = _lsio_app(tmp_path, "image_rebuild", "lsio_release")
 
     risk = app.items()[0]["risk"]
 
@@ -536,6 +578,88 @@ def test_lsio_rebuild_of_the_running_version_is_not_sent(
     assert (risk["status"], risk["level"]) == ("skipped", "unknown")
     assert "same app version" in risk["reason"]
     assert claude.requests == []
+
+
+LSIO_PACKAGING = (
+    "**CI Report:**\n\nhttps://ci-tests.test/app/index.html\n\n"
+    "**LinuxServer Changes:**\n\nRebase the image to Alpine 3.23 and update packages.\n\n"
+    "**Remote Changes:**\n\n"
+)
+APP = "Fixed the calendar view and improved search speed for big libraries."
+
+
+@pytest.mark.parametrize(
+    ("body", "app_release_found", "answered", "shown"),
+    [
+        (LSIO_PACKAGING + "Updating to 5.1.0", False, "low", "unknown"),
+        (LSIO_PACKAGING + "Updating to 5.1.0", False, "high", "high"),
+        (
+            LSIO_PACKAGING + "Updating PIP version of homeassistant to 2025.12.3",
+            False,
+            "low",
+            "unknown",
+        ),
+        (
+            LSIO_PACKAGING
+            + "- Updated dependencies:\n  - package one\n- Updating to v1.2.3-beta.1.",
+            False,
+            "low",
+            "unknown",
+        ),
+        # The app's release exists but says nothing itself.
+        (LSIO_PACKAGING + "Updating to 5.1.0", True, "low", "unknown"),
+        (
+            "**Full Changelog**: https://github.com/a/b/compare/1...2\n\n" + LSIO_PACKAGING,
+            True,
+            "low",
+            "unknown",
+        ),
+        ("Rebase the image to Alpine 3.23 and update its packages.", True, "low", "unknown"),
+        (f"{APP}\n\n{LSIO_PACKAGING}", True, "low", "low"),
+        (LSIO_PACKAGING + APP, False, "low", "low"),
+    ],
+)
+def test_lsio_notes_about_only_the_image_are_never_low(
+    tmp_path: Path,
+    claude: FakeClaude,
+    body: str,
+    app_release_found: bool,
+    answered: str,
+    shown: str,
+) -> None:
+    kinds = ("lsio_release", "github_release") if app_release_found else ("lsio_release",)
+    app, _ = _lsio_app(tmp_path, "upstream_update", *kinds, body=body)
+    claude.respond = lambda _request: httpx2.Response(
+        200,
+        json=_message({"risk": answered, "reason": "Base image.", "required_action": ""}),
+    )
+
+    risk = app.check(app.items()[0]["risk"]["key"]).json()["risk"]
+
+    assert risk["level"] == shown
+    assert ("not the changes in the app" in risk["reason"]) == (shown == "unknown")
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["![", "![](", "**", "#", "![a", "<!--", "<!-- --", "<img ", "[", "[a](", '[a](b "', "\n ", "</ "],
+)
+def test_hostile_notes_are_cleaned_in_linear_time(unit: str) -> None:
+    # Cleanup runs on every page load. Quadratic patterns need minutes at this size.
+    note = ReleaseNoteInfo(
+        line_no=1,
+        status="ready",
+        provider="github",
+        image_repo="acme/app",
+        upstream_repo="acme/app",
+        body=NOTES + unit * (512 * 1024 // len(unit)),
+    )
+    started = time.perf_counter()
+
+    assert release_risk_request(note, model="claude-haiku-5-5") is not None
+    lsio_app_notes_missing(note.body, app_release_found=True)
+
+    assert time.perf_counter() - started < 5
 
 
 def test_cleanup_drops_reference_noise_and_keeps_setting_urls() -> None:
