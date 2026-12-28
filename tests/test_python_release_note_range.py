@@ -11,6 +11,7 @@ from email.message import Message
 from typing import Any
 
 from wudup.db import init_db, open_db
+from wudup.release_note_changelog import ChangelogTooLargeError
 from wudup.release_note_models import (
     IncludedRelease,
     ReleaseNoteInfo,
@@ -135,6 +136,20 @@ class SelectIncludedReleasesTests(unittest.TestCase):
             [release(tag) for tag in tags], "1.0.4", "v1.0.5", REPO, page_full=True
         )
         self.assertFalse(truncated)
+
+    def test_full_page_with_one_line_out_of_order_is_truncated(self) -> None:
+        _included, truncated = select_included_releases(
+            [release(tag) for tag in ("v1.0.4", "v1.0.6")],
+            "1.0.4", "v1.0.6", REPO, page_full=True,
+        )
+        self.assertTrue(truncated)
+
+    def test_numeric_suffix_orders_as_a_prerelease(self) -> None:
+        self.assertEqual(selected(["v1.1", "v1.1-1"], "1.0", "v1.1-2"), ["v1.1-1"])
+        self.assertEqual(selected(["v1.1-1"], "1.0", "v1.1-rc1"), ["v1.1-1"])
+        marked = [release("v1.1-1", prerelease=True), release("v1.1-3")]
+        included, _truncated = select_included_releases(marked, "1.0", "v1.2", REPO)
+        self.assertEqual([item["tag_name"] for item in included], ["v1.1-3"])
 
     def test_builds_of_the_installed_and_offered_version_are_ordered(self) -> None:
         old, middle, new = (f"v12.4-202610{day}0000" for day in ("01", "15", "26"))
@@ -392,6 +407,54 @@ class IncludedReleaseRefreshTests(unittest.TestCase):
         )
         self.assertTrue(info.included_incomplete)
 
+    def test_changelog_over_the_size_limit_is_reported_as_unread(self) -> None:
+        page = f"https://github.com/{REPO}/blob/main/CHANGELOG.md"
+        self.releases[1]["body"] = f"[changelog]({page})"
+        self.releases.append(release("v1.7.9", f"[changelog]({page})"))
+        self.failures["raw.githubusercontent.com"] = ChangelogTooLargeError("too large")
+        with self.db() as conn:
+            info = self.refresh(conn)
+        self.assertEqual(
+            [item.changelog_unread for item in info.included_releases], [True, True]
+        )
+        self.assertTrue(info.included_incomplete)
+        # Asking again soon would not help.
+        self.assertFalse(info.included_lookup_failed)
+
+    def test_row_from_before_the_range_check_is_incomplete_and_refreshed(self) -> None:
+        targets = parse_wud_text("ghcr.io/acme/app:1.7.8 tag=1.8.1\n").targets
+        with self.db() as conn:
+            self.refresh(conn)
+            conn.execute(
+                "UPDATE release_note_cache SET metadata_json = "
+                "json_remove(metadata_json, '$.included_releases')"
+            )
+            [old] = cached_release_notes(conn, targets, {})
+            self.assertTrue(old.included_incomplete)
+            info = self.refresh(conn, time="00:15:00")
+        self.assertEqual(self.tags(info), ["v1.8.0"])
+        self.assertFalse(info.included_incomplete)
+
+    def test_overlapping_failed_refresh_keeps_the_other_ones_warning(self) -> None:
+        self.releases[1]["body"] = "Breaking: new port"
+        targets = parse_wud_text("ghcr.io/acme/app:1.7.8 tag=1.8.1\n").targets
+        with self.db() as conn:
+
+            def fetch(url: str) -> object:
+                if url == LIST_URL:
+                    # The other refresh finishes while this one waits, then fails.
+                    self.refresh(conn)
+                    raise TimeoutError("timed out")
+                return self.fetch_json(url)
+
+            [info] = refresh_release_notes(
+                conn, targets, {}, client=GitHubClient(fetch_json=fetch),
+                now="2026-01-01T00:00:01+00:00",
+            )
+            [stored] = cached_release_notes(conn, targets, {})
+        self.assertTrue(info.breaking)
+        self.assertEqual(stored.breaking_reasons, [f"Also included: v1.8.0 {WORDING}"])
+
     def test_one_changelog_shared_by_releases_is_read_once(self) -> None:
         url = f"https://github.com/{REPO}/blob/main/CHANGELOG.md"
         raw = f"https://raw.githubusercontent.com/{REPO}/main/CHANGELOG.md"
@@ -549,6 +612,20 @@ class IncludedReleaseNotificationTests(unittest.TestCase):
             self.reason(replace(note, included_truncated=True)),
             "possible breaking change in v1.8.0, covers at least 3 releases, "
             "not all checked",
+        )
+
+    def test_digest_reason_also_names_a_flagged_offered_release(self) -> None:
+        note = ReleaseNoteInfo(
+            line_no=1, status="ready", provider="github", image_repo=REPO,
+            upstream_repo=REPO, release_tag="v2.0.1", breaking=True,
+            breaking_reasons=[
+                "Major version changes from 1 to 2.", f"Also included: v2.0.0 {WORDING}"
+            ],
+            included_releases=[IncludedRelease("v2.0.0", breaking=True)],
+        )
+        self.assertEqual(
+            self.reason(note),
+            "possible breaking change in v2.0.1 and v2.0.0, covers 2 releases",
         )
 
     def test_unchecked_releases_are_never_routine(self) -> None:

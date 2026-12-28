@@ -103,8 +103,8 @@ Drafts are left out, and prereleases count only when the update itself is one.
 WUDup shows at most 25 releases per update, from the 100 most recent, and says
 `at least` when there may be more. A release that already raised a warning stays
 listed even when newer ones fill the list. WUDup reads at most five linked changelog files for
-the releases in between, and keeps changelog text it already read. Very long notes
-are checked but only linked. If GitHub cannot list the releases, WUDup shows the
+the releases in between, and keeps changelog text it already read. A changelog
+over the size limit counts as unchecked. Very long notes are checked but only linked. If GitHub cannot list the releases, WUDup shows the
 offered release and tries again after 15 minutes. While a release in between is
 unchecked, the WebUI and Discord say so and Discord never lists the update as
 routine. Tags that name no version, such as `latest`, and

@@ -13,13 +13,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from . import web_wud_api
-from .release_note_breaking import BREAKING_WORDING_REASON
 from .release_note_models import ReleaseNoteInfo as ReleaseNoteRecord
 from .release_note_models import ReleaseNoteLink as ReleaseNoteLinkRecord
 from .release_note_models import (
     ReleaseSecurityAssessment as ReleaseSecurityRecord,
 )
-from .release_note_range import covered_releases_text, release_names
+from .release_note_range import (
+    INCLUDED_BREAKING_PREFIX,
+    covered_releases_text,
+    release_names,
+)
 from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .web_models import ReleaseNoteInfo, ReleaseNoteLink, ReleaseSecurityAssessment
 from .wud_file import WudTarget, is_digest_target_line
@@ -137,10 +140,14 @@ def _current_digest_reason(
 
 
 def _breaking_source(note: NotificationReleaseNote) -> str:
-    """Name the releases when only the ones before the offered one are flagged."""
+    """Name every flagged release when one before the offered one is flagged."""
     tags = [release.release_tag for release in note.included_releases if release.breaking]
-    if not tags or BREAKING_WORDING_REASON in note.breaking_reasons:
+    if not tags:
         return ""
+    if any(
+        not reason.startswith(INCLUDED_BREAKING_PREFIX) for reason in note.breaking_reasons
+    ):
+        tags.insert(0, note.release_tag)
     return f" in {release_names(tags)}"
 
 

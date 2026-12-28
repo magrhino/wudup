@@ -185,7 +185,6 @@ def refresh_release_notes(
             continue
         try:
             info = _fetch_release_note(context, active_client, timestamp, cached)
-            error = incomplete_refresh_error(cached, info)
         except Exception as exc:  # noqa: BLE001 - surfaced as structured metadata.
             error = refresh_error_message(context, exc)
             if redact_error is not None:
@@ -199,6 +198,12 @@ def refresh_release_notes(
                 refreshed_at=timestamp,
                 error=error,
             )
+        # Another refresh may have stored warnings while this one waited for GitHub.
+        cached = _cached_info(conn, context)
+        legacy_metadata_cache = (
+            cached.status != "missing" and _cache_metadata_incomplete(conn, context)
+        )
+        error = incomplete_refresh_error(cached, info)
         if error and can_keep_notes(cached):
             if not cached.error:
                 LOGGER.warning(

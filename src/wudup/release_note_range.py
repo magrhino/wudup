@@ -51,6 +51,8 @@ _PRERELEASE_RE = re.compile(
     r"^[-_.]?(?:alpha|beta|rc|pre|dev|nightly|canary|snapshot|unstable|edge|[ab](?=\d))",
     re.IGNORECASE | re.ASCII,
 )
+# ``-1`` is a numeric semver prerelease, as in ``release_tag_matching``.
+_NUMERIC_PRERELEASE_RE = re.compile(r"^-\d+(?:\.\d+)*$", re.ASCII)
 _SUFFIX_PART_RE = re.compile(r"\d+|[a-z]+", re.ASCII)
 _PRERELEASE, _RELEASE, _POST_RELEASE = range(3)
 
@@ -64,6 +66,13 @@ class _VersionKey:
     suffix: tuple[tuple[int, int, str], ...]
     # Orders builds of one version, but only where both sides name a build.
     build: int = field(default=0, compare=False)
+
+    @property
+    def named_prerelease(self) -> bool:
+        """Whether the tag says so itself. Some projects use ``-1`` for a normal
+        release, so a numeric suffix counts only when GitHub marks it."""
+
+        return self.stage == _PRERELEASE and self.suffix[0][0] == 1
 
     def follows(self, other: _VersionKey) -> bool:
         if self == other:
@@ -140,16 +149,22 @@ def listed_release_client(
 
     Moving tags such as ``latest`` name no version, so they have no range."""
 
-    current = _version_key(image_tag_version(context.current_tag))
-    target = _version_key(image_tag_version(context.target_tag))
-    if (
-        context.provider != "github"
-        or current is None
-        or target is None
-        or not target.follows(current)
-    ):
+    if not has_release_range(context.provider, context.current_tag, context.target_tag):
         return None
     return ListedReleaseClient(client, context.upstream_repo)
+
+
+def has_release_range(provider: str, current_tag: str, target_tag: str) -> bool:
+    """Whether an update may include releases between its two versions."""
+
+    current = _version_key(image_tag_version(current_tag))
+    target = _version_key(image_tag_version(target_tag))
+    return (
+        provider == "github"
+        and current is not None
+        and target is not None
+        and target.follows(current)
+    )
 
 
 def add_included_releases(
@@ -176,7 +191,7 @@ def add_included_releases(
     lookup_failed = False
     for release in releases:
         tag = str(release.get("tag_name") or "")
-        over_limit = files.over_limit
+        refused = files.refused
         body, links, failed = _release_body_with_changelog(
             changelogs, context.upstream_repo, str(release.get("body") or ""), tag
         )
@@ -192,7 +207,7 @@ def add_included_releases(
                 body=body,
                 breaking=has_breaking_wording(body),
                 has_changelog=bool(links),
-                changelog_unread=failed or files.over_limit > over_limit,
+                changelog_unread=failed or files.refused > refused,
             )
         )
     releases_url = f"{_github_url(context.upstream_repo)}/releases"
@@ -228,7 +243,7 @@ def select_included_releases(
         if not release.get("draft")
         and (key := _listed_key(str(release.get("tag_name") or ""), repo)) is not None
     ]
-    with_prereleases = offered.stage == _PRERELEASE or any(
+    with_prereleases = offered.named_prerelease or any(
         release.get("prerelease") and release.get("tag_name") == offered_release_tag
         for _key, release in listed
     )
@@ -240,7 +255,7 @@ def select_included_releases(
         and (offered.follows(key) or _same_version(key, offered))
         and (
             with_prereleases
-            or not (release.get("prerelease") or key.stage == _PRERELEASE)
+            or not (release.get("prerelease") or key.named_prerelease)
         )
     ]
     page_too_short = page_full and not _reaches_installed(
@@ -280,9 +295,12 @@ def _reaches_installed(
     )
     if position is None:
         return False
-    if (*current.numbers, 0, 0)[:2] == (*offered.numbers, 0, 0)[:2]:
-        return True
-    return not any(key.follows(current) for key in newest_first[position + 1 :])
+    # Within one version line, newer lines published earlier say nothing.
+    same_line = (*current.numbers, 0, 0)[:2] == (*offered.numbers, 0, 0)[:2]
+    return not any(
+        key.follows(current) and not (same_line and key > offered)
+        for key in newest_first[position + 1 :]
+    )
 
 
 def report_included_breaking(info: ReleaseNoteInfo) -> ReleaseNoteInfo:
@@ -344,12 +362,13 @@ class _ChangelogFiles:
     def __init__(self, client: GitHubClient) -> None:
         self._client = client
         self._results: dict[str, str | Exception] = {}
-        self.over_limit = 0
+        # Reads WUDup declined because of a limit, so asking again would not help.
+        self.refused = 0
 
     def get_text(self, url: str) -> str:
         if url not in self._results:
             if len(self._results) >= INCLUDED_CHANGELOG_FILES_MAX:
-                self.over_limit += 1
+                self.refused += 1
                 raise ChangelogTooLargeError(
                     "WUDup reads at most "
                     f"{INCLUDED_CHANGELOG_FILES_MAX} changelog files for one update"
@@ -359,6 +378,8 @@ class _ChangelogFiles:
             except Exception as exc:  # noqa: BLE001 - raised below for every release.
                 self._results[url] = exc
         result = self._results[url]
+        if isinstance(result, ChangelogTooLargeError):
+            self.refused += 1
         if isinstance(result, Exception):
             raise result
         return result
@@ -386,5 +407,6 @@ def _version_key(version: str) -> _VersionKey | None:
         (0, int(part), "") if part.isdigit() else (1, 0, part)
         for part in _SUFFIX_PART_RE.findall(suffix)
     )
-    stage = _PRERELEASE if _PRERELEASE_RE.match(suffix) else _POST_RELEASE
+    prerelease = _PRERELEASE_RE.match(suffix) or _NUMERIC_PRERELEASE_RE.match(suffix)
+    stage = _PRERELEASE if prerelease else _POST_RELEASE
     return _VersionKey(tuple(numbers), stage, parts)
