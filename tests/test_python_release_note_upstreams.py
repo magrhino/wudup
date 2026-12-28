@@ -390,6 +390,7 @@ class ReleaseNoteUpstreamRefreshTests(unittest.TestCase):
         parsed = parse_wud_text("caddy:2.11.8\n")
         client = GitHubClient(
             fetch_json=lambda url: {
+                "https://api.github.com/repos/caddyserver/caddy/releases?per_page=100": [],
                 "https://api.github.com/repos/caddyserver/caddy/releases/tags/v2.11.9": (
                     _release("caddyserver/caddy", "v2.11.9")
                 ),

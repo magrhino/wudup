@@ -229,6 +229,7 @@ def release_notes_response(
     redacted_items: list[ReleaseNoteInfo] = []
     for item in items:
         data = asdict(item)
+        data["included_incomplete"] = item.included_incomplete
         data["error"] = _redact_sensitive_text(settings, str(data.get("error", "")))
         redacted_items.append(ReleaseNoteInfo.model_validate(data))
     redacted_items = _annotate_notification_state(settings, redacted_items, source)

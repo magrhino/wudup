@@ -10,6 +10,7 @@ import urllib.error
 from dataclasses import replace
 
 from .release_note_models import (
+    IncludedRelease,
     ReleaseNoteContext,
     ReleaseNoteInfo,
     ReleaseSecurityAssessment,
@@ -23,6 +24,10 @@ from .release_note_security import SECURITY_BACKFILL_FAILURE_REASON_CODE
 # "not_found" is also an answer from GitHub, and its links are part of the
 # notification key.
 _KEPT_STATUSES = frozenset({"ready", "not_found"})
+
+
+# Bounds the flagged releases kept beyond the normal list.
+KEPT_FLAGGED_RELEASES_MAX = 24
 
 
 def can_keep_notes(cached: ReleaseNoteInfo) -> bool:
@@ -75,6 +80,15 @@ def incomplete_refresh_error(cached: ReleaseNoteInfo, info: ReleaseNoteInfo) -> 
             f"Could not load the changelog linked from the {info.upstream_repo} "
             "release. WUDup tries again after 15 minutes."
         )
+    if (
+        info.included_lookup_failed
+        and not info.included_releases
+        and cached.included_releases
+    ):
+        return (
+            f"Could not list the {info.upstream_repo} releases this update includes. "
+            "WUDup tries again after 15 minutes."
+        )
     if _verified_security_lost(cached.security, info.security):
         token_note = (
             f" {GITHUB_TOKEN_REJECTED_MESSAGE}"
@@ -121,6 +135,61 @@ def keep_earlier_changelog(
         breaking=bool(reasons),
         breaking_reasons=reasons,
         links=[*info.links, *(link for link in cached.links if link.kind == "changelog")],
+    )
+
+
+def keep_earlier_included(
+    cached: ReleaseNoteInfo, info: ReleaseNoteInfo
+) -> ReleaseNoteInfo:
+    """Return ``info`` with warnings WUDup already found in included releases.
+
+    A newly published release can push a flagged one off the end of a cut-off list,
+    although the update still includes it, so flagged releases stay listed. Each release is compared by its own tag, because their changelogs fail, vanish, or
+    exceed the file limit independently. As in ``keep_earlier_changelog``, dropping the
+    text would silently clear its warnings, so flags found in either count."""
+
+    if cached.status != "ready":
+        return info
+    earlier = {
+        release.release_tag: release
+        for release in cached.included_releases
+        if release.has_changelog
+    }
+    included = [
+        release
+        if release.has_changelog or release.release_tag not in earlier
+        else _with_earlier_changelog(earlier[release.release_tag], release)
+        for release in info.included_releases
+    ]
+    if info.included_truncated:
+        listed = {info.release_tag, *(release.release_tag for release in included)}
+        flagged = [
+            release
+            for release in cached.included_releases
+            if (release.breaking or release.security_signal)
+            and release.release_tag not in listed
+        ]
+        included.extend(flagged[:KEPT_FLAGGED_RELEASES_MAX])
+    return replace(info, included_releases=included)
+
+
+def _with_earlier_changelog(
+    earlier: IncludedRelease, release: IncludedRelease
+) -> IncludedRelease:
+    new_text = [
+        part for part in release.body.split("\n\n") if part.strip() not in earlier.body
+    ]
+    return replace(
+        release,
+        # Omitted text stays omitted; its flags and advisory IDs were kept.
+        body="" if earlier.body_omitted else "\n\n".join([*new_text, earlier.body]),
+        body_omitted=earlier.body_omitted,
+        breaking=release.breaking or earlier.breaking,
+        security_signal=release.security_signal or earlier.security_signal,
+        advisory_ids=sorted({*release.advisory_ids, *earlier.advisory_ids}),
+        has_changelog=True,
+        # The checks saw this changelog when it was read.
+        changelog_unread=False,
     )
 
 

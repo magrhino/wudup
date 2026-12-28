@@ -674,6 +674,18 @@ export interface ReleaseSecurityAssessment {
   lookup_truncated: boolean;
 }
 
+export interface IncludedRelease {
+  release_tag: string;
+  title: string;
+  published_at: string;
+  url: string;
+  body: string;
+  body_omitted: boolean;
+  breaking: boolean;
+  security_signal: boolean;
+  changelog_unread?: boolean;
+}
+
 export interface ReleaseNoteInfo {
   line_no: number;
   status: string;
@@ -691,6 +703,10 @@ export interface ReleaseNoteInfo {
   body?: string;
   classification?: ReleaseNoteClassification;
   security: ReleaseSecurityAssessment;
+  included_releases?: IncludedRelease[];
+  included_truncated?: boolean;
+  included_lookup_failed?: boolean;
+  included_incomplete?: boolean;
   notification_key: string;
   notification_status: string;
   notification_last_sent_at: string;

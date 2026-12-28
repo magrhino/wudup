@@ -36,9 +36,12 @@ def drop_installed_breaking_wording(
 ) -> ReleaseNoteInfo:
     """Return ``info`` without the wording reason when none of it is new.
 
-    Other reasons, such as a major version change, are kept."""
+    Flags of included releases are dropped the same way. Other reasons, such as a
+    major version change, are kept."""
 
-    if BREAKING_WORDING_REASON not in info.breaking_reasons:
+    if BREAKING_WORDING_REASON not in info.breaking_reasons and not any(
+        release.breaking for release in info.included_releases
+    ):
         return info
     try:
         installed_body = _installed_notes(context, info, client)
@@ -52,7 +55,20 @@ def drop_installed_breaking_wording(
             exc,
         )
         return info
-    if has_breaking_wording(info.body, installed_body):
+    info = replace(
+        info,
+        included_releases=[
+            replace(
+                release,
+                breaking=release.breaking
+                and has_breaking_wording(release.body, installed_body),
+            )
+            for release in info.included_releases
+        ],
+    )
+    if BREAKING_WORDING_REASON not in info.breaking_reasons or has_breaking_wording(
+        info.body, installed_body
+    ):
         return info
     reasons = [r for r in info.breaking_reasons if r != BREAKING_WORDING_REASON]
     return replace(info, breaking=bool(reasons), breaking_reasons=reasons)

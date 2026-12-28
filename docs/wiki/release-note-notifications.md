@@ -90,6 +90,26 @@ already loaded for the same release is kept, with its warnings, even if the file
 is later removed or the release is edited. An outdated warning can therefore stay
 until the next release or until the changelog section loads again.
 
+## Updates That Cover Several Releases
+
+When an update jumps versions, such as `v1.7.8` to `v1.8.1`, WUDup also reads the
+GitHub releases in between. The release-notes panel says how many releases the
+update covers and lists the earlier ones, newest first. Breaking-change and
+security checks read all of them and name the release that raised a warning.
+Discord summaries show the count, name a flagged release, and link the project's
+releases page.
+
+Drafts are left out, and prereleases count only when the update itself is one.
+WUDup shows at most 25 releases per update, from the 100 most recent, and says
+`at least` when there may be more. A release that already raised a warning stays
+listed even when newer ones fill the list. WUDup reads at most five linked changelog files for
+the releases in between, and keeps changelog text it already read. A changelog
+over the size limit counts as unchecked. Very long notes are checked but only linked. If GitHub cannot list the releases, WUDup shows the
+offered release and tries again after 15 minutes. While a release in between is
+unchecked, the WebUI and Discord say so and Discord never lists the update as
+routine. Tags that name no version, such as `latest`, and
+LinuxServer.io images show one release as before.
+
 ## Security Evidence
 
 WUDup scans the resolved release title and body for bounded urgency signals,
@@ -124,7 +144,8 @@ Version proof deliberately accepts only `v?MAJOR.MINOR[.PATCH]`, exact-version
 lists, and comma-separated `<`, `<=`, `>`, `>=`, or `=` comparisons.
 Prereleases, wildcards, branches, suffixes, malformed values, and compound
 ranges are not treated as verified exposure. WUDup extracts at most eight
-advisory IDs and resolves at most four advisories per release. If no fetched
+advisory IDs and resolves at most four advisories per update, starting with the
+offered release. If no fetched
 advisory independently proves exposure, capped, rate-limited, timed-out, or
 failed lookups become `Needs review`. `advisory_lookup_failed`,
 `advisory_unresolved`, and `security_backfill_failed` use the 15-minute cache

@@ -233,7 +233,10 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertEqual(items[0].security.outcome, "ordinary")
         self.assertEqual(
             calls,
-            ["https://api.github.com/repos/acme/app/releases/tags/v1.2.1"],
+            [
+                "https://api.github.com/repos/acme/app/releases?per_page=100",
+                "https://api.github.com/repos/acme/app/releases/tags/v1.2.1",
+            ],
         )
 
     def test_security_assessment_verifies_exact_high_advisory_exposure(self) -> None:
@@ -241,6 +244,8 @@ class ReleaseNotesTests(unittest.TestCase):
         advisory_id = "GHSA-aaaa-bbbb-cccc"
 
         def fetch_json(url: str) -> object:
+            if url.endswith("/releases?per_page=100"):
+                return []
             if "/releases/tags/" in url:
                 return {
                     "tag_name": "v1.2.1",
@@ -288,6 +293,8 @@ class ReleaseNotesTests(unittest.TestCase):
         cve_id = "CVE-2026-12345"
 
         def fetch_json(url: str) -> object:
+            if url.endswith("/releases?per_page=100"):
+                return []
             if "/releases/tags/" in url:
                 return {
                     "tag_name": "v1.2.1",
@@ -351,6 +358,8 @@ class ReleaseNotesTests(unittest.TestCase):
 
         def fetch_json(url: str) -> object:
             nonlocal advisory_calls
+            if url.endswith("/releases?per_page=100"):
+                return []
             if "/releases/tags/" in url:
                 return {
                     "tag_name": "v1.2.1",
@@ -399,6 +408,8 @@ class ReleaseNotesTests(unittest.TestCase):
 
         def fetch_json(url: str) -> object:
             nonlocal advisory_calls
+            if url.endswith("/releases?per_page=100"):
+                return []
             if "/releases/tags/" in url:
                 return {
                     "tag_name": "v1.2.1",
@@ -442,8 +453,10 @@ class ReleaseNotesTests(unittest.TestCase):
         parsed = parse_wud_text("ghcr.io/acme/app:1.2.0 tag=1.2.1\n")
         calls = 0
 
-        def fetch_json(_url: str) -> object:
+        def fetch_json(url: str) -> object:
             nonlocal calls
+            if url.endswith("/releases?per_page=100"):
+                return []
             calls += 1
             return {
                 "tag_name": "v1.2.1",
@@ -1410,7 +1423,8 @@ class ReleaseNotesTests(unittest.TestCase):
                 item.security.reason_code,
                 release_notes_module.SECURITY_BACKFILL_FAILURE_REASON_CODE,
             )
-        self.assertEqual(failed_calls, 2)
+        # Each attempt asks for the release list, then for the release itself.
+        self.assertEqual(failed_calls, 4)
 
     def test_lsio_branch_tracking_fetches_matching_release(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

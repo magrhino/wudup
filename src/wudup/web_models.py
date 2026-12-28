@@ -994,6 +994,17 @@ class ReleaseSecurityAssessment(BaseModel):
     advisory_ids: list[str] = Field(default_factory=list)
     lookup_truncated: bool = False
 
+class IncludedRelease(BaseModel):
+    release_tag: str
+    title: str = ""
+    published_at: str = ""
+    url: str = ""
+    body: str = ""
+    body_omitted: bool = False
+    breaking: bool = False
+    security_signal: bool = False
+    changelog_unread: bool = False
+
 class ReleaseNoteInfo(BaseModel):
     line_no: int
     status: str
@@ -1015,6 +1026,10 @@ class ReleaseNoteInfo(BaseModel):
     security: ReleaseSecurityAssessment = Field(
         default_factory=ReleaseSecurityAssessment
     )
+    included_releases: list[IncludedRelease] = Field(default_factory=list)
+    included_truncated: bool = False
+    included_lookup_failed: bool = False
+    included_incomplete: bool = False
     notification_key: str = ""
     notification_status: str = "new"
     notification_last_sent_at: str = ""
