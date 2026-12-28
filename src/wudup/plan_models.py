@@ -278,6 +278,8 @@ class PendingGroupingItem:
     selection_id: str = ""
     # Runtime services that run WUDup's own image; the WebUI cannot apply these.
     self_update_services: tuple[str, ...] = ()
+    # Runtime services serving WUDup's DOCKER_HOST; the WebUI cannot apply these.
+    docker_endpoint_services: tuple[str, ...] = ()
     platform: str = ""
     platform_os: str = ""
     platform_architecture: str = ""

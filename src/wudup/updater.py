@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
+    from .run_lock import RunLock
     from .updater_models import (
         DigestPinCandidate,
         DigestPinUpdate,
@@ -97,6 +98,7 @@ class UpdateFromWudRunner(
         self.audit_conn: sqlite3.Connection | None = None
         self.audit_run_id: int | None = None
         self.audit_db_path: Path | None = None
+        self.run_lock: RunLock | None = None
         self.applied_digest_pins: dict[tuple[int, int, str], DigestPinUpdate] = {}
         self.applied_digest_unpins: dict[
             tuple[int, int, str],
@@ -164,6 +166,7 @@ class UpdateFromWudRunner(
             if not opts.wud_file.is_file():
                 raise UpdaterError(f"List file not found: {opts.wud_file}")
 
+            self._recover_cut_off_runs(confirmed=opts.assume_yes)
             parsed, excluded_tags = self._parse_wud_files()
 
             if not parsed.targets and not excluded_tags.targets:
@@ -247,6 +250,8 @@ class UpdateFromWudRunner(
                 return 0
 
             self._confirm_before_mutation()
+            if not opts.assume_yes:
+                self._recover_cut_off_runs(confirmed=True)
             in_flight = self._prepare_mutation(
                 parsed,
                 matches,
@@ -308,8 +313,7 @@ class UpdateFromWudRunner(
             self._abort_run(lock)
             raise
         finally:
-            if self.audit_conn is not None:
-                self.audit_conn.close()
+            updater_audit.close_audit(self)
             lock.close()
 
     def _handle_no_matches(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import re
 import stat
@@ -12,6 +13,11 @@ from pathlib import Path
 
 _NUMERIC_ID_RE = re.compile(r"^\d+$", re.ASCII)
 _OWNER_PAIR_ERROR = "OUT_UID and OUT_GID/OUT_GUID must be set together"
+# Filesystems that cannot sync a directory report one of these; the rename is
+# then as durable as that filesystem allows, so there is nothing left to do.
+_DIRECTORY_SYNC_UNSUPPORTED = frozenset(
+    {errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
+)
 
 
 class OwnerConfigError(ValueError):
@@ -164,6 +170,19 @@ def atomic_rewrite(
                 tmp_path.unlink()
             except FileNotFoundError:
                 pass
+
+
+def fsync_directory(directory: Path) -> None:
+    """Make a renamed file's new name survive a crash or power loss."""
+
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        if exc.errno not in _DIRECTORY_SYNC_UNSUPPORTED:
+            raise
+    finally:
+        os.close(fd)
 
 
 def _present(value: int | str | None) -> bool:

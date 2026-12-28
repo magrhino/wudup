@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from threading import Lock
@@ -42,6 +43,7 @@ from . import (
     web_retag_targets,
     web_retags,
     web_rollback,
+    web_run_recovery,
     web_runs,
     web_scheduler,
     web_security,
@@ -54,6 +56,7 @@ from . import (
     web_wud_api,
 )
 from .config import ConfigError
+from .db import DatabaseError
 from .self_update import edge_build_version
 
 DEFAULT_WEB_PORT = 7417
@@ -91,6 +94,7 @@ def create_app(
     web_scheduler.initialize_auto_update_scheduler_state(app.state)
     web_wud_api.initialize_pending_observation_cache(active_settings)
     web_wud_api.startup_probe(active_settings)
+    web_run_recovery.recover_at_startup(active_settings)
     if not active_settings.dev_no_auth:
         app.state.web_setup_claim = web_auth._prepare_web_auth_state(
             active_settings
@@ -620,7 +624,11 @@ def run_web_from_namespace(args: object) -> int:
         print(exc, file=sys.stderr)
         return 1
 
-    app = create_app(settings)
+    try:
+        app = create_app(settings)
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        print(web_startup.startup_failure_message(settings, exc), file=sys.stderr)
+        return 1
     setup_claim = str(getattr(app.state, "web_setup_claim", ""))
     web_startup.print_web_startup_summary(
         settings,

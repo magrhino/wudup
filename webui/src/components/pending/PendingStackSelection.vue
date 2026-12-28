@@ -10,6 +10,7 @@ import type {
   SecurityScanInfo,
 } from "../../api/client";
 import type {
+  DockerEndpointPendingItem,
   RuntimeDeferredPendingItem,
   SnoozedPendingItem,
 } from "../../views/pending/snoozeSelection";
@@ -47,6 +48,7 @@ defineProps<{
   stackGroups: PendingStackGroup[];
   stoppedItems: RuntimeDeferredPendingItem[];
   selfUpdateItems: SnoozedPendingItem[];
+  dockerEndpointItems: DockerEndpointPendingItem[];
   stackHasSelection: (group: PendingStackGroup) => boolean;
   stackIndeterminate: (group: PendingStackGroup) => boolean;
   stackSelected: (group: PendingStackGroup) => boolean;
@@ -107,6 +109,9 @@ function verifiedLineNumbers(group: PendingStackGroup): number[] {
     />
 
     <PendingSnoozedEntriesPanel
+      :release-note-for="releaseNoteFor"
+      :release-note-reason="releaseNoteReason"
+      :release-note-status="releaseNoteStatus"
       :risk-cues="riskCues"
       :security-scan-for="securityScanFor"
       :selected-selection-key-set="selectedSelectionKeySet"
@@ -114,6 +119,7 @@ function verifiedLineNumbers(group: PendingStackGroup): number[] {
       :snoozed-items="snoozedItems"
       :stopped-items="stoppedItems"
       :self-update-items="selfUpdateItems"
+      :docker-endpoint-items="dockerEndpointItems"
       :tag-input-props="tagInputProps"
       :tag-override-value="tagOverrideValue"
       @toggle-item="(item, checked) => emit('toggleItem', item, checked)"
@@ -175,6 +181,7 @@ function verifiedLineNumbers(group: PendingStackGroup): number[] {
         !snoozedItems.length &&
         !stoppedItems.length &&
         !selfUpdateItems.length &&
+        !dockerEndpointItems.length &&
         !unmatchedItems.length
       "
       :latest-run-id="latestRunId"

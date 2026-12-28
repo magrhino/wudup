@@ -113,6 +113,20 @@ describe("Pending review decision summary", () => {
     expect(pinned.unresolved).toEqual([]);
   });
 
+  it("says when releases in between were not all checked", () => {
+    const { plan, note, scan } = evidenceFixture();
+    note.included_incomplete = true;
+    const result = reviewEvidence(plan, [note], [scan], false, "");
+    expect(result.gaps.join(" ")).toContain("ot every release in between could be checked");
+  });
+
+  it("says when matching release notes were kept after a failed refresh", () => {
+    const { plan, note, scan } = evidenceFixture();
+    note.error = "GitHub could not be reached.";
+    const result = reviewEvidence(plan, [note], [scan], false, "");
+    expect(result.gaps.join(" ")).toContain("Release notes may be out of date. GitHub could not be reached.");
+  });
+
   it("does not apply another candidate's release or scan evidence to an override on the same queue line", () => {
     const { plan, note, scan } = evidenceFixture();
     Object.assign(plan.stacks[0]!.lines[0]!, { target_image: "repo/app:3.0.0", digest: "sha256:new" });

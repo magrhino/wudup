@@ -85,6 +85,8 @@ class CommandRunner:
     ) -> None:
         self._env = dict(env) if env is not None else None
         self._isolate_process_group = isolate_process_group
+        # Kept open in commands, so a run's lock lasts as long as its commands.
+        self.inherited_descriptors: tuple[int, ...] = ()
 
     def capture(
         self,
@@ -136,6 +138,7 @@ class CommandRunner:
                 cwd=str(cwd_path) if cwd_path is not None else None,
                 env=merged_env,
                 stdin=subprocess.DEVNULL,
+                pass_fds=self.inherited_descriptors,
                 capture_output=True,
                 text=True,
                 check=False,
@@ -199,6 +202,7 @@ class CommandRunner:
                 cwd=str(cwd_path) if cwd_path is not None else None,
                 env=self._command_env(argv, env),
                 stdin=subprocess.DEVNULL,
+                pass_fds=self.inherited_descriptors,
                 check=False,
             )
             result = CommandResult(
@@ -247,6 +251,7 @@ class CommandRunner:
                 cwd=str(cwd_path) if cwd_path is not None else None,
                 env=self._command_env(argv, env),
                 stdin=subprocess.DEVNULL,
+                pass_fds=self.inherited_descriptors,
                 stdout=slave_fd,
                 stderr=slave_fd,
                 close_fds=True,
@@ -325,6 +330,7 @@ class CommandRunner:
                 cwd=str(cwd_path) if cwd_path is not None else None,
                 env=self._command_env(argv, env),
                 stdin=subprocess.DEVNULL,
+                pass_fds=self.inherited_descriptors,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

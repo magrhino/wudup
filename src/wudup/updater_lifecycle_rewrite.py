@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from . import compose_rewrite
+from . import compose_rewrite, run_recovery
 from .compose import ComposeStack, ServiceImage
 from .updater_lifecycle_state import _RunnerDelegatingMixin, _StackUpdateState
 from .updater_models import (
@@ -367,6 +367,10 @@ class _LifecycleRewriteMixin(_RunnerDelegatingMixin):
                 note=str(exc),
             )
             return StackStatus("failure", "compose-backup-failed")
+        if self.audit_conn is not None and self.audit_run_id is not None:
+            run_recovery.record_compose_backup(
+                self.audit_conn, self.audit_run_id, stack, state.compose_backup
+            )
         return None
 
     def _discard_compose_backup(

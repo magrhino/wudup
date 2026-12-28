@@ -211,6 +211,35 @@ def _endpoint_block(
     )
 
 
+def docker_endpoint_container_ids(
+    docker: Any,
+    details: Iterable[dict[str, object]],
+    endpoint: DockerEndpoint,
+    *,
+    timeout_seconds: float,
+) -> set[str]:
+    """Return IDs of already inspected containers that may serve ``endpoint``."""
+
+    by_id = {
+        container_id: item
+        for item in details
+        if isinstance(container_id := item.get("Id"), str) and container_id
+    }
+
+    def inspect(container: str) -> dict[str, object]:
+        if container not in by_id:
+            by_id[container] = docker.container_dns_details(
+                container, timeout_seconds=timeout_seconds,
+            )
+        return by_id[container]
+
+    return {
+        container_id
+        for container_id, item in tuple(by_id.items())
+        if container_serves_docker_endpoint(_network_owner_details(item, inspect), endpoint)
+    }
+
+
 def _docker_endpoint_services(
     docker: Any,
     container_ids: Sequence[str],

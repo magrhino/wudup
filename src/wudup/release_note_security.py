@@ -8,10 +8,11 @@ from __future__ import annotations
 import re
 import urllib.parse
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .release_note_models import (
+    IncludedRelease,
     ReleaseNoteContext,
     ReleaseNoteInfo,
     ReleaseNoteLink,
@@ -31,6 +32,7 @@ from .release_note_providers import (
     _object_list,
     _object_or_none,
 )
+from .release_note_range import release_names
 
 SECURITY_SIGNAL_RE = re.compile(
     r"\bupdate\s+asap\b|\bcritical\b|\bsecurity\b|"
@@ -78,29 +80,91 @@ class _FetchedAdvisory:
     repository_matched: bool = False
 
 
+def mark_included_security_signals(info: ReleaseNoteInfo) -> ReleaseNoteInfo:
+    """Mark included releases that use security wording, with their advisory IDs."""
+
+    marked: list[IncludedRelease] = []
+    for release in info.included_releases:
+        text = _included_signal_text(release)[:SECURITY_SIGNAL_SCAN_MAX_CHARS]
+        marked.append(
+            replace(
+                release,
+                security_signal=bool(SECURITY_SIGNAL_RE.search(text)),
+                # One more than is ever used, so a cut-off list is still noticed.
+                advisory_ids=_advisory_ids_in(text)[: SECURITY_ADVISORY_ID_MAX + 1],
+            )
+        )
+    return replace(info, included_releases=marked)
+
+
+def _advisory_ids_in(text: str) -> list[str]:
+    return sorted({match.group(0).upper() for match in ADVISORY_ID_RE.finditer(text)})
+
+
 def assess_release_security(
     context: ReleaseNoteContext,
     info: ReleaseNoteInfo,
     client: GitHubClient,
 ) -> tuple[ReleaseSecurityAssessment, list[ReleaseNoteLink]]:
-    """Classify security urgency without treating release prose as exposure proof."""
+    """Classify security urgency without treating release prose as exposure proof.
 
-    signal_text = "\n".join(
+    Included releases with security wording are assessed together with the offered
+    one, and named in the reason."""
+
+    assessment, links = _assess_security(context, info, client)
+    tags = [
+        release.release_tag
+        for release in info.included_releases
+        if release.security_signal
+    ]
+    if tags and assessment.outcome != "ordinary":
+        assessment = replace(
+            assessment,
+            reason=(
+                f"{assessment.reason} Security wording found in included "
+                f"{'release' if len(tags) == 1 else 'releases'} {release_names(tags)}."
+            ),
+        )
+    return assessment, links
+
+
+def _included_signal_text(release: IncludedRelease) -> str:
+    return f"{release.title}\n{release.body}"
+
+
+def _assess_security(
+    context: ReleaseNoteContext,
+    info: ReleaseNoteInfo,
+    client: GitHubClient,
+) -> tuple[ReleaseSecurityAssessment, list[ReleaseNoteLink]]:
+    offered_text = "\n".join(
         [info.title, _security_signal_body(context, info), *(link.url for link in info.links)]
     )
-    scanned_text = signal_text[:SECURITY_SIGNAL_SCAN_MAX_CHARS]
-    if not SECURITY_SIGNAL_RE.search(scanned_text):
+    included = [
+        release for release in info.included_releases if release.security_signal
+    ]
+    scanned_text = offered_text[:SECURITY_SIGNAL_SCAN_MAX_CHARS]
+    if not included and not SECURITY_SIGNAL_RE.search(scanned_text):
         return ReleaseSecurityAssessment(), []
 
-    extracted_ids = sorted(
-        {match.group(0).upper() for match in ADVISORY_ID_RE.finditer(scanned_text)}
+    # Newest release first, so lookups are spent on the offered release before older
+    # ones when there are more advisories than WUDup checks.
+    offered_ids = _advisory_ids_in(scanned_text)
+    extracted_ids = list(
+        dict.fromkeys(
+            [*offered_ids, *(item for release in included for item in release.advisory_ids)]
+        )
     )
     lookup_truncated = (
-        len(signal_text) > SECURITY_SIGNAL_SCAN_MAX_CHARS
+        any(
+            len(text) > SECURITY_SIGNAL_SCAN_MAX_CHARS
+            for text in (offered_text, *map(_included_signal_text, included))
+        )
         or len(extracted_ids) > SECURITY_ADVISORY_ID_MAX
         or len(extracted_ids) > SECURITY_ADVISORY_FETCH_MAX
     )
     advisory_ids = extracted_ids[:SECURITY_ADVISORY_ID_MAX]
+    checked_offered_ids = [item for item in advisory_ids if item in offered_ids]
     advisories, lookup_failed, fetch_truncated, token_rejected = _fetch_security_advisories(
         client,
         context,
@@ -120,6 +184,17 @@ def assess_release_security(
     if verified:
         verified_severity = _highest_advisory_severity(verified)
         verified_ids = _advisory_ids([], verified)
+        # These IDs identify the alert in the notification history. Another advisory
+        # that only an included release mentions must not send the alert again.
+        alert_ids = _advisory_ids(
+            checked_offered_ids,
+            [
+                advisory
+                for advisory in advisories
+                if advisory in verified
+                or not set(offered_ids).isdisjoint(_advisory_ids([], [advisory]))
+            ],
+        )
         current_version, target_version = _security_versions(context, info)
         identifier = verified_ids[0] if verified_ids else "a GitHub advisory"
         incomplete = (
@@ -137,8 +212,9 @@ def assess_release_security(
                     f"affects {current_version} and is patched by {target_version}."
                     f"{incomplete}{token_note}"
                 ),
-                advisory_ids=advisory_ids,
+                advisory_ids=alert_ids,
                 lookup_truncated=lookup_truncated,
+                lookup_failed=lookup_failed,
             ),
             links,
         )
@@ -155,6 +231,7 @@ def assess_release_security(
                 ),
                 advisory_ids=advisory_ids,
                 lookup_truncated=True,
+                lookup_failed=lookup_failed,
             ),
             links,
         )
@@ -170,6 +247,7 @@ def assess_release_security(
                     f"{token_note}"
                 ),
                 advisory_ids=advisory_ids,
+                lookup_failed=True,
             ),
             links,
         )
@@ -272,6 +350,7 @@ def security_assessment_from_mapping(value: object) -> ReleaseSecurityAssessment
             else []
         ),
         lookup_truncated=bool(value.get("lookup_truncated")),
+        lookup_failed=bool(value.get("lookup_failed")),
     )
 
 

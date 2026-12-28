@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import compose_rewrite
+from . import compose_rewrite, run_recovery
 from .db import (
     DatabaseError,
     connect_db,
@@ -38,6 +38,7 @@ from .file_ops import (
 )
 from .images import image_repo_ref
 from .naming import DB_FILENAME
+from .run_lock import acquire_run_lock
 from .updater_audit_evidence import event_metadata_for_match
 from .updater_digest_pin import _digest_pin_match_tag
 from .updater_matching import (
@@ -184,6 +185,11 @@ def start_audit(
         runner.audit_db_path = audit_db_path
         init_db(conn)
         runner.audit_conn = conn
+        runner.run_lock = acquire_run_lock(audit_db_path, runner.owner)
+        if runner.run_lock is not None:
+            runner.command_runner.inherited_descriptors = (
+                runner.run_lock.descriptor,
+            )
         runner.audit_run_id = insert_update_run(
             conn,
             status="started",
@@ -191,7 +197,9 @@ def start_audit(
             mode=runner.options.mode,
             wud_file=runner.options.wud_file_label or str(runner.options.wud_file),
             log_file=str(runner.log_file),
-            metadata_json=runner.options.metadata_json,
+            metadata_json=run_recovery.run_metadata(
+                runner.options.metadata_json, runner.run_lock
+            ),
         )
         for target in parsed.targets:
             insert_pending_update(
@@ -219,6 +227,15 @@ def start_audit(
         raise UpdaterError(f"Could not initialize audit database: {exc}") from exc
 
 
+def close_audit(runner: Any) -> None:
+    """Close the audit database and stop marking the run as alive."""
+    if runner.audit_conn is not None:
+        runner.audit_conn.close()
+    if runner.run_lock is not None:
+        runner.command_runner.inherited_descriptors = ()
+        runner.run_lock.release()
+
+
 def finish_audit_run(
     runner: Any,
     status: str,
@@ -235,7 +252,8 @@ def finish_audit_run(
                 """
                 UPDATE update_runs
                 SET status = ?,
-                    finished_at = ?
+                    finished_at = ?,
+                    metadata_json = json_remove(metadata_json, '$.run_lock')
                 WHERE id = ?
                   AND finished_at IS NULL
                 """,

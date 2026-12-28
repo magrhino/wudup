@@ -95,7 +95,9 @@ def test_pending_runs_each_runtime_lookup_once_per_service(stacks_client) -> Non
                 "compose config json": STACKS,
                 "compose ps": STACKS,
                 "inspect": STACKS,
-                "ps": 2,
+                # Runtime identity, runtime state, and which containers may serve
+                # DOCKER_HOST (only looked up when it is a network endpoint).
+                "ps": 3,
             }
         )
 
@@ -142,7 +144,7 @@ def test_integration_summary_reuses_pending_lookups(stacks_client) -> None:
             "compose config json": STACKS,
             "compose ps": STACKS,
             "inspect": STACKS,
-            "ps": 2,
+            "ps": 3,
         }
     )
 
@@ -170,5 +172,5 @@ def test_server_timing_reports_docker_work_only_for_requests_that_run_it(
         pending.headers["server-timing"],
     )
     assert docker_timing is not None
-    assert int(docker_timing.group(1)) == 3 * STACKS + 2
+    assert int(docker_timing.group(1)) == 3 * STACKS + 3
     assert "server-timing" not in session.headers

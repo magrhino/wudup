@@ -18,6 +18,11 @@ from .release_note_models import ReleaseNoteLink as ReleaseNoteLinkRecord
 from .release_note_models import (
     ReleaseSecurityAssessment as ReleaseSecurityRecord,
 )
+from .release_note_range import (
+    INCLUDED_BREAKING_PREFIX,
+    covered_releases_text,
+    release_names,
+)
 from .release_note_upstreams import LINK_ONLY_PROVIDER
 from .web_models import ReleaseNoteInfo, ReleaseNoteLink, ReleaseSecurityAssessment
 from .wud_file import WudTarget, is_digest_target_line
@@ -56,6 +61,41 @@ def _notification_digest_reason(
     current_version: str,
     target_version: str,
 ) -> tuple[str, str, str]:
+    category, code, label = _current_digest_reason(
+        target,
+        note,
+        metadata,
+        current_version=current_version,
+        target_version=target_version,
+    )
+    covered = covered_releases_text(note)
+    if covered:
+        label = f"{label}, {covered}"
+    if note.included_incomplete:
+        # Never call an update routine while releases in between are unchecked.
+        if category in {"routine", "worth_noting"}:
+            category, code = "needs_review", "release_range_incomplete"
+        label = f"{label}, not all checked"
+    if (
+        not note.error
+        or note.status not in {"ready", "not_found"}
+        or note.provider == LINK_ONLY_PROVIDER
+    ):
+        return category, code, label
+    # The last refresh failed, so these are kept notes. Never call them routine.
+    if category in {"routine", "worth_noting"}:
+        category, code = "needs_review", "release_notes_stale"
+    return category, code, f"{label} (notes may be out of date)"
+
+
+def _current_digest_reason(
+    target: _NotificationTarget,
+    note: NotificationReleaseNote,
+    metadata: web_wud_api.WudApiContainer | None,
+    *,
+    current_version: str,
+    target_version: str,
+) -> tuple[str, str, str]:
     security_reason = _security_digest_reason(note.security)
     if security_reason is not None:
         return security_reason
@@ -70,7 +110,7 @@ def _notification_digest_reason(
         return (
             "needs_review",
             "breaking_change",
-            f"{provider_prefix}possible breaking change",
+            f"{provider_prefix}possible breaking change{_breaking_source(note)}",
         )
     if semver_diff == "major":
         return "needs_review", "major_bump", f"{provider_prefix}major version bump"
@@ -97,6 +137,18 @@ def _notification_digest_reason(
     if note.provider == "lsio":
         return "worth_noting", "lsio_update", "LSIO image update"
     return _version_change_reason(target, metadata, semver_diff)
+
+
+def _breaking_source(note: NotificationReleaseNote) -> str:
+    """Name every flagged release when one before the offered one is flagged."""
+    tags = [release.release_tag for release in note.included_releases if release.breaking]
+    if not tags:
+        return ""
+    if any(
+        not reason.startswith(INCLUDED_BREAKING_PREFIX) for reason in note.breaking_reasons
+    ):
+        tags.insert(0, note.release_tag)
+    return f" in {release_names(tags)}"
 
 
 def _release_note_status_reason(

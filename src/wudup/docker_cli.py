@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from . import request_scope
@@ -36,6 +37,25 @@ CONTAINER_SETTINGS_FORMAT = (
     '"Binds":{{json .HostConfig.Binds}},'
     '"RequestedMounts":{{json .HostConfig.Mounts}}}'
 )
+
+CONTAINER_RUN_STATE_FORMAT = (
+    '{"Id":{{json .Id}},'
+    '"Service":{{json (index .Config.Labels "com.docker.compose.service")}},'
+    '"Status":{{json .State.Status}},"Running":{{json .State.Running}},'
+    '"StartedAt":{{json .State.StartedAt}},"FinishedAt":{{json .State.FinishedAt}}}'
+)
+
+
+@dataclass(frozen=True)
+class ContainerRunState:
+    """When one Compose service container last started and stopped."""
+
+    id: str
+    service: str
+    status: str
+    running: bool
+    started_at: str
+    finished_at: str
 
 
 @dataclass(frozen=True)
@@ -164,10 +184,13 @@ class DockerCli:
         # tail so a failure can report Docker's error.
         return self.runner.run_streaming([self.executable, "pull", image], check=True)
 
-    def inspect(self, target: str, fmt: str) -> list[str]:
+    def inspect(
+        self, target: str, fmt: str, *, timeout_seconds: float | None = None,
+    ) -> list[str]:
         return self.runner.capture_lines(
             [self.executable, "inspect", "-f", fmt, target],
             check=True,
+            timeout_seconds=timeout_seconds,
         )
 
     def try_inspect(self, target: str, fmt: str) -> list[str]:
@@ -190,13 +213,31 @@ class DockerCli:
         """Return the error from the container's last failed start, if any."""
         return _first_nonblank(self.inspect(container, CONTAINER_STATE_ERROR_FORMAT))
 
-    def container_dns_details(self, container: str) -> dict[str, object]:
+    def container_dns_details(
+        self, container: str, *, timeout_seconds: float | None = None,
+    ) -> dict[str, object]:
         """Return the container's name, Compose service, networks, ports, and network mode.
 
         Raises ``CommandError`` when Docker fails and ``ValueError`` or ``TypeError``
         when the output is not the expected JSON object.
         """
-        return self._inspect_object(container, CONTAINER_DNS_FORMAT)
+        return self._inspect_object(
+            container, CONTAINER_DNS_FORMAT, timeout_seconds=timeout_seconds,
+        )
+
+    def containers_dns_details(
+        self,
+        containers: Sequence[str],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> list[dict[str, object]]:
+        """Return ``container_dns_details`` for several containers in one Docker call."""
+        lines = self.runner.capture_lines(
+            [self.executable, "inspect", "-f", CONTAINER_DNS_FORMAT, *containers],
+            check=True,
+            timeout_seconds=timeout_seconds,
+        )
+        return [_json_object(line) for line in lines if line]
 
     def container_settings(self, container: str) -> dict[str, object]:
         """Return the container's Compose service, environment, and mounts.
@@ -206,11 +247,82 @@ class DockerCli:
         """
         return self._inspect_object(container, CONTAINER_SETTINGS_FORMAT)
 
-    def _inspect_object(self, container: str, fmt: str) -> dict[str, object]:
-        details = json.loads(_first_nonblank(self.inspect(container, fmt)))
-        if not isinstance(details, dict):
-            raise TypeError("unexpected docker inspect output")
-        return details
+    def _inspect_object(
+        self, container: str, fmt: str, *, timeout_seconds: float | None = None,
+    ) -> dict[str, object]:
+        return _json_object(
+            _first_nonblank(self.inspect(container, fmt, timeout_seconds=timeout_seconds))
+        )
+
+    def compose_project_run_states(
+        self,
+        project_name: str,
+        services: Iterable[str],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> tuple[ContainerRunState, ...]:
+        """Return the state of the containers of some services of a Compose project.
+
+        Raises ``CommandError`` when Docker fails and ``ValueError`` or ``TypeError``
+        when the output is not the expected JSON object.
+        """
+        if not project_name:
+            return ()
+        wanted = set(services)
+        listed = _nonblank_lines(self.runner.capture_lines(
+            [
+                self.executable, "ps", "--all", "--no-trunc",
+                "--filter", f"label=com.docker.compose.project={project_name}",
+                "--filter", "label=com.docker.compose.oneoff=False",
+                "--format", '{{.ID}}\t{{.Label "com.docker.compose.service"}}',
+            ],
+            check=True,
+            timeout_seconds=timeout_seconds,
+        ))
+        ids = [
+            container_id
+            for container_id, _tab, service in (row.partition("\t") for row in listed)
+            if service in wanted
+        ]
+        if not ids:
+            return ()
+        result = self.runner.capture(
+            [self.executable, "inspect", "-f", CONTAINER_RUN_STATE_FORMAT, *ids],
+            check=False,
+            timeout_seconds=timeout_seconds,
+        )
+        # A container removed since the list was read is simply left out.
+        if not result.ok and "no such" not in result.stderr.lower():
+            raise CommandError(result)
+        return tuple(
+            ContainerRunState(
+                id=str(details["Id"]),
+                service=str(details["Service"] or ""),
+                status=str(details["Status"]),
+                running=bool(details["Running"]),
+                started_at=str(details["StartedAt"]),
+                finished_at=str(details["FinishedAt"]),
+            )
+            for details in map(_json_object, _nonblank_lines(result.stdout_lines))
+        )
+
+    def unpause_container(
+        self, container: str, *, timeout_seconds: float | None = None,
+    ) -> CommandResult:
+        return self.runner.capture(
+            [self.executable, "unpause", container],
+            check=True,
+            timeout_seconds=timeout_seconds,
+        )
+
+    def start_container(
+        self, container: str, *, timeout_seconds: float | None = None,
+    ) -> CommandResult:
+        return self.runner.capture(
+            [self.executable, "start", container],
+            check=True,
+            timeout_seconds=timeout_seconds,
+        )
 
     def try_container_image_id(self, container: str) -> str:
         return _first_nonblank(
@@ -235,6 +347,13 @@ class DockerCli:
             check=True,
             timeout_seconds=command_timeout_seconds,
         )
+
+
+def _json_object(text: str) -> dict[str, object]:
+    details = json.loads(text)
+    if not isinstance(details, dict):
+        raise TypeError("unexpected docker inspect output")
+    return details
 
 
 def _nonblank_lines(lines: list[str]) -> list[str]:

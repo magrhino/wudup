@@ -5,9 +5,11 @@ import type {
   PendingGroupedItem,
   PendingItem,
   PendingSnoozedCandidate,
+  ReleaseNoteInfo,
   SecurityScanInfo,
 } from "../../api/client";
 import type {
+  DockerEndpointPendingItem,
   RuntimeDeferredPendingItem,
   SnoozedPendingItem,
 } from "../../views/pending/snoozeSelection";
@@ -25,6 +27,9 @@ import { pluralize } from "../../views/pending/utils";
 import PendingUpdateRow from "./PendingUpdateRow.vue";
 
 defineProps<{
+  releaseNoteFor: (item: PendingGroupedItem) => ReleaseNoteInfo | null;
+  releaseNoteReason: (note: ReleaseNoteInfo | null) => string;
+  releaseNoteStatus: (note: ReleaseNoteInfo | null) => string;
   riskCues: (item: PendingGroupedItem) => SafetyCue[];
   securityScanFor: (item: PendingGroupedItem) => SecurityScanInfo | null;
   selectedSelectionKeySet: Set<string>;
@@ -32,6 +37,7 @@ defineProps<{
   snoozedItems: SnoozedPendingItem[];
   stoppedItems: RuntimeDeferredPendingItem[];
   selfUpdateItems: SnoozedPendingItem[];
+  dockerEndpointItems: DockerEndpointPendingItem[];
   tagInputProps: (item: Pick<PendingItem, "image">) => PendingTagInputProps;
   tagOverrideValue: (item: PendingItem) => string;
 }>();
@@ -104,6 +110,46 @@ function selfUpdateMeta(item: PendingGroupedItem): string {
   const services = item.self_update_services ?? [];
   return `${services.join(", ")} runs WUDup, and an update job would stop it partway through. Use the self-update action, or update this stack from the host.`;
 }
+
+function composeIsPinned(item: PendingGroupedItem): boolean {
+  return item.compose_images.some((image) => image.includes("@"));
+}
+
+// The planned target can drop a digest pin; keep it unless WUDup plans to unpin.
+function composeEdit(item: PendingGroupedItem): string {
+  const target = item.target_image;
+  if (!composeIsPinned(item) || target.includes("@")) {
+    return target;
+  }
+  if (item.digest && item.action !== "digest-unpin") {
+    return `${target}@${item.digest}`;
+  }
+  return `${target} (this removes its digest pin)`;
+}
+
+function dockerEndpointMeta(item: PendingGroupedItem): string {
+  const endpoint = (item.docker_endpoint_services ?? []).join(", ");
+  // Leave stopped services alone: `up -d` would start them.
+  const services = item.services
+    .filter((service) => !item.stopped_services.includes(service))
+    .join(" ");
+  const commands = `docker compose pull ${services} && docker compose up -d ${services}`;
+  // Pulling alone fetches the old image while Compose names an old tag or digest.
+  const editsCompose = Boolean(item.desired_tag) || composeIsPinned(item);
+  const steps = editsCompose
+    ? `On the host, set the image in the stack's Compose file to ${composeEdit(item)}, then run in that folder: ${commands}`
+    : `In the stack folder on the host, run: ${commands}`;
+  return [
+    snoozedMeta(item),
+    `WUDup reaches Docker through ${endpoint}, so updating it here would cut WUDup off partway through.`,
+    steps,
+    item.action === "digest-unpin"
+      ? "If its wud.tag.include label allows only one tag, widen it so WUD finds later releases."
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 </script>
 
 <template>
@@ -146,6 +192,54 @@ function selfUpdateMeta(item: PendingGroupedItem): string {
           :meta-detail="selfUpdateMeta(item)"
           :show-diagnostic="false"
           :show-release-notes="false"
+          :show-tag-input="false"
+        />
+      </div>
+    </details>
+  </article>
+
+  <article v-if="dockerEndpointItems.length" class="stack-card needs-review">
+    <div class="stack-card-header">
+      <div class="stack-title-block">
+        <strong class="wrap-anywhere">WUDup's Docker connection</strong>
+        <span class="stack-path wrap-anywhere">
+          Update separately, from the host.
+        </span>
+      </div>
+      <div class="stack-card-side">
+        <div class="stack-card-tags">
+          <n-tag size="small" type="warning">
+            {{ pluralize(dockerEndpointItems.length, "item") }}
+          </n-tag>
+        </div>
+      </div>
+    </div>
+    <details class="stack-details">
+      <summary
+        class="disclosure-summary disclosure-summary-triangle"
+        aria-label="Details for WUDup's Docker connection"
+      >
+        Details
+      </summary>
+      <div class="stack-items">
+        <PendingUpdateRow
+          v-for="{ group, item, snoozed } in dockerEndpointItems"
+          :key="`docker-endpoint-${pendingSelectionKey(pendingSelectionForItem(item))}`"
+          :item="item"
+          :selected="false"
+          select-disabled
+          :group-name="group.name"
+          :service-label="groupedItemServices(item)"
+          :status-label="snoozed ? snoozedStatusLabel(item) : 'Update from host'"
+          :status-tag-type="snoozed ? 'default' : 'warning'"
+          :risk-cues="riskCues(item)"
+          :security-scan="securityScanFor(item)"
+          :meta-detail="dockerEndpointMeta(item)"
+          :show-diagnostic="false"
+          :release-note="releaseNoteFor(item)"
+          :release-note-reason="releaseNoteReason(releaseNoteFor(item))"
+          :release-note-status="releaseNoteStatus(releaseNoteFor(item))"
+          show-release-notes
           :show-tag-input="false"
         />
       </div>

@@ -35,6 +35,15 @@ and release-note metadata; WUDup does not generate or summarize prose with AI.
 Use the delivery mode setting to choose API polling on detection or on-demand
 sends from preview/apply flows.
 
+If a scheduled send fails, WUDup keeps the notifications pending and waits
+before trying again: 2 minutes at first, doubling up to 1 hour, or longer when
+Discord asks for it. Repeated failures share one History entry that shows the
+reason, the number of failed attempts, and the next attempt. A failure that
+continues for more than a day starts a new entry and a new round of waits, so it
+stays visible in History. After you fix the
+webhook, send a test notification from Settings to resume scheduled sends on the
+next check. Manual sends and tests never wait.
+
 Release-note prioritization starts only after WUD reports an actionable update.
 It does not discover candidates independently or change WUD's watch behavior.
 Existing Docker Hub deployments should set
@@ -76,7 +85,30 @@ GitHub token) and appends the section whose heading names the release version.
 Breaking-change and security detection then read those changes, the summary
 gains a `changelog` link, and full-verbosity notifications include the section.
 If the file cannot be loaded or has no heading for the version, the release
-notes keep the GitHub release text and WUDup logs why.
+notes keep the GitHub release text and WUDup logs why. Changelog text WUDup
+already loaded for the same release is kept, with its warnings, even if the file
+is later removed or the release is edited. An outdated warning can therefore stay
+until the next release or until the changelog section loads again.
+
+## Updates That Cover Several Releases
+
+When an update jumps versions, such as `v1.7.8` to `v1.8.1`, WUDup also reads the
+GitHub releases in between. The release-notes panel says how many releases the
+update covers and lists the earlier ones, newest first. Breaking-change and
+security checks read all of them and name the release that raised a warning.
+Discord summaries show the count, name a flagged release, and link the project's
+releases page.
+
+Drafts are left out, and prereleases count only when the update itself is one.
+WUDup shows at most 25 releases per update, from the 100 most recent, and says
+`at least` when there may be more. A release that already raised a warning stays
+listed even when newer ones fill the list. WUDup reads at most five linked changelog files for
+the releases in between, and keeps changelog text it already read. A changelog
+over the size limit counts as unchecked. Very long notes are checked but only linked. If GitHub cannot list the releases, WUDup shows the
+offered release and tries again after 15 minutes. While a release in between is
+unchecked, the WebUI and Discord say so and Discord never lists the update as
+routine. Tags that name no version, such as `latest`, and
+LinuxServer.io images show one release as before.
 
 ## Security Evidence
 
@@ -112,16 +144,20 @@ Version proof deliberately accepts only `v?MAJOR.MINOR[.PATCH]`, exact-version
 lists, and comma-separated `<`, `<=`, `>`, `>=`, or `=` comparisons.
 Prereleases, wildcards, branches, suffixes, malformed values, and compound
 ranges are not treated as verified exposure. WUDup extracts at most eight
-advisory IDs and resolves at most four advisories per release. If no fetched
+advisory IDs and resolves at most four advisories per update, starting with the
+offered release. If no fetched
 advisory independently proves exposure, capped, rate-limited, timed-out, or
 failed lookups become `Needs review`. `advisory_lookup_failed`,
 `advisory_unresolved`, and `security_backfill_failed` use the 15-minute cache
 interval; capped `advisory_lookup_truncated` results retain the normal six-hour
-successful-release interval. If one advisory does prove exposure, the result
+successful-release interval. LinuxServer notes whose upstream release could not
+be looked up also use the 15-minute interval, and stay in place while GitHub
+cannot be reached. If one advisory does prove exposure, the result
 remains verified and notes that additional lookup was incomplete.
 
 Verified Critical/High items are sent through the configured Discord webhook
-on the next scheduler cycle even when delivery mode is `on_demand`, and they
+on the next scheduler cycle (unless scheduled sends are waiting after a failure)
+even when delivery mode is `on_demand`, and they
 are ordered before ordinary release notifications in `on_detection` mode.
 Their stable history key includes the update identity, release, severity,
 advisory IDs, current version/digest, and target version/digest. A successful
@@ -246,6 +282,11 @@ point at a custom LinuxServer.io upstream map. WebUI-sent Discord notifications
 use `DISCORD_WEBHOOK` first. When it is not set, the Settings page can save a
 Discord webhook URL in SQLite. Settings responses only report whether that
 stored webhook is configured; the raw URL is not returned to the browser.
+
+When a refresh fails, WUDup keeps the last good notes for the same update,
+including the breaking and security flags, and marks them `May be out of date`
+with the reason, in the WebUI and in Discord. It tries again after 15 minutes. An update whose notes were
+never loaded shows the error instead.
 
 ## Secrets And Logs
 

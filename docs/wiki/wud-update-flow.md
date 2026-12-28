@@ -97,7 +97,13 @@ services `wud.watch=false` to keep them out of WUD.
 Search narrows the visible queue; hidden selections still
 participate in review. **Select all** replaces the selection with the currently
 visible selectable updates; **Clear selection** clears hidden selections too.
-Stopped/unverified services are excluded from bulk selection. Stale metadata can
+Stopped/unverified services are excluded from bulk selection. WUDup itself and the
+container it reaches Docker through (such as a socket proxy) are listed separately
+and cannot be selected; update the proxy from the host. When several stacks use
+the same image, stacks already running the new image are left out while another
+stack still needs the update. They stay listed when their Compose file needs a
+change, and always while digest pinning is on.
+Stale metadata can
 still block a selected update from review. Counts can overlap or use different
 units, so detected, pending and selectable counts are not additive.
 
@@ -211,11 +217,33 @@ them. If the recreate fails, it runs `docker compose start` for those services
 once. If that start fails too, the run fails, the pending WUD entry is kept,
 and the error names the services and the exact command to start them, such as
 `cd /stacks/app && docker compose -f docker-compose.yml start app`. Fix the
-reported error, run that command, then rerun the update. Start the services
-before the rerun, because the updater keeps services that are already stopped
-in that state. Known limitation: if the updater is killed or the host crashes
-after it stops the services and before they run again, nothing starts them
-again. Check the stack and run the same start command.
+reported error, then run that command or rerun the update. WUDup remembers the
+services it could not bring back and tries to start them again at the next
+`docker-update-from-wud --yes` run or WebUI start. A new container that did
+start and then stopped is not started again.
+
+If the updater is killed or the host crashes during an update, including one
+that recreates services with `--recreate-excluded-services`, the next
+`docker-update-from-wud --yes` run or WebUI start cleans up. It marks the
+cut-off run as failed, explains why in the run metadata, and starts the
+services that run had stopped or paused. Services you stopped yourself stay
+stopped, with one exception: Docker does not record who stopped a container, so
+a service the cut-off run was updating is started again if you stopped it within
+10 minutes of WUDup recording it, which happens just before the recreate, and
+did not start it in between. A dry run or a read-only WebUI only logs what it
+found.
+
+If a service from a failed or cut-off update cannot be started, the log gives
+the exact start command, and updates that would recreate that service are
+refused until it runs again. The exception is a service with a pending update
+whose replacement container was created but could not start: the update is not
+refused and starts that service.
+To keep a service stopped instead, remove its container with
+`docker compose rm` and rerun the update before you create the container again,
+so that WUDup forgets it. A cut-off tag update can also
+leave the new, unchecked tag in the Compose file. WUDup does not undo that, but
+the run metadata names the saved `.docker-compose.yml.backup.*` file to compare
+it with. Runs recorded by older versions are closed once they are a day old.
 
 An update is blocked before anything changes when recreating an app would move
 its data to another folder or volume, or blank one of its environment values.

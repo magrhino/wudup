@@ -680,6 +680,7 @@ class PendingGroupedItem(PendingItem):
     action: str
     selection_id: str = ""
     self_update_services: list[str] = Field(default_factory=list)
+    docker_endpoint_services: list[str] = Field(default_factory=list)
     diagnostic: PendingDiagnostic | None = None
     runtime_state: PendingRuntimeState = "unknown"
     running_services: list[str] = Field(default_factory=list)
@@ -1026,6 +1027,17 @@ class ReleaseRiskResponse(BaseModel):
     risk: ReleaseRiskInfo
     usage: ReleaseRiskUsage
 
+class IncludedRelease(BaseModel):
+    release_tag: str
+    title: str = ""
+    published_at: str = ""
+    url: str = ""
+    body: str = ""
+    body_omitted: bool = False
+    breaking: bool = False
+    security_signal: bool = False
+    changelog_unread: bool = False
+
 class ReleaseNoteInfo(BaseModel):
     line_no: int
     status: str
@@ -1049,6 +1061,10 @@ class ReleaseNoteInfo(BaseModel):
     )
     # None when release risk checks are off or there are no notes.
     risk: ReleaseRiskInfo | None = None
+    included_releases: list[IncludedRelease] = Field(default_factory=list)
+    included_truncated: bool = False
+    included_lookup_failed: bool = False
+    included_incomplete: bool = False
     notification_key: str = ""
     notification_status: str = "new"
     notification_last_sent_at: str = ""

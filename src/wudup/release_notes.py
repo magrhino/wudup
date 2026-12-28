@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
@@ -23,6 +24,15 @@ from .release_note_cache import (
     _prune_digest_cache,
     _upsert_cache,
 )
+from .release_note_failures import (
+    can_keep_notes,
+    incomplete_refresh_error,
+    keep_earlier_changelog,
+    keep_earlier_included,
+    keep_last_good_notes,
+    refresh_error_message,
+)
+from .release_note_installed import drop_installed_breaking_wording
 from .release_note_models import (
     GitHubLatestCandidate,
     ReleaseNoteContext,
@@ -31,7 +41,7 @@ from .release_note_models import (
     ReleaseNoteSourceResolver,
     ReleaseNoteStatus,  # noqa: F401 - compatibility re-export
     ReleaseNoteTargetTagResolver,
-    ReleaseSecurityAssessment,
+    ReleaseSecurityAssessment,  # noqa: F401 - compatibility re-export
     ReleaseSecurityOutcome,  # noqa: F401 - compatibility re-export
     ReleaseSecuritySeverity,  # noqa: F401 - compatibility re-export
 )
@@ -42,11 +52,11 @@ from .release_note_providers import (
     DEFAULT_GITHUB_TIMEOUT_SECONDS,  # noqa: F401 - compatibility re-export
     GHSA_ID_RE,  # noqa: F401 - compatibility re-export
     GITHUB_REPO_RE,  # noqa: F401 - compatibility re-export
-    GITHUB_TOKEN_REJECTED_MESSAGE,
+    GITHUB_TOKEN_REJECTED_MESSAGE,  # noqa: F401 - compatibility re-export
     LSIO_RELEASE_SCAN_MAX_PAGES,  # noqa: F401 - compatibility re-export
     SECURITY_ADVISORY_FETCH_MAX,  # noqa: F401 - compatibility re-export
     SEMVER_RE,  # noqa: F401 - compatibility re-export
-    GitHubAuthenticationError,
+    GitHubAuthenticationError,  # noqa: F401 - compatibility re-export
     GitHubClient,
     _fetch_github_release_note,
     _fetch_lsio_release,  # noqa: F401 - compatibility re-export
@@ -58,10 +68,16 @@ from .release_note_providers import (
     github_repo_from_ghcr_image,
     github_repo_from_source,
 )
+from .release_note_range import (
+    add_included_releases,
+    listed_release_client,
+    report_included_breaking,
+    trim_included_bodies,
+)
 from .release_note_security import (
     ADVISORY_ID_RE,  # noqa: F401 - compatibility re-export
     SECURITY_ADVISORY_ID_MAX,  # noqa: F401 - compatibility re-export
-    SECURITY_BACKFILL_FAILURE_REASON_CODE,
+    SECURITY_BACKFILL_FAILURE_REASON_CODE,  # noqa: F401 - compatibility re-export
     SECURITY_RETRYABLE_REASON_CODES,  # noqa: F401 - compatibility re-export
     SECURITY_SIGNAL_RE,  # noqa: F401 - compatibility re-export
     SECURITY_SIGNAL_SCAN_MAX_CHARS,  # noqa: F401 - compatibility re-export
@@ -69,6 +85,7 @@ from .release_note_security import (
     VERSION_COMPARISON_RE,  # noqa: F401 - compatibility re-export
     _version_in_range,  # noqa: F401 - compatibility re-export
     assess_release_security,
+    mark_included_security_signals,
     security_assessment_from_mapping,  # noqa: F401 - compatibility re-export
 )
 from .release_note_upstreams import (
@@ -82,6 +99,7 @@ from .release_note_upstreams import (
 )
 from .wud_file import WudTarget
 
+LOGGER = logging.getLogger(__name__)
 OCI_SOURCE_LABEL = "org.opencontainers.image.source"
 
 
@@ -166,44 +184,41 @@ def refresh_release_notes(
             infos.append(cached)
             continue
         try:
-            info = _fetch_release_note(context, active_client, timestamp)
+            info = _fetch_release_note(context, active_client, timestamp, cached)
         except Exception as exc:  # noqa: BLE001 - surfaced as structured metadata.
-            if cached.status == "ready" and (
-                legacy_metadata_cache
-                or cached.security.reason_code
-                == SECURITY_BACKFILL_FAILURE_REASON_CODE
-            ):
-                info = replace(
-                    cached,
-                    refreshed_at=timestamp,
-                    security=ReleaseSecurityAssessment(
-                        outcome="needs_review",
-                        severity="unknown",
-                        reason_code=SECURITY_BACKFILL_FAILURE_REASON_CODE,
-                        reason=(
-                            "Existing release metadata was preserved, but GitHub "
-                            "security evidence could not be checked."
-                            + (
-                                f" {GITHUB_TOKEN_REJECTED_MESSAGE}"
-                                if isinstance(exc, GitHubAuthenticationError)
-                                else ""
-                            )
-                        ),
-                    ),
+            error = refresh_error_message(context, exc)
+            if redact_error is not None:
+                error = redact_error(error)
+            info = ReleaseNoteInfo(
+                line_no=context.line_no,
+                status="error",
+                provider=context.provider,
+                image_repo=context.image_repo,
+                upstream_repo=context.upstream_repo,
+                refreshed_at=timestamp,
+                error=error,
+            )
+        # Another refresh may have stored warnings while this one waited for GitHub.
+        cached = _cached_info(conn, context)
+        legacy_metadata_cache = (
+            cached.status != "missing" and _cache_metadata_incomplete(conn, context)
+        )
+        error = incomplete_refresh_error(cached, info)
+        if error and can_keep_notes(cached):
+            if not cached.error:
+                LOGGER.warning(
+                    "Could not refresh the release notes for %s; keeping the notes "
+                    "WUDup already has, which may be out of date. WUDup asks again "
+                    "at a later release-note refresh. Detail: %s",
+                    context.image_repo,
+                    error,
                 )
-            else:
-                error = str(exc)
-                if redact_error is not None:
-                    error = redact_error(error)
-                info = ReleaseNoteInfo(
-                    line_no=context.line_no,
-                    status="error",
-                    provider=context.provider,
-                    image_repo=context.image_repo,
-                    upstream_repo=context.upstream_repo,
-                    refreshed_at=timestamp,
-                    error=error,
-                )
+            info = keep_last_good_notes(
+                cached,
+                error,
+                timestamp,
+                security_unknown=legacy_metadata_cache,
+            )
         _upsert_cache(conn, context, info, timestamp)
         infos.append(info)
     return infos
@@ -331,6 +346,9 @@ def github_latest_candidate_from_info(
 ) -> GitHubLatestCandidate | None:
     """Return a Docker-retag candidate from GitHub release-note metadata."""
 
+    if info.error:
+        # Notes kept after a failed refresh may name an older release.
+        return None
     if info.provider == "lsio" and info.status in {"ready", "not_found"}:
         release_link = next(
             (link for link in info.links if link.kind == "lsio_release"),
@@ -438,18 +456,29 @@ def _fetch_release_note(
     context: ReleaseNoteContext,
     client: GitHubClient,
     timestamp: str,
+    cached: ReleaseNoteInfo | None = None,
 ) -> ReleaseNoteInfo:
+    listing = listed_release_client(context, client)
+    release_client = listing or client
     if context.provider == "lsio":
         info = _fetch_lsio_release_note(context, client, timestamp)
     else:
-        info = _fetch_github_release_note(context, client, timestamp)
+        info = _fetch_github_release_note(context, release_client, timestamp)
     if context.links:
         info = replace(info, links=_unique_links([*info.links, *context.links]))
     if info.status != "ready":
         return info
+    if listing is not None:
+        info = add_included_releases(context, info, listing)
+    info = drop_installed_breaking_wording(context, info, release_client)
+    info = mark_included_security_signals(info)
+    if cached is not None:
+        info = keep_earlier_changelog(cached, info)
+        info = keep_earlier_included(cached, info)
+    info = report_included_breaking(info)
     security, advisory_links = assess_release_security(context, info, client)
     return replace(
-        info,
+        trim_included_bodies(info),
         security=security,
         links=_unique_links([*info.links, *advisory_links]),
     )

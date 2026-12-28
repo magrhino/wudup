@@ -18,6 +18,7 @@ from .lsio_updates import (
     classify_lsio_update,
 )
 from .release_note_models import (
+    IncludedRelease,
     ReleaseNoteContext,
     ReleaseNoteInfo,
     ReleaseNoteLink,
@@ -26,6 +27,7 @@ from .release_note_providers import (
     _classify_context,
     _github_release_link_tag,
 )
+from .release_note_range import has_release_range
 from .release_note_security import (
     SECURITY_RETRYABLE_REASON_CODES,
     security_assessment_from_mapping,
@@ -105,7 +107,46 @@ def _row_to_info(row: sqlite3.Row, *, line_no: int) -> ReleaseNoteInfo:
         body=str(row["body"]),
         classification=classification,
         security=security,
+        upstream_lookup_failed=metadata.get("upstream_lookup_failed") is True,
+        included_releases=_included_releases(metadata.get("included_releases")),
+        included_truncated=metadata.get("included_truncated") is True,
+        included_lookup_failed=metadata.get("included_lookup_failed") is True
+        or _range_never_checked(dict(row), metadata),
     )
+
+
+def _range_never_checked(row: dict[str, object], metadata: dict[str, object]) -> bool:
+    """Whether WUDup stored this row before it read the releases in between."""
+
+    return (
+        "included_releases" not in metadata
+        and row["status"] == "ready"
+        and has_release_range(
+            str(row["provider"]), str(row["current_tag"]), str(row["target_tag"])
+        )
+    )
+
+
+def _included_releases(value: object) -> list[IncludedRelease]:
+    if not isinstance(value, list):
+        return []
+    return [
+        IncludedRelease(
+            release_tag=str(item.get("release_tag") or ""),
+            title=str(item.get("title") or ""),
+            published_at=str(item.get("published_at") or ""),
+            url=str(item.get("url") or ""),
+            body=str(item.get("body") or ""),
+            body_omitted=item.get("body_omitted") is True,
+            breaking=item.get("breaking") is True,
+            security_signal=item.get("security_signal") is True,
+            advisory_ids=_string_list(item.get("advisory_ids")),
+            has_changelog=item.get("has_changelog") is True,
+            changelog_unread=item.get("changelog_unread") is True,
+        )
+        for item in value
+        if isinstance(item, dict)
+    ]
 
 
 def _cache_metadata_incomplete(
@@ -191,6 +232,10 @@ def _upsert_cache(
             "line_no": context.line_no,
             "classification": asdict(info.classification),
             "security": asdict(info.security),
+            "upstream_lookup_failed": info.upstream_lookup_failed,
+            "included_releases": [asdict(item) for item in info.included_releases],
+            "included_truncated": info.included_truncated,
+            "included_lookup_failed": info.included_lookup_failed,
         },
         sort_keys=True,
     )
@@ -277,7 +322,12 @@ def _cache_stale(info: ReleaseNoteInfo, now: str) -> bool:
     retryable_security = info.security.reason_code in SECURITY_RETRYABLE_REASON_CODES
     ttl = (
         ERROR_CACHE_TTL_SECONDS
-        if info.status == "error" or retryable_security
+        if info.status == "error"
+        # Notes kept after a failed refresh are ready but carry its error.
+        or info.error
+        or retryable_security
+        or info.upstream_lookup_failed
+        or info.included_lookup_failed
         else SUCCESS_CACHE_TTL_SECONDS
     )
     return (current - updated).total_seconds() >= ttl
@@ -288,9 +338,11 @@ def _json_list(raw: str) -> list[str]:
         value = json.loads(raw)
     except json.JSONDecodeError:
         return []
-    if not isinstance(value, list):
-        return []
-    return [str(item) for item in value]
+    return _string_list(value)
+
+
+def _string_list(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
 
 
 def _json_object_list(raw: str) -> list[dict[str, object]]:

@@ -15,7 +15,7 @@ from tests.web_test_helpers import (
     _make_fake_stack,
 )
 
-from wudup import web_jobs, web_scheduler
+from wudup import web_jobs, web_scheduler, web_scheduler_blockers
 from wudup.db import open_db
 
 SCHEDULED = datetime(2026, 5, 30, 14, 30, tzinfo=UTC)
@@ -245,7 +245,7 @@ def test_blocked_plan_slot_is_retried_then_recorded_with_plan_reason(
     missed = _missed_runs(tmp_path)
     assert len(missed) == 1
     assert missed[0]["slots"][0]["reason"] == (
-        web_scheduler.AUTO_UPDATE_HOLD_PLAN_BLOCKED
+        web_scheduler_blockers.AUTO_UPDATE_HOLD_PLAN_BLOCKED
     )
 
 
@@ -330,7 +330,7 @@ def test_blocked_plan_does_not_starve_other_update_modes(
     assert _auto_update_tick(client, SCHEDULED) is not None
     assert submitted == [("stop", (APP_KEY,))]
     assert client.app.state.web_auto_update_held == {
-        worker_key: web_scheduler.AUTO_UPDATE_HOLD_PLAN_BLOCKED
+        worker_key: web_scheduler_blockers.AUTO_UPDATE_HOLD_PLAN_BLOCKED
     }
     assert _auto_update_tick(client, late_limit) is None
 
@@ -338,7 +338,7 @@ def test_blocked_plan_does_not_starve_other_update_modes(
     assert len(missed) == 1
     assert missed[0]["slots"][0]["schedule_key"] == worker_key
     assert missed[0]["slots"][0]["reason"] == (
-        web_scheduler.AUTO_UPDATE_HOLD_PLAN_BLOCKED
+        web_scheduler_blockers.AUTO_UPDATE_HOLD_PLAN_BLOCKED
     )
 
 

@@ -212,6 +212,8 @@ export interface PendingGroupedItem extends PendingItem {
   action: string;
   // Runtime services that run WUDup's own image; WebUI apply always blocks them.
   self_update_services?: string[];
+  // Runtime services serving WUDup's DOCKER_HOST; WebUI apply always blocks them.
+  docker_endpoint_services?: string[];
   diagnostic: PendingDiagnostic | null;
   runtime_state: PendingRuntimeState;
   running_services: string[];
@@ -696,6 +698,18 @@ export interface ReleaseRiskResponse {
   usage: ReleaseRiskUsage;
 }
 
+export interface IncludedRelease {
+  release_tag: string;
+  title: string;
+  published_at: string;
+  url: string;
+  body: string;
+  body_omitted: boolean;
+  breaking: boolean;
+  security_signal: boolean;
+  changelog_unread?: boolean;
+}
+
 export interface ReleaseNoteInfo {
   line_no: number;
   status: string;
@@ -715,6 +729,10 @@ export interface ReleaseNoteInfo {
   security: ReleaseSecurityAssessment;
   // Absent or null when release risk checks are off.
   risk?: ReleaseRiskInfo | null;
+  included_releases?: IncludedRelease[];
+  included_truncated?: boolean;
+  included_lookup_failed?: boolean;
+  included_incomplete?: boolean;
   notification_key: string;
   notification_status: string;
   notification_last_sent_at: string;
