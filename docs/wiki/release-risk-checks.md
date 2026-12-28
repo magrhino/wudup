@@ -32,7 +32,9 @@ environment:
 
 Mount the key as a Compose secret at that path, as described in
 [Secrets](../CONFIGURATION.md#secrets). A variable that is set wins over its
-Settings value and makes that field read-only; the other fields stay editable. See
+Settings value and makes that field read-only; the other fields stay editable.
+With `WUD_RELEASE_RISK_ENABLED=false`, checks stay off and the other variables are
+ignored. See
 [Release Risk Checks](../CONFIGURATION.md#release-risk-checks) for every variable
 and its default.
 
@@ -112,7 +114,7 @@ you already run.
 **Checks per month** limits requests per calendar month in UTC.
 Pending shows the checks and tokens used. A failed request counts when it may have
 reached Claude, because it may have been billed. WUDup does not retry on its own,
-so each click is at most one request.
+so each update you check is at most one request.
 
 Answers are saved in the WUDup database and shared by containers whose update
 brings the same releases. A saved answer costs nothing to show again. When the

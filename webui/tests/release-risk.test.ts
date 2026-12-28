@@ -114,6 +114,39 @@ describe("release risk checks", () => {
     expect(wrapper.find('button[aria-label="Check risk for app"]').attributes("disabled")).toBeUndefined();
   });
 
+  it.each([[502, "4 of 200", 1], [409, "3 of 200", 0]])(
+    "shows whether a failed check counted (HTTP %i)", async (status, shown, reloads) => {
+      vi.spyOn(webApi, "checkReleaseRisk").mockRejectedValue(new ApiError(status, "No."));
+      const reload = vi.spyOn(webApi, "releaseNotes").mockResolvedValue({
+        ...releaseNotesResponse([]), risk_usage: { ...usage, calls: 4 },
+      });
+      useUpdatesStore().releaseNotes = { ...releaseNotesResponse([note(1, risk())]), risk_usage: usage };
+      const wrapper = mount(PendingRiskCheckControls, { ...mountOptions, props: { lineNumbers: [1] } });
+      await useReleaseRiskStore().check("key-a");
+      await flushPromises();
+      expect(wrapper.text()).toContain(shown);
+      expect(reload).toHaveBeenCalledTimes(reloads);
+    },
+  );
+
+  it("announces the answer and keeps keyboard focus on it", async () => {
+    vi.spyOn(webApi, "checkReleaseRisk").mockResolvedValue({
+      risk: answer({ required_action: "Back up first." }), usage,
+    });
+    const wrapper = mount(PendingReleaseNotes, {
+      ...mountOptions, attachTo: document.body,
+      props: { releaseNote: note(1, risk()), candidateLabel: "app", candidateTag: "2.0.0" },
+    });
+    expect(wrapper.find("output.sr-only").text()).toBe("");
+    const button = wrapper.find<HTMLButtonElement>('button[aria-label="Check risk for app"]');
+    button.element.focus();
+    await button.trigger("click");
+    await flushPromises();
+    expect(wrapper.find("output.sr-only").text()).toBe("AI risk for app: high. Before updating: Back up first.");
+    expect(document.activeElement?.textContent).toContain("AI risk: high");
+    wrapper.unmount();
+  });
+
   it("disables checks in read-only mode", () => {
     useAuthStore().session = authSession({ mutations_enabled: false });
     const button = mountRow(note(1, risk())).find('button[aria-label="Check risk for app"]');

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, nextTick, ref, useId } from "vue";
 import { AlertTriangle, ExternalLink, FileText, ShieldAlert } from "@lucide/vue";
 import { NButton, NModal, NTag } from "naive-ui";
 
@@ -122,6 +122,13 @@ const releaseRisk = useReleaseRiskStore();
 const risk = computed(() => releaseRisk.riskFor(props.releaseNote));
 const riskKey = computed(() => risk.value?.key ?? "");
 const riskChecking = computed(() => releaseRisk.isChecking(riskKey.value));
+const riskResult = ref<HTMLElement | null>(null);
+const announcedKey = ref("");
+const riskAnnouncement = computed(() => {
+  if (!risk.value || !announcedKey.value || announcedKey.value !== riskKey.value) return "";
+  const step = risk.value.required_action;
+  return `AI risk for ${props.candidateLabel}: ${risk.value.level}.${step ? ` Before updating: ${step}` : ""}`;
+});
 const riskError = computed(() => releaseRisk.errorFor(riskKey.value));
 // Low stays neutral: it is advice from the notes, not a green light to update.
 const riskScope = computed(() => {
@@ -133,6 +140,15 @@ const riskType = computed(() => {
   if (risk.value?.level === "high") return "error";
   return risk.value?.level === "medium" ? "warning" : "default";
 });
+
+// The button goes away with the answer, so say the answer and keep keyboard focus here.
+async function checkRisk(): Promise<void> {
+  const key = riskKey.value;
+  if (await releaseRisk.check(key)) return;
+  announcedKey.value = key;
+  await nextTick();
+  if (document.activeElement === document.body) riskResult.value?.focus();
+}
 
 function readChangelog(): Promise<void> {
   return releaseChangelog.loadReleaseChangelog(props.releaseNote);
@@ -162,12 +178,15 @@ function readChangelog(): Promise<void> {
           :aria-label="`Check risk for ${candidateLabel}`" :loading="riskChecking"
           :disabled="riskChecking || Boolean(releaseRisk.disabledMessage)"
           :title="releaseRisk.disabledMessage || 'Sends these release notes to Anthropic.'"
-          @click="releaseRisk.check(riskKey)">
+          @click="checkRisk">
           Check risk
         </n-button>
-        <n-tag v-else size="small" :type="riskType" :title="risk.reason">
-          AI risk: {{ risk.level }}{{ risk.partial ? " (partial notes)" : "" }}
-        </n-tag>
+        <span v-else ref="riskResult" tabindex="-1">
+          <n-tag size="small" :type="riskType" :title="risk.reason">
+            AI risk: {{ risk.level }}{{ risk.partial ? " (partial notes)" : "" }}
+          </n-tag>
+        </span>
+        <output class="sr-only">{{ riskAnnouncement }}</output>
       </template>
     </div>
     <p v-if="risk?.required_action" class="release-risk-line wrap-anywhere">

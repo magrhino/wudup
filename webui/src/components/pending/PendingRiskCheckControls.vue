@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref } from "vue";
 import { NButton } from "naive-ui";
 
 import { useReleaseRiskStore } from "../../stores/releaseRisk";
@@ -8,6 +8,13 @@ const props = defineProps<{ lineNumbers: number[] }>();
 
 const releaseRisk = useReleaseRiskStore();
 const uncheckedCount = computed(() => releaseRisk.uncheckedKeys(props.lineNumbers).length);
+const usageText = ref<HTMLElement | null>(null);
+// The button goes away once everything is checked, so keep keyboard focus here.
+async function checkAll(): Promise<void> {
+  await releaseRisk.checkAll(props.lineNumbers);
+  await nextTick();
+  if (document.activeElement === document.body) usageText.value?.focus();
+}
 const usageLabel = computed(() => {
   const usage = releaseRisk.usage;
   if (!usage) return "";
@@ -18,7 +25,7 @@ const usageLabel = computed(() => {
 
 <template>
   <div v-if="releaseRisk.usage" class="risk-check-controls">
-    <span class="risk-check-usage" :title="releaseRisk.usage.model">{{ usageLabel }}</span>
+    <output ref="usageText" class="risk-check-usage" tabindex="-1" :title="releaseRisk.usage.model">{{ usageLabel }}</output>
     <n-button
       v-if="uncheckedCount || releaseRisk.checkingAll"
       size="small"
@@ -26,7 +33,7 @@ const usageLabel = computed(() => {
       :loading="releaseRisk.checkingAll"
       :disabled="releaseRisk.checkingAll || Boolean(releaseRisk.disabledMessage)"
       :title="releaseRisk.disabledMessage || 'Sends the unchecked release notes to Anthropic.'"
-      @click="releaseRisk.checkAll(lineNumbers)"
+      @click="checkAll"
     >
       Check risk ({{ uncheckedCount }})
     </n-button>

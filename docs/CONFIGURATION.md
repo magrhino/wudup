@@ -241,7 +241,7 @@ about your host, containers, or Compose files is sent. See
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WUD_RELEASE_RISK_ENABLED` | unset | `true` turns checks on and `false` keeps them off, whatever Settings says. Checks also need a Claude API key, from Settings or [a secret](#secrets). |
+| `WUD_RELEASE_RISK_ENABLED` | unset | `true` turns checks on and `false` keeps them off, whatever Settings says; the other variables are then ignored. Checks also need a Claude API key, from Settings or [a secret](#secrets). |
 | `WUD_RELEASE_RISK_MODEL` | `claude-haiku-5-5` | Claude model ID. Changing it makes earlier answers unused; check again to replace them. |
 | `WUD_RELEASE_RISK_MONTHLY_CALLS` | `200` | Most Claude requests per calendar month (UTC). Requests that fail after they may have reached Claude count too. `0` allows none. |
 
@@ -257,7 +257,8 @@ about your host, containers, or Compose files is sent. See
 - Releases you skip are read too, when WUDup could collect their notes. It
   cannot for LinuxServer.io images or tags such as `latest`, so there only the
   offered release is read.
-- Missing or very short notes give `unknown`. Notes that are cut short, or miss
+- Notes with too little detail give `unknown`. An update without notes shows no
+  rating. Notes that are cut short, or miss
   a skipped release, are marked partial and never rated `low`.
 - The Docker image includes the Claude SDK. For a source install, add the
   `claude` extra: `python -m pip install '.[claude]'`.

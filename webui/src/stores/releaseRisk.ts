@@ -15,6 +15,8 @@ import { useUpdatesStore } from "./updates";
 
 // Statuses that every remaining check would also get: turned off, or limit used up.
 const STOP_STATUSES = new Set([403, 429]);
+// Refused by WUDup before anything was sent, so the monthly count did not change.
+const NOT_SENT_STATUSES = new Set([403, 409, 429]);
 
 // Release risk checks, started only by the operator. Keys identify the exact notes
 // and model, so an answer kept here can never describe notes that changed.
@@ -60,9 +62,21 @@ export const useReleaseRiskStore = defineStore("releaseRisk", () => {
       return null;
     } catch (caughtError) {
       errors.value[key] = errorMessage(caughtError);
+      if (!(caughtError instanceof ApiError && NOT_SENT_STATUSES.has(caughtError.status))) {
+        await refreshUsage();
+      }
       return caughtError;
     } finally {
       delete checking.value[key];
+    }
+  }
+
+  // A failed check can still count, and its error carries no totals.
+  async function refreshUsage(): Promise<void> {
+    try {
+      latestUsage.value = (await webApi.releaseNotes()).risk_usage ?? latestUsage.value;
+    } catch {
+      // Keep the last totals: the failure already shown matters more.
     }
   }
 
