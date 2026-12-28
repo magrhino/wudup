@@ -156,7 +156,7 @@ describe("release risk checks", () => {
     // Hidden, not forgotten: older totals still cannot come back.
     updates.releaseNotes = { ...releaseNotesResponse([]), risk_usage: at(4) };
     await flushPromises();
-    expect(store.usage?.calls).toBe(5);
+    expect(store.usage?.calls).toBe(6);
   });
 
   it("clears an error once refreshed notes have the answer", async () => {

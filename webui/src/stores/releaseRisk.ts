@@ -46,8 +46,9 @@ export const useReleaseRiskStore = defineStore("releaseRisk", () => {
     auth.session?.mutations_enabled === false ? readOnlyMessage("check risk") : "",
   );
 
-  // Another tab can answer what failed here.
   watch(() => updates.releaseNotes, (notes) => {
+    latestUsage.value = newerUsage(latestUsage.value, notes?.risk_usage);
+    // Another tab can answer what failed here.
     for (const { risk } of notes?.items ?? []) {
       if (risk?.status === "ready") delete errors.value[risk.key];
     }
