@@ -249,17 +249,7 @@ def _notification_description_lines(
         lines.append(f"Upstream: `{upstream_repo}`")
     if tag:
         lines.append(f"Release: `{tag}`")
-    covered = covered_releases_text(note)
-    if covered:
-        if note.included_releases:
-            oldest = note.included_releases[-1].release_tag
-            covered = f"{covered}: `{oldest}` to `{note.release_tag}`"
-        lines.append(f"This update {covered}")
-    if note.included_incomplete:
-        lines.append(
-            "Not every release in between could be checked. See the project's "
-            "releases page."
-        )
+    lines.extend(_included_release_lines(note))
     if image_rebuild:
         lines.append("Update type: LinuxServer.io rebuild")
         if build_suffix:
@@ -283,6 +273,22 @@ def _notification_description_lines(
     if triggers:
         label = ", ".join(_trigger_label(trigger) for trigger in triggers[:5])
         lines.append(f"WUD triggers: {label}")
+    return lines
+
+
+def _included_release_lines(note: NotificationReleaseNote) -> list[str]:
+    lines: list[str] = []
+    covered = covered_releases_text(note)
+    if covered:
+        if note.included_releases:
+            oldest = note.included_releases[-1].release_tag
+            covered = f"{covered}: `{oldest}` to `{note.release_tag}`"
+        lines.append(f"This update {covered}")
+    if note.included_incomplete:
+        lines.append(
+            "Not every release in between could be checked. See the project's "
+            "releases page."
+        )
     return lines
 
 

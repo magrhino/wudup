@@ -46,12 +46,12 @@ INCLUDED_BREAKING_PREFIX = "Also included: "
 _NAMED_RELEASES_MAX = 3
 _TAG_DISPLAY_MAX_CHARS = 60
 _VERSION_MAX_CHARS = 100
-_VERSION_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)*)(.*)$", re.ASCII | re.DOTALL)
+_VERSION_RE = re.compile(r"^(\d+(?:\.\d+)*)(.*)$", re.ASCII | re.DOTALL)
 _PRERELEASE_RE = re.compile(
-    r"^[-_.]?(?:alpha|beta|rc|pre|dev|nightly|canary|snapshot|unstable|edge|[ab](?=[0-9]))",
+    r"^[-_.]?(?:alpha|beta|rc|pre|dev|nightly|canary|snapshot|unstable|edge|[ab](?=\d))",
     re.IGNORECASE | re.ASCII,
 )
-_SUFFIX_PART_RE = re.compile(r"[0-9]+|[a-z]+", re.ASCII)
+_SUFFIX_PART_RE = re.compile(r"\d+|[a-z]+", re.ASCII)
 _PRERELEASE, _RELEASE, _POST_RELEASE = range(3)
 
 
@@ -117,17 +117,20 @@ class ListedReleaseClient(GitHubClient):
         return len(self.releases) >= GITHUB_RELEASE_MATCH_PER_PAGE
 
     def get_json(self, url: str) -> object:
-        if self.releases:
-            if url == self._list_url:
-                return self.releases
-            tag = url.removeprefix(f"{self._releases_url}/tags/")
-            if tag != url:
-                for release in self.releases:
-                    if release.get("tag_name") == tag and not release.get("draft"):
-                        return release
-                if not self.page_full:
-                    return {"message": "Not Found"}
-        return self._client.get_json(url)
+        answer = self._listed_answer(url) if self.releases else None
+        return self._client.get_json(url) if answer is None else answer
+
+    def _listed_answer(self, url: str) -> object | None:
+        if url == self._list_url:
+            return self.releases
+        tag = url.removeprefix(f"{self._releases_url}/tags/")
+        if tag == url:
+            return None
+        for release in self.releases:
+            if release.get("tag_name") == tag and not release.get("draft"):
+                return release
+        # A page that is not full lists every release.
+        return None if self.page_full else {"message": "Not Found"}
 
 
 def listed_release_client(
