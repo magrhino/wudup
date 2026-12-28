@@ -207,8 +207,8 @@
   },
   "allowances": {
     "src/wudup/db_schema.py": {
-      "ceiling": 1510,
-      "reason": "SQLite schema and ordered migrations; migrations are append-only and must stay in one ordered sequence. Raised from 1490 for the schema 16 release risk table only; moving the migrations is a separate change.",
+      "ceiling": 1525,
+      "reason": "SQLite schema and ordered migrations; migrations are append-only and must stay in one ordered sequence. Raised from 1490 for the schema 16 release risk table only, on top of the upgrade-backup calls added to init_schema; moving the migrations is a separate change.",
       "deferred": false,
       "follow_up": null,
       "re_review": "At the next schema version: split migrations into their own ordered module before adding to this file."
