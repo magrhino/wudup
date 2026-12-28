@@ -58,6 +58,30 @@ describe("AI risk check settings", () => {
     expect(wrapper.html()).not.toContain(KEY);
   });
 
+  it("saves the switch and model, and Reset puts every field back", async () => {
+    const { update, wrapper } = mountSection();
+    update.mockResolvedValue({ managed: managed(), audit_run_id: 15 });
+    const enabled = wrapper.find('input[aria-label="AI risk checks"]');
+    const value = (label: string) => (input(wrapper, label).element as HTMLInputElement).value;
+
+    await enabled.setValue(true);
+    await input(wrapper, "Claude API key").setValue(KEY);
+    await input(wrapper, "Claude model").setValue("claude-sonnet-5-6");
+    await input(wrapper, "Risk checks per month").setValue("5");
+    await buttonByText(wrapper, "Reset").trigger("click");
+    expect((enabled.element as HTMLInputElement).checked).toBe(false);
+    expect([value("Claude API key"), value("Claude model"), value("Risk checks per month")])
+      .toEqual(["", "claude-haiku-5-5", "200"]);
+    expect(wrapper.text()).toContain("No unsaved changes");
+
+    await enabled.setValue(true);
+    await input(wrapper, "Claude model").setValue("claude-sonnet-5-6");
+    await buttonByText(wrapper, "Save AI settings").trigger("click");
+    expect(update).toHaveBeenCalledExactlyOnceWith({
+      release_risk_enabled: "true", release_risk_model: "claude-sonnet-5-6",
+    });
+  });
+
   it("clears a saved key only when saved", async () => {
     const { update, wrapper } = mountSection({ api_key: { configured: true, clearable: true } });
     update.mockResolvedValue({ managed: managed(), audit_run_id: 13 });

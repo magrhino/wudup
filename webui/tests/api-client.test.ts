@@ -365,6 +365,7 @@ describe("webApi", () => {
     );
     await webApi.restartContainer("csrf-token");
     await webApi.refreshReleaseNotes("csrf-token");
+    await webApi.checkReleaseRisk("risk-key", "csrf-token");
     await webApi.previewReleaseNotifications({ line_numbers: [1] }, "csrf-token");
     await webApi.sendReleaseNotifications({ run_id: 7 }, "csrf-token");
     await webApi.testReleaseNotificationWebhook("csrf-token");
