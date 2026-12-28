@@ -19,13 +19,13 @@ const STOP_STATUSES = new Set([403, 429]);
 // may be behind, for example after checks in another tab.
 const NOT_SENT_STATUSES = new Set([403, 409]);
 
-// Responses can arrive out of order, so the server's read time decides.
+// Responses can arrive out of order, so the server's revision decides.
 function newerUsage(
   current: ReleaseRiskUsage | null | undefined,
   next: ReleaseRiskUsage | null | undefined,
 ): ReleaseRiskUsage | null {
   if (!current || !next) return next ?? current ?? null;
-  return next.as_of >= current.as_of ? next : current;
+  return next.revision >= current.revision ? next : current;
 }
 
 // Release risk checks, started only by the operator. Keys identify the exact notes
@@ -38,15 +38,16 @@ export const useReleaseRiskStore = defineStore("releaseRisk", () => {
   const checking = ref<Record<string, true>>({});
   const checkingAll = ref(false);
   const latestUsage = ref<ReleaseRiskUsage | null>(null);
-  const usage = computed(() => newerUsage(updates.releaseNotes?.risk_usage, latestUsage.value));
+  // Notes without totals carry no risk either: checks are off or could not be read.
+  const usage = computed(() => updates.releaseNotes && !updates.releaseNotes.risk_usage
+    ? null
+    : newerUsage(updates.releaseNotes?.risk_usage, latestUsage.value));
   const disabledMessage = computed(() =>
     auth.session?.mutations_enabled === false ? readOnlyMessage("check risk") : "",
   );
 
   // Another tab can answer what failed here.
   watch(() => updates.releaseNotes, (notes) => {
-    // Checks were turned off.
-    if (notes && !notes.risk_usage) latestUsage.value = null;
     for (const { risk } of notes?.items ?? []) {
       if (risk?.status === "ready") delete errors.value[risk.key];
     }

@@ -1016,8 +1016,8 @@ class ReleaseRiskInfo(BaseModel):
 class ReleaseRiskUsage(BaseModel):
     model: str
     monthly_calls: int
-    # When the totals were read, so a browser can tell which response is newer.
-    as_of: str
+    # Grows with every call change, so a browser can tell which response is newer.
+    revision: int = 0
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0

@@ -402,7 +402,7 @@ def test_mistakes_in_optional_variables_do_not_stop_wudup(
     assert str(tmp_path) not in notice
     assert "two words" not in notice
     # Turned on in Settings, checks stay off instead of using other values.
-    assert _save(client, enabled="true", api_key=API_KEY).status_code == 200
+    assert _save(client, enabled="true").status_code == 200
     notes = client.get("/api/v1/release-notes")
     assert (notes.status_code, notes.json()["risk_usage"]) == (200, None)
     check = client.post(
@@ -410,6 +410,29 @@ def test_mistakes_in_optional_variables_do_not_stop_wudup(
     )
     assert check.status_code == 403
     assert name in check.json()["detail"]
+
+
+def test_one_mistake_does_not_unlock_the_other_variables(tmp_path: Path) -> None:
+    client = _app(
+        tmp_path,
+        WUD_ANTHROPIC_API_KEY=API_KEY,
+        WUD_RELEASE_RISK_MODEL="claude-sonnet-5-6",
+        WUD_RELEASE_RISK_MONTHLY_CALLS="many",
+    )
+
+    entries = _entries(client)
+    assert {key: entry["editable"] for key, entry in entries.items()} == {
+        "enabled": True, "api_key": False, "model": False, "monthly_calls": False,
+    }  # fmt: skip
+    assert entries["model"]["value"] == "claude-sonnet-5-6"
+    assert _save(client, model="claude-opus-5-6").status_code >= 400
+
+
+def test_a_missing_key_file_is_not_shown_as_configured(tmp_path: Path) -> None:
+    client = _app(tmp_path, WUD_ANTHROPIC_API_KEY_FILE=str(tmp_path / "missing"))
+
+    entry = _entries(client)["api_key"]
+    assert (entry["configured"], entry["editable"]) == (False, False)
 
 
 def test_a_damaged_stored_limit_allows_no_checks(tmp_path: Path) -> None:

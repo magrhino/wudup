@@ -389,7 +389,8 @@ def _without_trailing_references(line: str) -> str:
         return " ".join(words[: end - 1]).rstrip(" ,")
     end = _end_before(words, _BRACKETED_REF_RE)
     before = words[end - 1].strip(",:").lower()
-    if _JOINING_WORD_RE.fullmatch(before) or _BULLET_RE.fullmatch(f"{words[end - 1]} "):
+    # A line that can need action keeps its references: one may be what to act on.
+    if _CAUTION_RE.search(line) or _JOINING_WORD_RE.fullmatch(before) or _BULLET_RE.fullmatch(f"{words[end - 1]} "):
         return line
     return " ".join(words[:end]).rstrip(" ,")
 

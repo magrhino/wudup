@@ -10,7 +10,6 @@ import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
-from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
@@ -167,20 +166,16 @@ def _usage(
     config: ReleaseRiskConfig,
     conn: sqlite3.Connection | None,
 ) -> ReleaseRiskUsage:
-    now = utc_timestamp()
-    usage = ReleaseRiskUsage(
-        model=config.model,
-        monthly_calls=config.monthly_calls,
-        as_of=datetime.now(UTC).isoformat(timespec="microseconds"),
-    )
+    usage = ReleaseRiskUsage(model=config.model, monthly_calls=config.monthly_calls)
     if conn is None:
         return usage
-    totals = release_risk_usage(conn, now)
+    totals = release_risk_usage(conn, utc_timestamp())
     return usage.model_copy(
         update={
             "calls": totals.calls,
             "input_tokens": totals.input_tokens,
             "output_tokens": totals.output_tokens,
+            "revision": totals.revision,
         }
     )
 

@@ -72,48 +72,55 @@ KEY_UNREADABLE_NOTICE = "WUDup could not read the saved Claude API key. Enter th
 
 
 def configured_release_risk(environ: Mapping[str, str]) -> ReleaseRiskEnvironment:
-    """Read the variables that are set. A blank variable counts as not set."""
+    """Read the variables that are set. A blank variable counts as not set.
+
+    A mistake stops startup only when the environment turns checks on. Otherwise they
+    may never have been wanted, so it is reported in Settings instead.
+    """
 
     enabled = environ.get(RELEASE_RISK_ENABLED_ENV, "").strip()
     if enabled and not parse_bool_env(RELEASE_RISK_ENABLED_ENV, enabled):
         # Checks stay off, so a problem in the other variables cannot matter.
         return ReleaseRiskEnvironment(enabled=False)
+    api_key = ""
+    monthly_calls = None
+    problems: dict[str, str] = {}
     try:
-        return _parsed_environment(environ, enabled=True if enabled else None)
+        api_key = _environment_api_key(environ)
     except (ConfigError, WebConfigError) as exc:
         if enabled:
             raise
-        # Checks may never have been turned on, so this must not stop WUDup.
-        return ReleaseRiskEnvironment(problem=str(exc))
+        problems[API_KEY_KEY] = str(exc)
+    try:
+        if value := environ.get(RELEASE_RISK_MONTHLY_CALLS_ENV, "").strip():
+            monthly_calls = _parse_monthly_calls(RELEASE_RISK_MONTHLY_CALLS_ENV, value)
+    except ConfigError as exc:
+        if enabled:
+            raise
+        problems[MONTHLY_CALLS_KEY] = str(exc)
+    return ReleaseRiskEnvironment(
+        enabled=True if enabled else None,
+        api_key=api_key,
+        model=environ.get(RELEASE_RISK_MODEL_ENV, "").strip() or None,
+        monthly_calls=monthly_calls,
+        problems=problems,
+    )
 
 
-def _parsed_environment(
-    environ: Mapping[str, str], *, enabled: bool | None
-) -> ReleaseRiskEnvironment:
-    monthly_calls = environ.get(RELEASE_RISK_MONTHLY_CALLS_ENV, "").strip()
+def _environment_api_key(environ: Mapping[str, str]) -> str:
     try:
         api_key = _configured_secret_value(
             environ,
             direct_name=WUD_ANTHROPIC_API_KEY_ENV,
             file_name=WUD_ANTHROPIC_API_KEY_FILE_ENV,
         )
-        valid_key = not api_key or re.fullmatch(r"[\x21-\x7e]+", api_key)
+        if not api_key or re.fullmatch(r"[\x21-\x7e]+", api_key):
+            return api_key
     except UnicodeDecodeError:
-        valid_key = None
-    if not valid_key:
-        raise ConfigError(
-            f"{_ENV_NAMES[API_KEY_KEY]} must hold only the Claude API key, on one line "
-            "and without spaces"
-        )
-    return ReleaseRiskEnvironment(
-        enabled=enabled,
-        api_key=api_key,
-        model=environ.get(RELEASE_RISK_MODEL_ENV, "").strip() or None,
-        monthly_calls=(
-            _parse_monthly_calls(RELEASE_RISK_MONTHLY_CALLS_ENV, monthly_calls)
-            if monthly_calls
-            else None
-        ),
+        pass  # Not text, so not a key; the decoding error would add nothing.
+    raise ConfigError(
+        f"{_ENV_NAMES[API_KEY_KEY]} must hold only the Claude API key, on one line "
+        "and without spaces"
     )
 
 
@@ -142,9 +149,9 @@ def effective_release_risk(settings: WebSettings) -> ReleaseRiskConfig:
         values = {}
     if not _enabled(environment, values):
         return ReleaseRiskConfig()
-    if environment.problem:
+    if environment.problems:
         # Falling back to Settings could use another key or allow more calls.
-        raise ConfigError(environment.problem)
+        raise ConfigError(". ".join(environment.problems.values()))
     return ReleaseRiskConfig(
         enabled=True,
         api_key=environment.api_key or read_saved_key(settings.config.db_path),
@@ -204,7 +211,7 @@ def risk_setting_locked_reason(key: str, settings: WebSettings) -> str:
         MONTHLY_CALLS_KEY: environment.monthly_calls is not None,
         API_KEY_KEY: bool(environment.api_key),
     }
-    if not locked[key]:
+    if not locked[key] and key not in environment.problems:
         return ""
     return (
         f"{_ENV_NAMES[key]} is configured in the server environment. "
@@ -362,10 +369,11 @@ def _api_key_entry(
     except OSError:
         saved, damaged = False, True
     notice = ""
-    if settings.release_risk.problem:
+    environment = settings.release_risk
+    if environment.problems:
         notice = (
-            f"{settings.release_risk.problem}. Risk checks stay off until you fix or "
-            "unset it and recreate the WUDup container."
+            f"{'. '.join(environment.problems.values())}. Risk checks stay off until you "
+            "fix or unset this and recreate the WUDup container."
         )
     elif reason:
         notice = KEY_UNUSED_NOTICE if saved or damaged else ""
@@ -375,7 +383,7 @@ def _api_key_entry(
         notice = KEY_MISSING_NOTICE
     elif not saved and enabled:
         notice = KEY_NEEDED_NOTICE
-    configured = bool(reason) or saved
+    configured = bool(environment.api_key) or saved
     return ManagedSettingEntry(
         key=API_KEY_KEY,
         value="",

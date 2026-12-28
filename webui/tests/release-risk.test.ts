@@ -10,7 +10,7 @@ import { useUpdatesStore } from "../src/stores/updates";
 import { authSession, releaseNoteInfo, releaseNotesResponse } from "./helpers/fixtures";
 import { naiveStubs } from "./helpers/mount";
 
-const usage = { model: "claude-haiku-5-5", monthly_calls: 200, as_of: "2026-01-01T00:00:03.000000+00:00", calls: 3, input_tokens: 4000, output_tokens: 500 };
+const usage = { model: "claude-haiku-5-5", monthly_calls: 200, revision: 6, calls: 3, input_tokens: 4000, output_tokens: 500 };
 
 function risk(overrides: Partial<ReleaseRiskInfo> = {}): ReleaseRiskInfo {
   return {
@@ -130,10 +130,10 @@ describe("release risk checks", () => {
   );
 
   it("keeps the newest totals when responses arrive out of order", async () => {
-    const at = (second: number) => ({ ...usage, calls: second, as_of: `2026-01-01T00:00:0${second}.000000+00:00` });
-    const finish: Record<string, (second: number) => void> = {};
+    const at = (calls: number) => ({ ...usage, calls, revision: calls * 2 });
+    const finish: Record<string, (calls: number) => void> = {};
     vi.spyOn(webApi, "checkReleaseRisk").mockImplementation((key) => new Promise((resolve) => {
-      finish[key] = (second) => resolve({ risk: answer({ key }), usage: at(second) });
+      finish[key] = (calls) => resolve({ risk: answer({ key }), usage: at(calls) });
     }));
     const store = useReleaseRiskStore();
     const updates = useUpdatesStore();
@@ -153,6 +153,10 @@ describe("release risk checks", () => {
     updates.releaseNotes = { ...releaseNotesResponse([]), risk_usage: null };
     await flushPromises();
     expect(store.usage).toBeNull();
+    // Hidden, not forgotten: older totals still cannot come back.
+    updates.releaseNotes = { ...releaseNotesResponse([]), risk_usage: at(4) };
+    await flushPromises();
+    expect(store.usage?.calls).toBe(5);
   });
 
   it("clears an error once refreshed notes have the answer", async () => {

@@ -236,7 +236,7 @@ def test_success_is_stored_and_shared_by_containers_on_the_same_release(
     assert all(item["breaking"] for item in items)
     assert len(claude.requests) == 1
     usage = app.usage()
-    assert usage.pop("as_of")
+    assert usage.pop("revision") == 2
     assert usage == {
         "model": "claude-haiku-5-5",
         "monthly_calls": 200,
@@ -923,3 +923,22 @@ def test_an_environment_key_with_extra_text_is_refused_at_startup() -> None:
         )
 
     assert API_KEY not in str(error.value)
+
+
+def test_every_call_change_raises_the_usage_revision(
+    tmp_path: Path, claude: FakeClaude
+) -> None:
+    app = _ready_app(tmp_path)
+    revisions = [app.usage()["revision"]]
+
+    def respond(_request: httpx2.Request) -> httpx2.Response:
+        revisions.append(app.usage()["revision"])
+        # Refused, so the call count goes back down while the revision still grows.
+        return httpx2.Response(401, json={"type": "error", "error": {"type": "x"}})
+
+    claude.respond = respond
+    assert app.check(app.items()[0]["risk"]["key"]).status_code == 502
+    revisions.append(app.usage()["revision"])
+
+    assert revisions == [0, 1, 2]
+    assert app.usage()["calls"] == 0

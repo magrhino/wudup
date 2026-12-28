@@ -688,7 +688,7 @@ export interface ReleaseRiskInfo {
 export interface ReleaseRiskUsage {
   model: string;
   monthly_calls: number;
-  as_of: string;
+  revision: number;
   calls: number;
   input_tokens: number;
   output_tokens: number;

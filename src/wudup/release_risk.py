@@ -13,7 +13,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
@@ -136,8 +136,8 @@ class ReleaseRiskEnvironment:
     api_key: str = field(default="", repr=False)
     model: str | None = None
     monthly_calls: int | None = None
-    # Why the variables cannot be used; checks turned on in Settings then stay off.
-    problem: str = ""
+    # What is wrong with a variable, by setting key. Checks then stay off.
+    problems: Mapping[str, str] = field(default_factory=dict)
 
 
 class RiskRelease(Protocol):

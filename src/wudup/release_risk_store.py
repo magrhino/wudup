@@ -35,6 +35,8 @@ class ReleaseRiskUsageTotals:
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    # Grows with every change to any call, so it orders two readings.
+    revision: int = 0
 
 
 class ReleaseRiskCallRunning(RuntimeError):
@@ -81,7 +83,11 @@ def release_risk_usage(conn: sqlite3.Connection, now: str) -> ReleaseRiskUsageTo
         SELECT
             COUNT(*) AS calls,
             COALESCE(SUM(input_tokens), 0) AS input_tokens,
-            COALESCE(SUM(output_tokens), 0) AS output_tokens
+            COALESCE(SUM(output_tokens), 0) AS output_tokens,
+            (
+                SELECT COUNT(*) + COUNT(NULLIF(status, 'running'))
+                FROM release_risk_calls
+            ) AS revision
         FROM release_risk_calls
         WHERE status != 'not_sent' AND created_at >= ?
         """,
@@ -91,6 +97,7 @@ def release_risk_usage(conn: sqlite3.Connection, now: str) -> ReleaseRiskUsageTo
         calls=int(row["calls"]),
         input_tokens=int(row["input_tokens"]),
         output_tokens=int(row["output_tokens"]),
+        revision=int(row["revision"]),
     )
 
 

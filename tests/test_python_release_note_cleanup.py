@@ -471,11 +471,15 @@ def test_a_tab_indented_update_stays_under_its_warning() -> None:
     assert clean_release_notes(body) == body
 
 
-@pytest.mark.parametrize("verb", ["cherry-pick", "apply", "revert"])
+@pytest.mark.parametrize("verb", ["cherry-pick", "inspect", "please audit"])
 def test_a_bracketed_reference_an_action_needs_is_kept(verb: str) -> None:
     line = f"- Before updating, {verb} ([#12]({REPO}/pull/12))"
 
     assert clean_release_notes(line) == f"- Before updating, {verb} (#12)"
+
+
+def test_a_reference_after_a_plain_action_is_kept() -> None:
+    assert clean_release_notes(f"- First, apply ([#12]({REPO}/pull/12))") == "- First, apply (#12)"
 
 
 @pytest.mark.parametrize("version", ["v24", "v24.0", "v24.0.0", "24.0.0"])
