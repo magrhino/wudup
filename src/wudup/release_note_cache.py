@@ -111,14 +111,19 @@ def _row_to_info(row: sqlite3.Row, *, line_no: int) -> ReleaseNoteInfo:
         included_releases=_included_releases(metadata.get("included_releases")),
         included_truncated=metadata.get("included_truncated") is True,
         included_lookup_failed=metadata.get("included_lookup_failed") is True
-        # A row from before WUDup read the releases in between was not checked for them.
-        or (
-            "included_releases" not in metadata
-            and row["status"] == "ready"
-            and has_release_range(
-                str(row["provider"]), str(row["current_tag"]), str(row["target_tag"])
-            )
-        ),
+        or _range_never_checked(dict(row), metadata),
+    )
+
+
+def _range_never_checked(row: dict[str, object], metadata: dict[str, object]) -> bool:
+    """Whether WUDup stored this row before it read the releases in between."""
+
+    return (
+        "included_releases" not in metadata
+        and row["status"] == "ready"
+        and has_release_range(
+            str(row["provider"]), str(row["current_tag"]), str(row["target_tag"])
+        )
     )
 
 
