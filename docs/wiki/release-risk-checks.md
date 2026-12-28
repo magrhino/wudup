@@ -99,7 +99,7 @@ to `unknown` when:
 
 - the notes were longer than 60,000 characters and were cut;
 - a skipped release could not be read;
-- a release only links to a changelog, and that changelog could not be read;
+- a release only links to a changelog file on GitHub, and it could not be read;
 - LinuxServer.io notes describe only the image and not the app.
 
 A `low` answer that still names a step to take becomes `medium`. The first three
