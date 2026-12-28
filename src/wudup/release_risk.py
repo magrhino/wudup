@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
+from .release_note_cleanup import clean_release_notes
+
 if TYPE_CHECKING:
     import anthropic
 
@@ -29,12 +31,13 @@ DEFAULT_RELEASE_RISK_MONTHLY_CALLS = 200
 
 # Part of the cache identity: raise it whenever the prompt, schema, or text
 # cleanup changes, so older answers are not shown for the new question.
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 MAX_NOTES_CHARS = 60_000
 # Thinking counts toward this cap, so it is larger than the short answer needs.
 MAX_OUTPUT_TOKENS = 2_048
 REQUEST_TIMEOUT_SECONDS = 60.0
-MIN_USEFUL_CHARS = 40
+# Counts letters and digits after cleanup, so one short change is enough.
+MIN_USEFUL_CHARS = 20
 MAX_ANSWER_FIELD_CHARS = 1_000
 ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 
@@ -79,18 +82,11 @@ OUTPUT_SCHEMA: dict[str, object] = {
     "additionalProperties": False,
 }
 
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_IMAGE_RE = re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|<img\b[^>]*>", re.IGNORECASE)
-_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\([^()\s]+(?:\s+\"[^\"\n]*\")?\)")
-# Generated release notes repeat these on every line; they cost tokens and say
-# nothing about risk. Other URLs stay because they can be part of a setting.
-_GITHUB_REFERENCE_RE = re.compile(
-    r"https://github\.com/[^\s/]+/[^\s/]+/(?:pull|issues|commit|compare)/[^\s)>\]]+"
-)
-_BLANK_LINES_RE = re.compile(r"\n\s*\n+")
 _URL_RE = re.compile(r"https?://\S+")
 _BOILERPLATE_RE = re.compile(
-    r"full changelog|release notes|changelog|what'?s changed", re.IGNORECASE
+    r"full changelog|release notes|changelog|what'?s changed|"
+    r"linuxserver changes|remote changes",
+    re.IGNORECASE,
 )
 _NOT_ALPHANUMERIC_RE = re.compile(r"[\W_]+")
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+")
@@ -162,7 +158,7 @@ def release_risk_request(note: RiskNote, *, model: str) -> ReleaseRiskRequest | 
 
     if note.status != "ready":
         return None
-    notes = _clean_notes(note.body)
+    notes = clean_release_notes(note.body)
     if not _has_useful_detail(notes):
         return None
     header = "\n".join(
@@ -347,14 +343,6 @@ def _answer_text(value: object) -> str | None:
 
 def _one_line(value: str) -> str:
     return " ".join(_CONTROL_RE.sub(" ", value).split())
-
-
-def _clean_notes(body: str) -> str:
-    text = _HTML_COMMENT_RE.sub("", body.replace("\r\n", "\n"))
-    text = _IMAGE_RE.sub("", text)
-    text = _LINK_RE.sub(r"\1", text)
-    text = _GITHUB_REFERENCE_RE.sub("", text)
-    return _BLANK_LINES_RE.sub("\n\n", text).strip()
 
 
 def _has_useful_detail(notes: str) -> bool:
