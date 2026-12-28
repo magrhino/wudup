@@ -30,7 +30,7 @@ from wudup import (
     web_integration_auth,
     web_job_registry,
     web_release_notifications,
-    web_release_risk,
+    web_release_risk_settings,
     web_retags,
     web_scheduler,
     web_security,
@@ -1435,8 +1435,8 @@ def test_every_doctor_secret_file_pair_is_loaded_by_the_wud_api_client(
         assert web_integration_auth.configured_readonly_token(environ, auth_token="") == "f" * 40
         return
     if direct_name == credential_env.WUD_ANTHROPIC_API_KEY_ENV:
-        environ[web_release_risk.RELEASE_RISK_ENABLED_ENV] = "true"
-        risk = web_release_risk.configured_release_risk(environ)
+        environ[web_release_risk_settings.RELEASE_RISK_ENABLED_ENV] = "true"
+        risk = web_release_risk_settings.configured_release_risk(environ)
         assert risk.api_key == "file-only-secret"
         return
 

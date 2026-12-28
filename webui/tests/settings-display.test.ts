@@ -90,6 +90,7 @@ describe("settings display helpers", () => {
         "settings-actions",
         "settings-preferences",
         "settings-notifications",
+        "settings-ai-risk",
         "settings-integrations",
       ],
       configuration: [

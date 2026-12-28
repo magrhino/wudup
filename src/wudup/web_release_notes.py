@@ -182,9 +182,9 @@ def api_check_release_risk(
     payload: ReleaseRiskRequestBody,
 ) -> ReleaseRiskResponse:
     settings = _settings(request)
-    web_release_risk.require_release_risk_enabled(settings)
+    config = web_release_risk.require_release_risk_enabled(settings)
     notes = cached_release_notes_response(settings).items
-    return web_release_risk.check_release_risk(settings, notes, payload.key)
+    return web_release_risk.check_release_risk(settings, config, notes, payload.key)
 
 
 def _release_notes_request_context(

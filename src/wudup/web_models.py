@@ -13,7 +13,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .config import UpdaterConfig
-from .release_risk import ReleaseRiskConfig, RiskLevel
+from .release_risk import ReleaseRiskEnvironment, RiskLevel
 from .updater_models import UpdateSelection
 
 __all__ = (
@@ -381,8 +381,8 @@ class WebSettings:
         default_factory=WudApiClientConfig
     )
     release_notes_enabled_env: bool | None = None
-    release_risk: ReleaseRiskConfig = dataclass_field(
-        default_factory=ReleaseRiskConfig
+    release_risk: ReleaseRiskEnvironment = dataclass_field(
+        default_factory=ReleaseRiskEnvironment
     )
     security_scan: SecurityScanConfig = dataclass_field(
         default_factory=SecurityScanConfig
@@ -1235,6 +1235,10 @@ class ManagedSettingEntry(BaseModel):
     disabled_reason: str = ""
     configured: bool = False
     sensitive: bool = False
+    # Something the operator should do about this setting.
+    notice: str = ""
+    # A stored secret can be removed, even while the environment locks the field.
+    clearable: bool = False
 
 class ManagedSettingsUpdateRequest(BaseModel):
     values: dict[str, str] = Field(default_factory=dict)

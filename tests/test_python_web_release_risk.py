@@ -22,12 +22,12 @@ from wudup.release_note_cache import _upsert_cache
 from wudup.release_note_models import IncludedRelease
 from wudup.release_notes import ReleaseNoteInfo, ReleaseNoteLink, release_note_contexts
 from wudup.release_risk import (
-    ReleaseRiskConfig,
+    ReleaseRiskEnvironment,
     lsio_app_notes_missing,
     release_risk_request,
 )
 from wudup.web_config import load_web_settings
-from wudup.web_release_risk import configured_release_risk
+from wudup.web_release_risk_settings import configured_release_risk
 from wudup.wud_file import parse_wud_text
 
 anthropic = pytest.importorskip("anthropic")
@@ -825,13 +825,45 @@ def test_cleanup_drops_reference_noise_and_keeps_setting_urls() -> None:
     assert "the guide" in request.text
 
 
-def test_configuration_defaults_and_errors(caplog: pytest.LogCaptureFixture) -> None:
-    assert configured_release_risk({}) == ReleaseRiskConfig()
+def test_environment_reads_only_variables_that_are_set() -> None:
+    assert configured_release_risk({}) == ReleaseRiskEnvironment()
+    assert configured_release_risk({"WUD_RELEASE_RISK_ENABLED": ""}).enabled is None
+    assert configured_release_risk({"WUD_RELEASE_RISK_ENABLED": "false"}).enabled is False
     # A key alone must not turn the feature on.
-    assert not configured_release_risk({"WUD_ANTHROPIC_API_KEY": API_KEY}).active
-    assert not configured_release_risk({"WUD_RELEASE_RISK_ENABLED": "true"}).active
-    assert "no Claude API key is set" in caplog.text
-    enabled = {"WUD_RELEASE_RISK_ENABLED": "true", "WUD_ANTHROPIC_API_KEY": API_KEY}
-    for value in ("many", "-1"):
+    assert configured_release_risk({"WUD_ANTHROPIC_API_KEY": API_KEY}).enabled is None
+    for value in ("many", "-1", "1.5"):
         with pytest.raises(ConfigError, match="WUD_RELEASE_RISK_MONTHLY_CALLS"):
-            configured_release_risk({**enabled, "WUD_RELEASE_RISK_MONTHLY_CALLS": value})
+            configured_release_risk({"WUD_RELEASE_RISK_MONTHLY_CALLS": value})
+
+
+def test_a_check_uses_the_key_model_and_limit_saved_in_settings(
+    tmp_path: Path, claude: FakeClaude
+) -> None:
+    app = _ready_app(
+        tmp_path, {"WUD_RELEASE_RISK_ENABLED": "", "WUD_ANTHROPIC_API_KEY": ""}
+    )
+    assert app.items()[0]["risk"] is None
+    saved_key = "sk-ant-from-settings-0123456789"
+    response = app.client.post(
+        "/api/v1/settings/managed",
+        headers=_csrf_headers(app.client),
+        json={
+            "values": {
+                "release_risk_enabled": "true",
+                "release_risk_api_key": saved_key,
+                "release_risk_model": "claude-sonnet-5-6",
+                "release_risk_monthly_calls": "1",
+            }
+        },
+    )
+    assert response.status_code == 200, response.text
+
+    assert app.check(app.items()[0]["risk"]["key"]).status_code == 200
+    assert saved_key in claude.requests[0].headers["authorization"]
+    assert claude.body()["model"] == "claude-sonnet-5-6"
+
+    app.notes(LINE, NOTES + " Also run the new migration command.")
+    over_limit = app.check(app.items()[0]["risk"]["key"])
+    assert over_limit.status_code == 429
+    assert "Settings" in over_limit.json()["detail"]
+    assert len(claude.requests) == 1

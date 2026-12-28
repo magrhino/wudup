@@ -55,6 +55,7 @@ export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
     navLink("settings-actions", "Actions"),
     navLink("settings-preferences", "Preferences"),
     navLink("settings-notifications", "Notifications"),
+    navLink("settings-ai-risk", "AI risk checks"),
     navLink("settings-integrations", "Integrations"),
   ]),
   navGroup("configuration", "Configuration", [

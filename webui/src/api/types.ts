@@ -1161,6 +1161,8 @@ export interface ManagedSettingEntry {
   disabled_reason: string;
   configured?: boolean;
   sensitive?: boolean;
+  notice?: string;
+  clearable?: boolean;
 }
 
 export type ReadonlyTokenSource = "env" | "webui" | "none";

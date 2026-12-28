@@ -124,6 +124,16 @@ class ReleaseRiskConfig:
         return self.enabled and bool(self.api_key)
 
 
+@dataclass(frozen=True)
+class ReleaseRiskEnvironment:
+    """The release risk variables that are set; None or empty means not set."""
+
+    enabled: bool | None = None
+    api_key: str = field(default="", repr=False)
+    model: str | None = None
+    monthly_calls: int | None = None
+
+
 class RiskRelease(Protocol):
     """A release between the installed and the offered version."""
 
@@ -372,21 +382,21 @@ def _status_error_message(exc: anthropic.APIStatusError, model: str) -> str:
         )
     if status in {401, 403}:
         return (
-            "Claude rejected the API key. Check WUD_ANTHROPIC_API_KEY or its _FILE "
-            "form, then recreate the WUDup container."
+            "Claude rejected the API key. Enter it again in Settings, or check the "
+            "file or variable that sets it and recreate the WUDup container."
         )
     if status == 404:
         return (
-            f"Claude has no model named {model}. Check WUD_RELEASE_RISK_MODEL, then "
-            "recreate the WUDup container."
+            f"Claude has no model named {model}. Check the release risk model in "
+            "Settings."
         )
     if status == 429:
         return "Your Claude API rate or spend limit was reached. Try again later."
     if status >= 500:
         return "Claude is busy or unavailable. Try again later."
     return (
-        f"Claude did not accept the request for model {model}. If you changed "
-        "WUD_RELEASE_RISK_MODEL, remove it to use the default."
+        f"Claude did not accept the request for model {model}. If you changed the "
+        "model in Settings, clear it to use the default."
     )
 
 

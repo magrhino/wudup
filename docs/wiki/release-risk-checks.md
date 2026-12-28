@@ -10,26 +10,31 @@ they never apply, block, select, or snooze an update, and they never replace the
 
 ## Turn Checks On
 
-Create a Claude API key in the Claude Console. API use is billed to that account.
-Then set these on the WUDup container and recreate it:
+1. Create a Claude API key in the Claude Console. API use is billed to that
+   account, so a separate key for WUDup with a low spending limit is safest.
+2. Set `WUD_WEB_MUTATIONS_ENABLED=true` on the WUDup container. This also allows
+   updates from the WebUI. See
+   [Read-only and mutations](webui-container.md#read-only-and-mutations).
+3. Open **Settings > AI risk checks**, turn checks on, paste the key, and save.
+
+No restart is needed. The model and the number of checks per month are in the same
+place. The Docker image already includes the Claude client.
+
+### Use Environment Variables Instead
+
+You can also set any of these on the container and recreate it:
 
 ```yaml
 environment:
-  WUD_WEB_MUTATIONS_ENABLED: "true"
   WUD_RELEASE_RISK_ENABLED: "true"
   WUD_ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
 ```
 
 Mount the key as a Compose secret at that path, as described in
-[Secrets](../CONFIGURATION.md#secrets).
-
-`WUD_WEB_MUTATIONS_ENABLED=true` also allows updates from the WebUI. Without it,
-saved answers stay visible but new checks are disabled. See
-[Read-only and mutations](webui-container.md#read-only-and-mutations).
-
-The model and monthly limit are optional settings. See
+[Secrets](../CONFIGURATION.md#secrets). A variable that is set wins over its
+Settings value and makes that field read-only; the other fields stay editable. See
 [Release Risk Checks](../CONFIGURATION.md#release-risk-checks) for every variable
-and its default. The Docker image already includes the Claude client.
+and its default.
 
 ## WebUI Workflow
 
@@ -104,7 +109,7 @@ you already run.
 
 ## Limits And Cost
 
-`WUD_RELEASE_RISK_MONTHLY_CALLS` limits requests per calendar month in UTC.
+**Checks per month** limits requests per calendar month in UTC.
 Pending shows the checks and tokens used. A failed request counts when it may have
 reached Claude, because it may have been billed. WUDup does not retry on its own,
 so each click is at most one request.
@@ -127,9 +132,21 @@ the normal plan-first apply flow.
 
 ## Secrets And Logs
 
-Prefer `WUD_ANTHROPIC_API_KEY_FILE` with a Compose secret. The key is never
-returned to the browser, stored in the database, or written to logs. Logs record
-only the model and token counts of a finished check, or why one failed.
+A key saved in Settings goes into `wudup-claude-api-key`, a file next to the WUDup
+database that only the WUDup account can read. It is not in the database, so
+database copies and backups never contain it. It is not encrypted: anyone who can
+copy the whole WUDup data folder, or get into the container, can read it. For
+stronger separation, use `WUD_ANTHROPIC_API_KEY_FILE` with a secret kept outside
+that folder.
+
+Settings is write-only for the key. It shows whether a key is configured and never
+returns it to the browser. **Clear key** deletes the file. If you restore only the
+database, Settings asks you to enter the key again. If you later switch to an
+environment variable, Settings reminds you that the saved key is still stored, and
+you can clear it there.
+
+The key is never written to logs or History, and support bundles redact it. Logs
+record only the model and token counts of a finished check, or why one failed.
 
 WUDup ignores the plain `ANTHROPIC_API_KEY` name so that it cannot change a
 managed stack that uses it.
@@ -138,10 +155,11 @@ managed stack that uses it.
 
 | Message or symptom | What to do |
 |---|---|
-| No **Check risk** button | Set `WUD_RELEASE_RISK_ENABLED=true` and the API key, then recreate the container. A missing key is logged at startup. |
-| Button is disabled | Set `WUD_WEB_MUTATIONS_ENABLED=true`. |
+| No **Check risk** button | Turn checks on and enter a key in **Settings > AI risk checks**. |
+| Button or Settings field is disabled | Set `WUD_WEB_MUTATIONS_ENABLED=true`. If only one field is locked, a variable sets it. |
+| `saved Claude API key is missing` | Only the database was restored. Enter the key again. |
 | `too little detail to judge the risk` | The notes name no changes. Open the project's release page. |
-| `Claude rejected the API key` | Check the key or its file, then recreate the container. |
+| `Claude rejected the API key` | Enter the key again in Settings, or fix the variable or file and recreate the container. |
 | `credit has run out` | Add credit in the Claude Console. |
-| `limit of 200 risk checks is used up` | Raise `WUD_RELEASE_RISK_MONTHLY_CALLS` or wait until next month. |
+| `limit of 200 risk checks is used up` | Raise **Checks per month** in Settings or wait until next month. |
 | `These release notes changed` | Refresh the page and check again. |

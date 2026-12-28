@@ -13,12 +13,8 @@ from contextlib import closing
 
 from fastapi import HTTPException
 
-from .config import ConfigError, parse_bool_env
-from .credential_env import WUD_ANTHROPIC_API_KEY_ENV, WUD_ANTHROPIC_API_KEY_FILE_ENV
 from .db import DatabaseError, init_db, open_db, utc_timestamp
 from .release_risk import (
-    DEFAULT_RELEASE_RISK_MODEL,
-    DEFAULT_RELEASE_RISK_MONTHLY_CALLS,
     IMAGE_REBUILD_REASON,
     TOO_LITTLE_DETAIL_REASON,
     ReleaseRiskAnswer,
@@ -52,53 +48,10 @@ from .web_models import (
     WebSettings,
 )
 from .web_redaction import safe_exception_detail
-from .web_wud_transport import _configured_secret_value
+from .web_release_risk_settings import effective_release_risk
 
 LOGGER = logging.getLogger(__name__)
 
-RELEASE_RISK_ENABLED_ENV = "WUD_RELEASE_RISK_ENABLED"
-RELEASE_RISK_MODEL_ENV = "WUD_RELEASE_RISK_MODEL"
-RELEASE_RISK_MONTHLY_CALLS_ENV = "WUD_RELEASE_RISK_MONTHLY_CALLS"
-
-
-def configured_release_risk(environ: Mapping[str, str]) -> ReleaseRiskConfig:
-    if not parse_bool_env(
-        RELEASE_RISK_ENABLED_ENV, environ.get(RELEASE_RISK_ENABLED_ENV), default=False
-    ):
-        return ReleaseRiskConfig()
-    api_key = _configured_secret_value(
-        environ,
-        direct_name=WUD_ANTHROPIC_API_KEY_ENV,
-        file_name=WUD_ANTHROPIC_API_KEY_FILE_ENV,
-    )
-    if not api_key:
-        LOGGER.warning(
-            "Release risk checks are off because no Claude API key is set. Set %s "
-            "or %s, then recreate the WUDup container.",
-            WUD_ANTHROPIC_API_KEY_FILE_ENV,
-            WUD_ANTHROPIC_API_KEY_ENV,
-        )
-    return ReleaseRiskConfig(
-        enabled=True,
-        api_key=api_key,
-        model=environ.get(RELEASE_RISK_MODEL_ENV, "").strip()
-        or DEFAULT_RELEASE_RISK_MODEL,
-        monthly_calls=_parse_monthly_calls(environ.get(RELEASE_RISK_MONTHLY_CALLS_ENV)),
-    )
-
-
-def _parse_monthly_calls(value: str | None) -> int:
-    if value is None or not value.strip():
-        return DEFAULT_RELEASE_RISK_MONTHLY_CALLS
-    try:
-        parsed = int(value, 10)
-    except ValueError as exc:
-        raise ConfigError(
-            f"{RELEASE_RISK_MONTHLY_CALLS_ENV} must be a whole number"
-        ) from exc
-    if parsed < 0:
-        raise ConfigError(f"{RELEASE_RISK_MONTHLY_CALLS_ENV} must be 0 or greater")
-    return parsed
 
 
 def with_release_risk(
@@ -107,7 +60,15 @@ def with_release_risk(
 ) -> tuple[list[ReleaseNoteInfo], ReleaseRiskUsage | None]:
     """Attach stored answers to notes. Reads SQLite only; never calls Claude."""
 
-    config = settings.release_risk
+    try:
+        config = effective_release_risk(settings)
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        # Risk is optional; the release notes themselves must still load.
+        LOGGER.warning(
+            "%s",
+            safe_exception_detail(settings, "could not read release risk settings", exc),
+        )
+        return list(items), None
     if not config.active:
         return list(items), None
     requests = {
@@ -212,27 +173,39 @@ def _usage(
     )
 
 
-def require_release_risk_enabled(settings: WebSettings) -> None:
+def require_release_risk_enabled(settings: WebSettings) -> ReleaseRiskConfig:
+    """Return the settings in use, or explain why checks cannot run."""
+
     if not settings.mutations_enabled:
         raise HTTPException(status_code=403, detail="mutations are disabled")
-    if not settings.release_risk.active:
+    try:
+        config = effective_release_risk(settings)
+    except (OSError, sqlite3.Error, DatabaseError) as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=safe_exception_detail(
+                settings, "could not read release risk settings", exc
+            ),
+        ) from exc
+    if not config.active:
         raise HTTPException(
             status_code=403,
             detail=(
-                f"Release risk checks are off. Set {RELEASE_RISK_ENABLED_ENV}=true and "
-                f"{WUD_ANTHROPIC_API_KEY_FILE_ENV}, then recreate the WUDup container."
+                "Release risk checks are off. Turn them on in Settings and enter a "
+                "Claude API key."
             ),
         )
+    return config
 
 
 def check_release_risk(
     settings: WebSettings,
+    config: ReleaseRiskConfig,
     notes: Sequence[ReleaseNoteInfo],
     key: str,
 ) -> ReleaseRiskResponse:
     """Assess the notes the browser saw, or return the answer already stored."""
 
-    config = settings.release_risk
     request = next(
         (
             candidate
@@ -247,7 +220,7 @@ def check_release_risk(
             status_code=409,
             detail="These release notes changed. Refresh the page, then check again.",
         )
-    call_id, response = _start_call(settings, request)
+    call_id, response = _start_call(settings, config, request)
     if response is not None:
         return response
     try:
@@ -261,14 +234,14 @@ def check_release_risk(
         answer.input_tokens,
         answer.output_tokens,
     )
-    return _save_answer(settings, request, call_id, answer)
+    return _save_answer(settings, config, request, call_id, answer)
 
 
 def _start_call(
     settings: WebSettings,
+    config: ReleaseRiskConfig,
     request: ReleaseRiskRequest,
 ) -> tuple[int, ReleaseRiskResponse | None]:
-    config = settings.release_risk
     try:
         with open_db(settings.config.db_path, owner_uid=settings.config.out_uid) as conn:
             init_db(conn)
@@ -298,7 +271,7 @@ def _start_call(
             status_code=429,
             detail=(
                 f"This month's limit of {config.monthly_calls} risk checks is used up. "
-                f"Raise {RELEASE_RISK_MONTHLY_CALLS_ENV} or wait until next month."
+                "Raise the limit in Settings or wait until next month."
             ),
         ) from exc
     except (OSError, sqlite3.Error, DatabaseError) as exc:
@@ -312,6 +285,7 @@ def _start_call(
 
 def _save_answer(
     settings: WebSettings,
+    config: ReleaseRiskConfig,
     request: ReleaseRiskRequest,
     call_id: int,
     answer: ReleaseRiskAnswer,
@@ -322,7 +296,7 @@ def _save_answer(
             stored = stored_release_risks(conn, [request.key])[request.key]
             return ReleaseRiskResponse(
                 risk=_stored_info(request, stored),
-                usage=_usage(settings.release_risk, conn),
+                usage=_usage(config, conn),
             )
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         raise HTTPException(

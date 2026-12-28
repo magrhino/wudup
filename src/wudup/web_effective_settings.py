@@ -41,6 +41,7 @@ from .web_release_notification_state import (
     RELEASE_NOTIFICATIONS_DELIVERY_MODE_VALUES,
     ReleaseNotificationConfig,
 )
+from .web_release_risk_settings import RISK_SETTING_DB_KEYS
 
 # Keep the pre-split logger name so operator log filters still match.
 LOGGER = logging.getLogger("wudup.web_settings")
@@ -455,7 +456,7 @@ def _managed_settings_db_values(conn: sqlite3.Connection) -> dict[str, str]:
         """
         SELECT key, value
         FROM web_settings
-        WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             MANAGED_THEME_PREFERENCE_DB_KEY,
@@ -471,6 +472,7 @@ def _managed_settings_db_values(conn: sqlite3.Connection) -> dict[str, str]:
             MANAGED_RELEASE_NOTIFICATIONS_COOLDOWN_SECONDS_DB_KEY,
             MANAGED_RELEASE_NOTIFICATIONS_DISCORD_WEBHOOK_DB_KEY,
             MANAGED_RELEASE_NOTIFICATIONS_VERBOSITY_DB_KEY,
+            *RISK_SETTING_DB_KEYS,
         ),
     ).fetchall()
     return {str(row["key"]): str(row["value"]) for row in rows}

@@ -225,6 +225,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["onboarding_checklist"] == {
         "key": "onboarding_checklist",
@@ -237,6 +239,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["sidebar_badges"] == {
         "key": "sidebar_badges",
@@ -249,6 +253,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["compose_ignore_paths"] == {
         "key": "compose_ignore_paths",
@@ -261,6 +267,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["digest_pin_updates"] == {
         "key": "digest_pin_updates",
@@ -273,6 +281,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["retag_digest_pins"] == {
         "key": "retag_digest_pins",
@@ -285,6 +295,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["release_notes_enabled"] == {
         "key": "release_notes_enabled",
@@ -297,6 +309,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["release_notifications_discord_webhook"] == {
         "key": "release_notifications_discord_webhook",
@@ -312,6 +326,8 @@ def test_settings_reports_effective_non_secret_configuration(
         ),
         "configured": True,
         "sensitive": True,
+        "notice": "",
+        "clearable": False,
     }
     assert managed["release_notifications_verbosity"] == {
         "key": "release_notifications_verbosity",
@@ -324,6 +340,8 @@ def test_settings_reports_effective_non_secret_configuration(
         "disabled_reason": "",
         "configured": False,
         "sensitive": False,
+        "notice": "",
+        "clearable": False,
     }
     for value in (*secret_values.values(), "wud-api-header-secret"):
         assert value not in serialized
@@ -983,6 +1001,10 @@ def test_managed_settings_persist_and_write_audit_records(tmp_path: Path) -> Non
         "release_notifications_cooldown_seconds": "86400",
         "release_notifications_discord_webhook": "",
         "release_notifications_verbosity": "summary",
+        "release_risk_enabled": "false",
+        "release_risk_api_key": "",
+        "release_risk_model": "claude-haiku-5-5",
+        "release_risk_monthly_calls": "200",
     }
     assert event_metadata["after"] == {
         "theme_preference": "dark",
@@ -1000,6 +1022,10 @@ def test_managed_settings_persist_and_write_audit_records(tmp_path: Path) -> Non
         "release_notifications_cooldown_seconds": "60",
         "release_notifications_discord_webhook": "configured",
         "release_notifications_verbosity": "full",
+        "release_risk_enabled": "false",
+        "release_risk_api_key": "",
+        "release_risk_model": "claude-haiku-5-5",
+        "release_risk_monthly_calls": "200",
     }
     assert webhook not in run["metadata_json"]
     assert webhook not in event["metadata_json"]

@@ -170,7 +170,7 @@ read-only API token, and the Claude API key have `_FILE` forms.
 | `WUD_WEB_TOKEN` | unset | Optional bearer token for API clients after first-run setup. Use a long random value of at least 32 characters; startup warns about shorter tokens. Five wrong tokens from one client address lock out bearer requests from that address for a minute, including the correct token; password logins are unaffected. Behind a reverse proxy, list it in `WUD_WEB_TRUSTED_PROXIES` so clients are not grouped under the proxy address. This token is not accepted by the browser login form and does not bypass setup. It has full admin access to the WebUI API, including updates when `WUD_WEB_MUTATIONS_ENABLED=true`; give integrations the read-only API token instead. |
 | `WUD_WEB_READONLY_TOKEN_FILE` / `WUD_WEB_READONLY_TOKEN` | unset | Optional [read-only API token](INTEGRATIONS_API.md) for dashboards, bots, and scripts. It only works on `/api/integrations/v1` and cannot apply updates or change settings. Use at least 32 random characters, different from `WUD_WEB_TOKEN`, or WUDup refuses to start. When set, it replaces any token generated in WebUI Settings; that token stops working but stays stored until you revoke it in Settings or with `wudup web readonly-token revoke`. To rotate the container-config token, change it, then run `docker compose up -d --force-recreate wudup`; a plain restart is enough only for the `_FILE` form. Wrong tokens are throttled per client address like `WUD_WEB_TOKEN`. |
 | `GITHUB_TOKEN` | unset | Optional GitHub API token for higher release-note and public advisory lookup rate limits in WebUI notifications and metadata refreshes. |
-| `WUD_ANTHROPIC_API_KEY_FILE` / `WUD_ANTHROPIC_API_KEY` | unset | Claude API key for optional [release risk checks](#release-risk-checks). WUDup ignores the plain `ANTHROPIC_API_KEY` name so it cannot change a managed stack that uses it. |
+| `WUD_ANTHROPIC_API_KEY_FILE` / `WUD_ANTHROPIC_API_KEY` | unset | Claude API key for optional [release risk checks](#release-risk-checks). When set, it overrides and disables the key field in Settings. A key entered in Settings is kept in a private file beside the database, `wudup-claude-api-key`, not in the database. WUDup ignores the plain `ANTHROPIC_API_KEY` name so it cannot change a managed stack that uses it. |
 | `DISCORD_WEBHOOK` | unset | Discord webhook for WebUI-sent release-note notifications, including immediate verified Critical/High alerts. When set, it overrides and disables the WebUI-managed webhook field. |
 
 WUD 9 requires authentication for `/api/containers` even on a private Docker
@@ -213,7 +213,8 @@ WebUI cannot change them. Keep the defaults for a loopback, read-only first run.
 
 Leave these unset to manage the value from WebUI Settings. When one is set, the
 environment value wins and Settings shows the control as read-only with the
-reason. [`DISCORD_WEBHOOK`](#secrets) works the same way for the webhook field.
+reason. [`DISCORD_WEBHOOK`](#secrets) works the same way for the webhook field,
+and so do the [release risk variables](#release-risk-checks).
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -228,7 +229,8 @@ verbosity.
 
 ## Release Risk Checks
 
-Off by default. When enabled, a **Check risk** button on Pending asks Claude to
+Off by default. Turn it on in **Settings > AI risk checks**, or with the variables
+below, which win and lock their fields. When enabled, a **Check risk** button on Pending asks Claude to
 read an update's release notes and reply with a risk level, a short reason, and
 anything to do before updating.
 
@@ -239,7 +241,7 @@ about your host, containers, or Compose files is sent. See
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WUD_RELEASE_RISK_ENABLED` | `false` | Set `true` to turn checks on. Also needs a [Claude API key](#secrets). |
+| `WUD_RELEASE_RISK_ENABLED` | unset | `true` turns checks on and `false` keeps them off, whatever Settings says. Checks also need a Claude API key, from Settings or [a secret](#secrets). |
 | `WUD_RELEASE_RISK_MODEL` | `claude-haiku-5-5` | Claude model ID. Changing it makes earlier answers unused; check again to replace them. |
 | `WUD_RELEASE_RISK_MONTHLY_CALLS` | `200` | Most Claude requests per calendar month (UTC). Requests that fail after they may have reached Claude count too. `0` allows none. |
 
