@@ -37,6 +37,7 @@ short; detailed setup and behavior notes live here.
 | Public static WebUI demo shape | [wiki/demo.md](wiki/demo.md) |
 | Long-running WebUI container setup, login, pending sources, exposure, and mutation notes | [wiki/webui-container.md](wiki/webui-container.md) |
 | GitHub and Discord release-note notifications | [wiki/release-note-notifications.md](wiki/release-note-notifications.md) |
+| AI release risk checks with Claude | [wiki/release-risk-checks.md](wiki/release-risk-checks.md) |
 
 ## Repository Areas
 
