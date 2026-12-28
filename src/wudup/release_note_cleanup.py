@@ -27,8 +27,8 @@ _FENCE_RE = re.compile(
     r"^[\s>]*(?:(?:[*+•-]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})(.*)", re.DOTALL
 )
 _LIST_LINE_RE = re.compile(r"^\s*(?:[*+•-]|\d{1,3}[.)])\s")
-# A line that ends the paragraph before it.
-_NEW_BLOCK_RE = re.compile(r"^\s*(?:$|[#<>|]|[*+•-]\s|\d{1,3}[.)]\s|`{3}|~{3})")
+# The start of a line, without its indent, that ends the paragraph before it.
+_NEW_BLOCK_RE = re.compile(r"[#<>|]|[*+•-]\s|\d{1,3}[.)]\s|`{3}|~{3}")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`++)[^`]++\1(?!`)")
 _CODE_STAND_IN_RE = re.compile(rf"{_CODE}(\d+){_CODE}")
 _SPACES_RE = re.compile(r"\s+")
@@ -40,9 +40,10 @@ _BLOCK_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 _INLINE_TAG_RE = re.compile(
-    r"</?(?:b|em|i|kbd|samp|span|strong)(?:\s[^<>]*)?/?>|<(?:a|source)\s[^<>]*>|</a>",
-    re.IGNORECASE,
+    r"</?(?:b|em|i|kbd|samp|span|strong)(?:\s[^<>]*)?/?>", re.IGNORECASE
 )
+# Bare "<a>" and "<source>" are kept: they are usually placeholders.
+_LINK_TAG_RE = re.compile(r"<(?:a|source)\s[^<>]*>|</a>", re.IGNORECASE)
 # Without the semicolon it is not an entity: "&region=" is part of a URL.
 _ENTITY_RE = re.compile(
     r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});"
@@ -84,6 +85,7 @@ _MAX_CREDIT_CHARS = 300
 _BOT_NAME_RE = re.compile(r" ?,? ?@(?:dependabot|renovate)\[bot\]", re.IGNORECASE)
 _BOT_CREDIT_RE = re.compile(r"@\[?(?:dependabot|renovate)\[bot\]", re.IGNORECASE)
 
+_CHANGELOG_TITLE = "full changelog"
 _VERSION_RANGE_RE = re.compile(r"[\w.+~@%/-]+")
 _CI_REPORT_PREFIX = "https://ci-tests.linuxserver.io/"
 _FIRST_CONTRIBUTION_RE = re.compile(
@@ -250,10 +252,9 @@ def _comment_ends_in_paragraph(lines: list[str]) -> list[bool]:
 
     ends = [False] * len(lines)
     for index in range(len(lines) - 2, -1, -1):
-        following = lines[index + 1]
-        ends[index] = not _NEW_BLOCK_RE.match(following) and (
-            "-->" in following or ends[index + 1]
-        )
+        following = lines[index + 1].lstrip()
+        same_paragraph = following and not _NEW_BLOCK_RE.match(following)
+        ends[index] = bool(same_paragraph) and ("-->" in following or ends[index + 1])
     return ends
 
 
@@ -284,6 +285,7 @@ def _clean_line(
     indent = line[: len(line) - len(line.lstrip())]
     # Tags go before entities are decoded: an escaped tag is text, often a placeholder.
     line = _INLINE_TAG_RE.sub("", _BLOCK_TAG_RE.sub(" ", _IMAGE_RE.sub("", line)))
+    line = _LINK_TAG_RE.sub("", line)
     line = _ENTITY_RE.sub(_decoded_entity, line).replace(_REF, "")
     line = _SPACES_RE.sub(" ", line).strip()
     line = _LINK_RE.sub(linked_text, _BOT_LINK_RE.sub(r"\1", line))
@@ -330,7 +332,7 @@ def _linked_text(text: str, url: str, *, shown: str) -> str:
     ):
         return f"{_REF}{shown}{_REF}"
     versions = _COMPARE_URL_RE.fullmatch(url)
-    if versions and shown.strip(" *_").lower() == "full changelog":
+    if versions and shown.strip(" *_").lower() == _CHANGELOG_TITLE:
         return f"{text} {versions[1]}"
     return text
 
@@ -393,12 +395,7 @@ def _keep_or_drop(notes: _Notes, line: str, *, by_bot: bool) -> None:
         return
     under_caution = notes.is_under_caution(line)
     heading = _HEADING_RE.fullmatch(line)
-    if heading:
-        level = len(heading[1])
-        if not 0 < notes.cautious_level < level:
-            notes.cautious_level = level if _CAUTION_RE.search(heading[2]) else 0
-    elif not notes.cautious_level and _is_label(line) and _CAUTION_RE.search(line):
-        notes.cautious_level = 7
+    _note_caution(notes, line, heading)
     label = line.strip(" *_").lower()
     if label in {"linuxserver changes:", "remote changes:"} and not heading:
         # Only LinuxServer.io writes both labels, in this order.
@@ -421,6 +418,17 @@ def _keep_or_drop(notes: _Notes, line: str, *, by_bot: bool) -> None:
     notes.lines.append(line.replace(_REF, ""))
 
 
+def _note_caution(notes: _Notes, line: str, heading: re.Match[str] | None) -> None:
+    """Remember whether the section or label a line opens needs caution."""
+
+    if heading:
+        level = len(heading[1])
+        if not 0 < notes.cautious_level < level:
+            notes.cautious_level = level if _CAUTION_RE.search(heading[2]) else 0
+    elif not notes.cautious_level and _is_label(line) and _CAUTION_RE.search(line):
+        notes.cautious_level = 7
+
+
 def _is_label(line: str) -> bool:
     """Tell whether a line can introduce the lines after it."""
 
@@ -439,8 +447,8 @@ def _is_boilerplate(line: str, label: str) -> bool:
     if label.startswith(_CI_REPORT_PREFIX) and " " not in label:
         return True
     text = label.lstrip("#> *_")
-    if text.startswith("full changelog") and not _HEADING_RE.fullmatch(line):
-        rest = text.removeprefix("full changelog").strip(" *_:")
+    if text.startswith(_CHANGELOG_TITLE) and not _HEADING_RE.fullmatch(line):
+        rest = text.removeprefix(_CHANGELOG_TITLE).strip(" *_:")
         # A bare title can have entries below it.
         return (
             ".." in rest

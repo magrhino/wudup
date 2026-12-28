@@ -101,7 +101,8 @@ def configured_release_risk(environ: Mapping[str, str]) -> ReleaseRiskEnvironmen
 
 
 def _parse_monthly_calls(name: str, value: str) -> int:
-    if not re.fullmatch(r"[0-9]{1,7}", value) or int(value) > MONTHLY_CALLS_MAX:
+    whole_number = value.isascii() and value.isdecimal() and len(value) <= 7
+    if not whole_number or int(value) > MONTHLY_CALLS_MAX:
         raise ConfigError(
             f"{name} must be a whole number from 0 to {MONTHLY_CALLS_MAX}"
         )

@@ -126,8 +126,9 @@ const riskResult = ref<HTMLElement | null>(null);
 const announcedKey = ref("");
 const riskAnnouncement = computed(() => {
   if (!risk.value || !announcedKey.value || announcedKey.value !== riskKey.value) return "";
+  const level = `AI risk for ${props.candidateLabel}: ${risk.value.level}.`;
   const step = risk.value.required_action;
-  return `AI risk for ${props.candidateLabel}: ${risk.value.level}.${step ? ` Before updating: ${step}` : ""}`;
+  return step ? `${level} Before updating: ${step}` : level;
 });
 const riskError = computed(() => releaseRisk.errorFor(riskKey.value));
 // Low stays neutral: it is advice from the notes, not a green light to update.
