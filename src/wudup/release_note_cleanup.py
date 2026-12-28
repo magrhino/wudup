@@ -27,8 +27,6 @@ _FENCE_RE = re.compile(
     r"^[\s>]*(?:(?:[*+•-]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})(.*)", re.DOTALL
 )
 _LIST_LINE_RE = re.compile(r"^\s*(?:[*+•-]|\d{1,3}[.)])\s")
-# "- **Security**:" with its entries nested below.
-_LIST_LABEL_RE = re.compile(r"^\s*[*+•-] \*\*[^*]+\*\*:?")
 # A line that ends the paragraph before it.
 _NEW_BLOCK_RE = re.compile(r"^\s*(?:$|[#<>|]|[*+•-]\s|\d{1,3}[.)]\s|`{3}|~{3})")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`++)[^`]++\1(?!`)")
@@ -61,7 +59,7 @@ _NUMBER_URL_RE = re.compile(
     rf"{_REPO_URL}(?:pull|issues)/(\d+)(?:#(?:issuecomment|discussion|pullrequestreview)[\w-]*)?"
 )
 _NUMBER_TEXT_RE = re.compile(r"\(?#\d+\)?")
-_COMPARE_URL_RE = re.compile(rf"{_REPO_URL}compare/([\w.+~-]+)")
+_COMPARE_URL_RE = re.compile(rf"{_REPO_URL}compare/([\w.+~@%/-]+)")
 _ONE_REF = rf"(?:#\d{{2,}}|{_REF}[^{_REF} ]+{_REF})"
 _REF_GROUP_RE = re.compile(rf"[(\[] ?({_ONE_REF}(?:,? ?{_ONE_REF})*) ?[)\]]")
 _REF_WORD_RE = re.compile(rf"(?:{_REF}[^{_REF}]+{_REF})+,?")
@@ -78,7 +76,7 @@ _JOINING_WORD_RE = re.compile(
     r"per|read|see|than|that|this|to|under|until|using|via|with"
 )
 _CLOSING_WORDS = frozenset({"closes", "fixes", "refs", "resolves"})
-_CREDIT_NAME = r"(?:@[\w-]{1,60}(?:\[bot\])?|\*\*[^*]{1,60}\*\*)"
+_CREDIT_NAME = r"(?:@[\w-]{1,60}(?:\[bot\])?|\*\*[A-Z][^*]{1,60}\*\*)"
 _CREDIT_RE = re.compile(
     rf" (?:- )?by @[\w-]{{1,60}}(?:\[bot\])?(?:(?:,| and|, and) {_CREDIT_NAME})*"
 )
@@ -86,7 +84,7 @@ _MAX_CREDIT_CHARS = 300
 _BOT_NAME_RE = re.compile(r" ?,? ?@(?:dependabot|renovate)\[bot\]", re.IGNORECASE)
 _BOT_CREDIT_RE = re.compile(r"@\[?(?:dependabot|renovate)\[bot\]", re.IGNORECASE)
 
-_VERSION_RANGE_RE = re.compile(r"[\w.+~/-]+")
+_VERSION_RANGE_RE = re.compile(r"[\w.+~@%/-]+")
 _CI_REPORT_PREFIX = "https://ci-tests.linuxserver.io/"
 _FIRST_CONTRIBUTION_RE = re.compile(
     rf"[*+•-] @[\w-]+(?:\[bot\])? made their first contribution"
@@ -103,7 +101,7 @@ _NOISE_HEADINGS = frozenset(
     }
 )  # fmt: skip
 _CAUTION_RE = re.compile(
-    r"action|attention|before|break|caution|deprecat|important|migrat|must|note|remov|"
+    r"action|attention|before|break|caution|cve|deprecat|ghsa|important|migrat|must|note|remov|"
     r"requir|secur|upgrad|vulnerab|warn",
     re.IGNORECASE,
 )
@@ -132,6 +130,8 @@ _SENSITIVE_PACKAGE_RE = re.compile(
     r"clickhouse|elastic|mariadb|meili|mongo|mysql|openssl|postg|pgvect|redis|sqlite|valkey",
     re.IGNORECASE,
 )
+# A list item this short, such as "- Security:", is a label for what follows.
+_LABEL_MAX_WORDS = 3
 _MIN_REPEATED_CHARS = 20
 
 # Written by cleanup itself, so it says nothing about the release.
@@ -154,6 +154,8 @@ class _Notes:
     list_column: int = 0
     # Heading level whose section may need action; 7 for a line that is not a heading.
     cautious_level: int = 0
+    # Open list items as (indent, whether they or their parents need caution).
+    open_items: list[tuple[int, bool]] = field(default_factory=list)
     updates_left_out: int = 0
 
     def add_code(self, line: str) -> None:
@@ -177,6 +179,18 @@ class _Notes:
         elif not indent:
             self.list_column = 0
         return False
+
+    def is_under_caution(self, line: str) -> bool:
+        """Track what a line is nested under, and tell whether that needs caution."""
+
+        indent = len(line) - len(line.lstrip())
+        while self.open_items and self.open_items[-1][0] >= indent:
+            self.open_items.pop()
+        inherited = bool(self.open_items) and self.open_items[-1][1]
+        if _LIST_LINE_RE.match(line):
+            cautious = inherited or bool(_CAUTION_RE.search(line))
+            self.open_items.append((indent, cautious))
+        return inherited
 
     def drop(self) -> None:
         self.dropped_at.add(len(self.lines))
@@ -254,6 +268,14 @@ def _clean_line(
         code.append(match[0])
         return f"{_CODE}{len(code) - 1}{_CODE}"
 
+    def show_code(text: str) -> str:
+        return _CODE_STAND_IN_RE.sub(lambda match: code[int(match[1])], text)
+
+    def linked_text(match: re.Match[str]) -> str:
+        return _linked_text(
+            match[1], match[2], shown=show_code(match[1]).replace("`", "")
+        )
+
     line, in_comment = _without_comments(
         _CODE_SPAN_RE.sub(hide_code, raw_line),
         block_comment_ends=block_comment_ends,
@@ -264,7 +286,7 @@ def _clean_line(
     line = _INLINE_TAG_RE.sub("", _BLOCK_TAG_RE.sub(" ", _IMAGE_RE.sub("", line)))
     line = _ENTITY_RE.sub(_decoded_entity, line).replace(_REF, "")
     line = _SPACES_RE.sub(" ", line).strip()
-    line = _LINK_RE.sub(_linked_text, _BOT_LINK_RE.sub(r"\1", line))
+    line = _LINK_RE.sub(linked_text, _BOT_LINK_RE.sub(r"\1", line))
     line = _NUMBER_URL_RE.sub(rf"{_REF}#\1{_REF}", line)
     line = _COMPARE_URL_RE.sub(r"\1", line)
     line = _REF_GROUP_RE.sub(_marked_group, line)
@@ -272,9 +294,7 @@ def _clean_line(
     line = _without_trailing_references(line)
     if not line:
         return "", in_comment
-    return _CODE_STAND_IN_RE.sub(
-        lambda match: code[int(match[1])], indent + line
-    ), in_comment
+    return show_code(indent + line), in_comment
 
 
 def _decoded_entity(match: re.Match[str]) -> str:
@@ -302,12 +322,17 @@ def _without_comments(
     return "".join(kept), False
 
 
-def _linked_text(match: re.Match[str]) -> str:
-    text, url = match[1], match[2]
-    is_reference = (
-        _COMMIT_URL_RE.fullmatch(url) and _COMMIT_TEXT_RE.fullmatch(text.strip(_CODE))
-    ) or (_NUMBER_URL_RE.fullmatch(url) and _NUMBER_TEXT_RE.fullmatch(text))
-    return f"{_REF}{text}{_REF}" if is_reference else text
+def _linked_text(text: str, url: str, *, shown: str) -> str:
+    """Return the text a link leaves behind; ``shown`` is that text without markup."""
+
+    if (_COMMIT_URL_RE.fullmatch(url) and _COMMIT_TEXT_RE.fullmatch(shown)) or (
+        _NUMBER_URL_RE.fullmatch(url) and _NUMBER_TEXT_RE.fullmatch(shown)
+    ):
+        return f"{_REF}{shown}{_REF}"
+    versions = _COMPARE_URL_RE.fullmatch(url)
+    if versions and shown.strip(" *_").lower() == "full changelog":
+        return f"{text} {versions[1]}"
+    return text
 
 
 def _marked_group(match: re.Match[str]) -> str:
@@ -354,23 +379,25 @@ def _without_credit(text: str) -> str | None:
         return None
     if text[max(0, start - 2) : start] == " -":
         start -= 2
-    return text[:start].rstrip() if _CREDIT_RE.fullmatch(text, start) else None
+    if not _CREDIT_RE.fullmatch(text, start):
+        return None
+    # Bold text there can also be a warning rather than a co-author.
+    if any(_CAUTION_RE.search(name) for name in text[start:].split("**")[1::2]):
+        return None
+    return text[:start].rstrip()
 
 
 def _keep_or_drop(notes: _Notes, line: str, *, by_bot: bool) -> None:
     if not line:
         notes.lines.append("")
         return
+    under_caution = notes.is_under_caution(line)
     heading = _HEADING_RE.fullmatch(line)
     if heading:
         level = len(heading[1])
         if not 0 < notes.cautious_level < level:
             notes.cautious_level = level if _CAUTION_RE.search(heading[2]) else 0
-    elif (
-        not notes.cautious_level
-        and (not _LIST_LINE_RE.match(line) or _LIST_LABEL_RE.fullmatch(line))
-        and _CAUTION_RE.search(line)
-    ):
+    elif not notes.cautious_level and _is_label(line) and _CAUTION_RE.search(line):
         notes.cautious_level = 7
     label = line.strip(" *_").lower()
     if label in {"linuxserver changes:", "remote changes:"} and not heading:
@@ -378,7 +405,11 @@ def _keep_or_drop(notes: _Notes, line: str, *, by_bot: bool) -> None:
         if label.startswith("linuxserver") or notes.lsio_section:
             notes.lsio_section = label
         notes.cautious_level = 0
-    elif not notes.cautious_level and _is_minor_update(line, by_bot=by_bot):
+    elif (
+        not notes.cautious_level
+        and not under_caution
+        and _is_minor_update(line, by_bot=by_bot)
+    ):
         notes.updates_left_out += 1
         notes.drop()
         return
@@ -390,15 +421,28 @@ def _keep_or_drop(notes: _Notes, line: str, *, by_bot: bool) -> None:
     notes.lines.append(line.replace(_REF, ""))
 
 
+def _is_label(line: str) -> bool:
+    """Tell whether a line can introduce the lines after it."""
+
+    item = _LIST_LINE_RE.match(line)
+    if not item:
+        return True
+    text = line[item.end() :].rstrip(": ")
+    if text.startswith("**") and text.find("**", 2) == len(text) - 2:
+        return True
+    return len(_NOT_A_LETTER_RE.sub(" ", line).split()) <= _LABEL_MAX_WORDS
+
+
 def _is_boilerplate(line: str, label: str) -> bool:
     if label in {"ci report:", "ci report", "view changes on github"}:
         return True
     if label.startswith(_CI_REPORT_PREFIX) and " " not in label:
         return True
     text = label.lstrip("#> *_")
-    if text.startswith("full changelog"):
+    if text.startswith("full changelog") and not _HEADING_RE.fullmatch(line):
         rest = text.removeprefix("full changelog").strip(" *_:")
-        return not rest or (
+        # A bare title can have entries below it.
+        return (
             ".." in rest
             and any(map(str.isdigit, rest))
             and bool(_VERSION_RANGE_RE.fullmatch(rest))

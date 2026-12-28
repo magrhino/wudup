@@ -180,6 +180,7 @@ def test_a_heading_that_says_something_is_never_dropped(heading: str) -> None:
         "**Security**",
         "Security fixes",
         "- **Security**",
+        "- **Security and other important fixes**:",
     ],
 )
 def test_dependency_updates_under_a_warning_heading_are_kept(heading: str) -> None:
@@ -348,3 +349,83 @@ def test_no_pattern_backtracks_on_repeated_text(name: str) -> None:
         for _ in pattern.finditer(text):
             pass
         assert time.perf_counter() - started < 0.15, pump
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "## Full Changelog",
+        "## Full Changelog: v1.0...v1.1",
+        "**Full Changelog**",
+        "<details><summary>Full Changelog</summary>",
+    ],
+)
+def test_a_changelog_title_with_entries_below_it_is_kept(title: str) -> None:
+    body = f"## Breaking Changes\n- Removed `OLD_KEY`\n\n{title}\n\n- Fix login"
+    lines = clean_release_notes(body).split("\n")
+
+    assert any("Full Changelog" in line for line in lines[2:-1])
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"[Full Changelog]({REPO}/compare/v1.0...v1.1)",
+        f"**Full Changelog**: {REPO}/compare/app-server@2026.11.1...app-server@2026.12.1",
+        f"**Full Changelog**: {REPO}/compare/release/1.0...release/1.1",
+    ],
+)
+def test_changelog_links_are_dropped_and_not_worth_a_call(line: str) -> None:
+    assert clean_release_notes(f"Intro\n{line}") == "Intro"
+    assert risk_request(line) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "- Security",
+        "- Security:",
+        "- 🔒 **Security**",
+        "1. **Security**",
+        "- **core**:\n  - Security fixes in the bundled web server and its libraries",
+        "## CVE fixes",
+    ],
+)
+def test_updates_nested_under_a_warning_are_kept(label: str) -> None:
+    bump = "    - chore(deps): bump lodash from 4.17.20 to 4.17.21"
+
+    assert clean_release_notes(f"{label}\n{bump}") == f"{label}\n{bump}"
+    assert risk_request(f"{label}\n{bump}") is not None
+
+
+def test_a_warning_does_not_cover_later_unrelated_items() -> None:
+    warning = "- Remove the v1 API and every setting that belonged to it"
+    body = f"{warning}\n  - Use v2\n- **deps**:\n  - chore(deps): bump a from 1.0 to 1.1"
+
+    assert clean_release_notes(body) == (
+        f"{warning}\n  - Use v2\n- **deps**:\n\n(1 dependency or translation update not shown.)"
+    )
+
+
+def test_commit_links_with_code_text_are_references() -> None:
+    link = f"([`a1b2c3d`]({REPO}/commit/a1b2c3d))"
+
+    assert clean_release_notes(f"- Fix login {link}") == "- Fix login"
+    assert risk_request(f"- chore(deps): bump lodash from 4.17.20 to 4.17.21 {link}") is None
+    named = f"- Remove [`OLD_KEY`]({REPO}/commit/a1b2c3d)"
+    assert clean_release_notes(named) == "- Remove `OLD_KEY`"
+
+
+@pytest.mark.parametrize("word", ["breaking", "BREAKING", "Security", "opt-in"])
+def test_bold_text_after_a_credit_is_not_always_a_name(word: str) -> None:
+    line = f"- Drop the v1 API by @alice, **{word}** in {REPO}/pull/12"
+
+    assert f"**{word}**" in clean_release_notes(line)
+
+
+@pytest.mark.parametrize("author", ["github-actions[bot]", "mustafa", "breakwater"])
+def test_author_names_that_resemble_warnings_are_still_credits(author: str) -> None:
+    credit = f"by @{author} in {REPO}/pull/12"
+
+    assert clean_release_notes(f"* Release 1.2.3 {credit}") == "* Release 1.2.3"
+    assert risk_request(f"* chore(deps): bump undici from 1.0 to 1.1 {credit}") is None
