@@ -124,6 +124,11 @@ const riskKey = computed(() => risk.value?.key ?? "");
 const riskChecking = computed(() => releaseRisk.isChecking(riskKey.value));
 const riskError = computed(() => releaseRisk.errorFor(riskKey.value));
 // Low stays neutral: it is advice from the notes, not a green light to update.
+const riskScope = computed(() => {
+  const skipped = props.releaseNote?.included_releases?.length ?? 0;
+  if (skipped === 0) return "read this release only, not any you skip.";
+  return `read ${risk.value?.partial ? "what WUDup has from" : "all"} ${skipped + 1} releases.`;
+});
 const riskType = computed(() => {
   if (risk.value?.level === "high") return "error";
   return risk.value?.level === "medium" ? "warning" : "default";
@@ -213,8 +218,8 @@ function readChangelog(): Promise<void> {
               <strong>AI risk: {{ risk.level }}</strong>
               <p>{{ risk.reason }}</p>
               <p v-if="risk.required_action">Before updating: {{ risk.required_action }}</p>
-              <p v-if="risk.partial">Only the first part of these notes was read.</p>
-              <p v-if="risk.model" class="release-context">{{ risk.model }} read this release only, not any you skip.</p>
+              <p v-if="risk.partial">Some of this update's notes could not be read.</p>
+              <p v-if="risk.model" class="release-context">{{ risk.model }} {{ riskScope }}</p>
             </div>
             <output v-if="securityVerified || securityNeedsReview" class="release-evidence"
               :aria-label="securityLabel">

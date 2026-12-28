@@ -232,9 +232,10 @@ Off by default. When enabled, a **Check risk** button on Pending asks Claude to
 read an update's release notes and reply with a risk level, a short reason, and
 anything to do before updating.
 
-**Release-note text is sent to Anthropic.** Each check sends the release's
-project name, tag, title, and notes. Nothing else about your host, containers,
-or Compose files is sent.
+**Release-note text is sent to Anthropic.** Each check sends the project name,
+and the tag, title, and notes of each release the update brings. Nothing else
+about your host, containers, or Compose files is sent. See
+[AI Release Risk Checks](wiki/release-risk-checks.md) for how checks work.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -245,15 +246,17 @@ or Compose files is sent.
 - Checks run only when you select **Check risk**, which needs
   `WUD_WEB_MUTATIONS_ENABLED=true`. Loading a page or refreshing release notes
   never calls Claude.
-- Answers are saved and shared by every container on the same release. If the
-  notes change, the old answer is no longer shown. Pending shows the month's
-  checks and tokens; Anthropic bills your API account for them.
+- Answers are saved and shared by containers whose update brings the same
+  releases. If the notes change, the old answer is no longer shown. Pending shows
+  the month's checks and tokens; Anthropic bills your API account for them.
 - Answers are advice. They never apply, block, or select an update, and they
   never replace the **Possible breaking** warning. Release notes are written by
   others and could mislead the check.
-- Only the offered release's notes are read, not those of releases you skip.
-  Missing or very short notes give `unknown`. Very long notes are cut and marked
-  partial.
+- Releases you skip are read too, when WUDup could collect their notes. It
+  cannot for LinuxServer.io images or tags such as `latest`, so there only the
+  offered release is read.
+- Missing or very short notes give `unknown`. Notes that are cut short, or miss
+  a skipped release, are marked partial and never rated `low`.
 - The Docker image includes the Claude SDK. For a source install, add the
   `claude` extra: `python -m pip install '.[claude]'`.
 

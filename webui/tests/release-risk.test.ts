@@ -67,7 +67,22 @@ describe("release risk checks", () => {
     expect(wrapper.find('button[aria-label="Check risk for app"]').exists()).toBe(false);
     await wrapper.find("button").trigger("click");
     expect(wrapper.find(".release-panel").text()).toContain("Drops the old database.");
-    expect(wrapper.find(".release-panel").text()).toContain("Only the first part of these notes was read.");
+    expect(wrapper.find(".release-panel").text()).toContain("Some of this update's notes could not be read.");
+  });
+
+  it("says which releases were read", async () => {
+    const skipped = {
+      release_tag: "1.9.0", title: "", published_at: "", url: "", body: "Fixes.",
+      body_omitted: false, breaking: false, security_signal: false,
+    };
+    const panelText = async (info: ReleaseRiskInfo, included: typeof skipped[]) => {
+      const wrapper = mountRow(note(1, info, { included_releases: included }));
+      await wrapper.find("button").trigger("click");
+      return wrapper.find(".release-panel").text();
+    };
+    expect(await panelText(answer(), [])).toContain("read this release only, not any you skip.");
+    expect(await panelText(answer(), [skipped])).toContain("read all 2 releases.");
+    expect(await panelText(answer({ partial: true }), [skipped])).toContain("read what WUDup has from 2 releases.");
   });
 
   it("keeps the existing breaking warning when the answer is low", async () => {
