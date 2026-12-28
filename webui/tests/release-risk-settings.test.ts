@@ -82,6 +82,30 @@ describe("AI risk check settings", () => {
     });
   });
 
+  it("keeps unsaved edits when another section saves", async () => {
+    const { settings, wrapper } = mountSection();
+    const value = (label: string) => (input(wrapper, label).element as HTMLInputElement).value;
+    await input(wrapper, "Claude API key").setValue(KEY);
+    await input(wrapper, "Claude model").setValue("claude-sonnet-5-6");
+
+    settings.settings = settingsResponse({ managed: managed({ monthly_calls: { value: "50" } }) });
+    await flushPromises();
+
+    expect([value("Claude API key"), value("Claude model"), value("Risk checks per month")])
+      .toEqual([KEY, "claude-sonnet-5-6", "50"]);
+  });
+
+  it("fills the fields when settings arrive after the page", async () => {
+    const { pinia, settings } = setupStores(true);
+    settings.settings = null;
+    const wrapper = mountWithApp(SettingsReleaseRiskSection, { pinia, props: { compact: false } });
+    settings.settings = settingsResponse({ managed: managed() });
+    await flushPromises();
+
+    expect((input(wrapper, "Claude model").element as HTMLInputElement).value).toBe("claude-haiku-5-5");
+    expect(wrapper.text()).toContain("No unsaved changes");
+  });
+
   it("clears a saved key only when saved", async () => {
     const { update, wrapper } = mountSection({ api_key: { configured: true, clearable: true } });
     update.mockResolvedValue({ managed: managed(), audit_run_id: 13 });

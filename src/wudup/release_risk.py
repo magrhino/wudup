@@ -33,7 +33,7 @@ DEFAULT_RELEASE_RISK_MONTHLY_CALLS = 200
 
 # Part of the cache identity: raise it whenever the prompt, schema, or text
 # cleanup changes, so older answers are not shown for the new question.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 MAX_NOTES_CHARS = 60_000
 # Thinking counts toward this cap, so it is larger than the short answer needs.
 MAX_OUTPUT_TOKENS = 2_048
@@ -136,6 +136,8 @@ class ReleaseRiskEnvironment:
     api_key: str = field(default="", repr=False)
     model: str | None = None
     monthly_calls: int | None = None
+    # Why the variables cannot be used; checks turned on in Settings then stay off.
+    problem: str = ""
 
 
 class RiskRelease(Protocol):
@@ -248,11 +250,11 @@ def release_risk_request(
     content = "\n\n".join([header, offered, *sections])
     too_long = len(content) > MAX_NOTES_CHARS
     if too_long:
-        # Keep the releases WUDup already flagged; the end is what gets cut.
         flagged = [release.breaking or release.security_signal for release, _ in included]
-        ordered = [text for text, flag in zip(sections, flagged, strict=True) if flag]
-        ordered += [text for text, flag in zip(sections, flagged, strict=True) if not flag]
-        content = "\n\n".join([header, offered, *ordered])[:MAX_NOTES_CHARS]
+        fitting = _fitting_sections(
+            sections, flagged, MAX_NOTES_CHARS - len(f"{header}\n\n{offered}")
+        )
+        content = "\n\n".join([header, offered, *fitting])[:MAX_NOTES_CHARS]
     partial = missing or too_long
     limit_note = f"{NOTES_MISSING_LINE}\n" if partial else ""
     if app_notes_missing:
@@ -264,6 +266,22 @@ def release_risk_request(
         partial=partial,
         app_notes_missing=app_notes_missing,
     )
+
+
+def _fitting_sections(
+    sections: Sequence[str], flagged: Sequence[bool], space: int
+) -> list[str]:
+    """Give flagged releases the space first, but keep the newest-first order."""
+
+    fitting: dict[int, str] = {}
+    # sorted() is stable, so each group stays newest first.
+    for index in sorted(range(len(sections)), key=lambda index: not flagged[index]):
+        space -= len("\n\n")
+        if space <= 0:
+            break
+        fitting[index] = sections[index][:space]
+        space -= len(fitting[index])
+    return [fitting[index] for index in sorted(fitting)]
 
 
 def _release_section(tag: str, title: str, notes: str) -> str:

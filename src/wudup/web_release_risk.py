@@ -10,9 +10,11 @@ import logging
 import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
+from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
+from .config import ConfigError
 from .db import DatabaseError, init_db, open_db, utc_timestamp
 from .release_note_changelog import points_to_changelog_only
 from .release_risk import (
@@ -63,7 +65,7 @@ def with_release_risk(
 
     try:
         config = effective_release_risk(settings)
-    except (OSError, sqlite3.Error, DatabaseError) as exc:
+    except (ConfigError, OSError, sqlite3.Error, DatabaseError) as exc:
         # Risk is optional; the release notes themselves must still load.
         LOGGER.warning(
             "%s",
@@ -165,10 +167,15 @@ def _usage(
     config: ReleaseRiskConfig,
     conn: sqlite3.Connection | None,
 ) -> ReleaseRiskUsage:
-    usage = ReleaseRiskUsage(model=config.model, monthly_calls=config.monthly_calls)
+    now = utc_timestamp()
+    usage = ReleaseRiskUsage(
+        model=config.model,
+        monthly_calls=config.monthly_calls,
+        as_of=datetime.now(UTC).isoformat(timespec="microseconds"),
+    )
     if conn is None:
         return usage
-    totals = release_risk_usage(conn, utc_timestamp())
+    totals = release_risk_usage(conn, now)
     return usage.model_copy(
         update={
             "calls": totals.calls,
@@ -185,6 +192,10 @@ def require_release_risk_enabled(settings: WebSettings) -> ReleaseRiskConfig:
         raise HTTPException(status_code=403, detail="mutations are disabled")
     try:
         config = effective_release_risk(settings)
+    except ConfigError as exc:
+        raise HTTPException(
+            status_code=403, detail=f"Release risk checks are off. {exc}."
+        ) from exc
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         raise HTTPException(
             status_code=500,

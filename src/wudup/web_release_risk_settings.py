@@ -21,6 +21,7 @@ from .release_risk import (
     ReleaseRiskEnvironment,
 )
 from .release_risk_key_file import delete_saved_key, read_saved_key, write_saved_key
+from .web_auth import WebConfigError
 from .web_database import (
     ReadOnlyDatabaseMissing,
     connect_readonly_db,
@@ -77,19 +78,35 @@ def configured_release_risk(environ: Mapping[str, str]) -> ReleaseRiskEnvironmen
     if enabled and not parse_bool_env(RELEASE_RISK_ENABLED_ENV, enabled):
         # Checks stay off, so a problem in the other variables cannot matter.
         return ReleaseRiskEnvironment(enabled=False)
+    try:
+        return _parsed_environment(environ, enabled=True if enabled else None)
+    except (ConfigError, WebConfigError) as exc:
+        if enabled:
+            raise
+        # Checks may never have been turned on, so this must not stop WUDup.
+        return ReleaseRiskEnvironment(problem=str(exc))
+
+
+def _parsed_environment(
+    environ: Mapping[str, str], *, enabled: bool | None
+) -> ReleaseRiskEnvironment:
     monthly_calls = environ.get(RELEASE_RISK_MONTHLY_CALLS_ENV, "").strip()
-    api_key = _configured_secret_value(
-        environ,
-        direct_name=WUD_ANTHROPIC_API_KEY_ENV,
-        file_name=WUD_ANTHROPIC_API_KEY_FILE_ENV,
-    )
-    if api_key and not re.fullmatch(r"[\x21-\x7e]+", api_key):
+    try:
+        api_key = _configured_secret_value(
+            environ,
+            direct_name=WUD_ANTHROPIC_API_KEY_ENV,
+            file_name=WUD_ANTHROPIC_API_KEY_FILE_ENV,
+        )
+        valid_key = not api_key or re.fullmatch(r"[\x21-\x7e]+", api_key)
+    except UnicodeDecodeError:
+        valid_key = None
+    if not valid_key:
         raise ConfigError(
             f"{_ENV_NAMES[API_KEY_KEY]} must hold only the Claude API key, on one line "
             "and without spaces"
         )
     return ReleaseRiskEnvironment(
-        enabled=True if enabled else None,
+        enabled=enabled,
         api_key=api_key,
         model=environ.get(RELEASE_RISK_MODEL_ENV, "").strip() or None,
         monthly_calls=(
@@ -110,7 +127,10 @@ def _parse_monthly_calls(name: str, value: str) -> int:
 
 
 def effective_release_risk(settings: WebSettings) -> ReleaseRiskConfig:
-    """Return the settings in use now. The key file is read only when needed."""
+    """Return the settings in use now. The key file is read only when needed.
+
+    Raises ``ConfigError`` when checks are on but their variables cannot be used.
+    """
 
     environment = settings.release_risk
     if environment.enabled is False:
@@ -122,6 +142,9 @@ def effective_release_risk(settings: WebSettings) -> ReleaseRiskConfig:
         values = {}
     if not _enabled(environment, values):
         return ReleaseRiskConfig()
+    if environment.problem:
+        # Falling back to Settings could use another key or allow more calls.
+        raise ConfigError(environment.problem)
     return ReleaseRiskConfig(
         enabled=True,
         api_key=environment.api_key or read_saved_key(settings.config.db_path),
@@ -339,7 +362,12 @@ def _api_key_entry(
     except OSError:
         saved, damaged = False, True
     notice = ""
-    if reason:
+    if settings.release_risk.problem:
+        notice = (
+            f"{settings.release_risk.problem}. Risk checks stay off until you fix or "
+            "unset it and recreate the WUDup container."
+        )
+    elif reason:
         notice = KEY_UNUSED_NOTICE if saved or damaged else ""
     elif damaged:
         notice = KEY_UNREADABLE_NOTICE

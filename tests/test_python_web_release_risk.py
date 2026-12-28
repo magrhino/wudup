@@ -235,7 +235,9 @@ def test_success_is_stored_and_shared_by_containers_on_the_same_release(
     # The free heuristic stays exactly as it was.
     assert all(item["breaking"] for item in items)
     assert len(claude.requests) == 1
-    assert app.usage() == {
+    usage = app.usage()
+    assert usage.pop("as_of")
+    assert usage == {
         "model": "claude-haiku-5-5",
         "monthly_calls": 200,
         "calls": 1,
@@ -603,7 +605,7 @@ def test_an_unread_changelog_of_the_offered_release_is_never_low(
     assert (risk["level"], risk["partial"]) == (shown, shown == "unknown")
 
 
-def test_flagged_skipped_releases_are_read_first_when_notes_are_too_long(
+def test_flagged_skipped_releases_are_kept_when_notes_are_too_long(
     tmp_path: Path, claude: FakeClaude
 ) -> None:
     app = _ready_app(tmp_path)
@@ -613,6 +615,7 @@ def test_flagged_skipped_releases_are_read_first_when_notes_are_too_long(
         included_releases=[
             _included("1.9.0", "Fixed a small display problem. " * 3_000),
             _included("1.8.0", "Removed the DB_URL setting.", breaking=True),
+            _included("1.7.0", "Added a dark theme to every page."),
         ],
     )
     _answer_low(claude)
@@ -620,7 +623,10 @@ def test_flagged_skipped_releases_are_read_first_when_notes_are_too_long(
     risk = app.check(app.items()[0]["risk"]["key"]).json()["risk"]
 
     content = claude.body()["messages"][0]["content"]
-    assert content.index("DB_URL") < content.index("small display")
+    # Newest first, because the prompt lets a newer release undo an older change.
+    assert content.index("small display") < content.index("DB_URL")
+    assert "dark theme" not in content
+    assert len(content) < release_risk.MAX_NOTES_CHARS + 300
     assert (risk["level"], risk["partial"]) == ("unknown", True)
 
 
@@ -866,7 +872,12 @@ def test_environment_reads_only_variables_that_are_set() -> None:
     assert configured_release_risk({"WUD_ANTHROPIC_API_KEY": API_KEY}).enabled is None
     for value in ("many", "-1", "1.5"):
         with pytest.raises(ConfigError, match="WUD_RELEASE_RISK_MONTHLY_CALLS"):
-            configured_release_risk({"WUD_RELEASE_RISK_MONTHLY_CALLS": value})
+            configured_release_risk(
+                {
+                    "WUD_RELEASE_RISK_ENABLED": "true",
+                    "WUD_RELEASE_RISK_MONTHLY_CALLS": value,
+                }
+            )
 
 
 def test_a_check_uses_the_key_model_and_limit_saved_in_settings(
@@ -904,6 +915,11 @@ def test_a_check_uses_the_key_model_and_limit_saved_in_settings(
 
 def test_an_environment_key_with_extra_text_is_refused_at_startup() -> None:
     with pytest.raises(ConfigError, match="only the Claude API key") as error:
-        configured_release_risk({"WUD_ANTHROPIC_API_KEY": f"{API_KEY}\nsecond line"})
+        configured_release_risk(
+            {
+                "WUD_RELEASE_RISK_ENABLED": "true",
+                "WUD_ANTHROPIC_API_KEY": f"{API_KEY}\nsecond line",
+            }
+        )
 
     assert API_KEY not in str(error.value)

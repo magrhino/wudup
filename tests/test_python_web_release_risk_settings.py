@@ -378,6 +378,40 @@ def test_checks_turned_off_by_the_environment_ignore_other_mistakes(tmp_path: Pa
     assert client.get("/api/v1/settings").status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("WUD_ANTHROPIC_API_KEY_FILE", "missing"),
+        ("WUD_ANTHROPIC_API_KEY_FILE", "empty"),
+        ("WUD_ANTHROPIC_API_KEY_FILE", "binary"),
+        ("WUD_ANTHROPIC_API_KEY", "two words"),
+        ("WUD_RELEASE_RISK_MONTHLY_CALLS", "many"),
+    ],
+)
+def test_mistakes_in_optional_variables_do_not_stop_wudup(
+    tmp_path: Path, name: str, value: str
+) -> None:
+    (tmp_path / "empty").touch()
+    (tmp_path / "binary").write_bytes(b"\xff\xfe")
+    client = _app(
+        tmp_path, **{name: str(tmp_path / value) if name.endswith("_FILE") else value}
+    )
+
+    notice = _entries(client)["api_key"]["notice"]
+    assert name in notice
+    assert str(tmp_path) not in notice
+    assert "two words" not in notice
+    # Turned on in Settings, checks stay off instead of using other values.
+    assert _save(client, enabled="true", api_key=API_KEY).status_code == 200
+    notes = client.get("/api/v1/release-notes")
+    assert (notes.status_code, notes.json()["risk_usage"]) == (200, None)
+    check = client.post(
+        "/api/v1/release-notes/risk", headers=_csrf_headers(client), json={"key": "0" * 64}
+    )
+    assert check.status_code == 403
+    assert name in check.json()["detail"]
+
+
 def test_a_damaged_stored_limit_allows_no_checks(tmp_path: Path) -> None:
     client = _app(tmp_path)
     _save(client, enabled="true", api_key=API_KEY, monthly_calls="5")

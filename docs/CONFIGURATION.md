@@ -241,7 +241,7 @@ about your host, containers, or Compose files is sent. See
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WUD_RELEASE_RISK_ENABLED` | unset | `true` turns checks on and `false` keeps them off, whatever Settings says; the other variables are then ignored. Checks also need a Claude API key, from Settings or [a secret](#secrets). |
+| `WUD_RELEASE_RISK_ENABLED` | unset | `true` turns checks on and `false` keeps them off, whatever Settings says; the other variables are then ignored. Checks also need a Claude API key, from Settings or [a secret](#secrets). A mistake in the other variables, such as a missing key file, stops WUDup from starting when this is `true`. When it is unset, WUDup starts, keeps checks off, and shows the problem in Settings. |
 | `WUD_RELEASE_RISK_MODEL` | `claude-haiku-5-5` | Claude model ID. Changing it makes earlier answers unused; check again to replace them. |
 | `WUD_RELEASE_RISK_MONTHLY_CALLS` | `200` | Most Claude requests per calendar month (UTC). Requests that fail after they may have reached Claude count too. `0` allows none. |
 

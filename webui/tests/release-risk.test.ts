@@ -10,7 +10,7 @@ import { useUpdatesStore } from "../src/stores/updates";
 import { authSession, releaseNoteInfo, releaseNotesResponse } from "./helpers/fixtures";
 import { naiveStubs } from "./helpers/mount";
 
-const usage = { model: "claude-haiku-5-5", monthly_calls: 200, calls: 3, input_tokens: 4000, output_tokens: 500 };
+const usage = { model: "claude-haiku-5-5", monthly_calls: 200, as_of: "2026-01-01T00:00:03.000000+00:00", calls: 3, input_tokens: 4000, output_tokens: 500 };
 
 function risk(overrides: Partial<ReleaseRiskInfo> = {}): ReleaseRiskInfo {
   return {
@@ -114,7 +114,7 @@ describe("release risk checks", () => {
     expect(wrapper.find('button[aria-label="Check risk for app"]').attributes("disabled")).toBeUndefined();
   });
 
-  it.each([[502, "4 of 200", 1], [409, "3 of 200", 0]])(
+  it.each([[502, "4 of 200", 1], [429, "4 of 200", 1], [409, "3 of 200", 0]])(
     "shows whether a failed check counted (HTTP %i)", async (status, shown, reloads) => {
       vi.spyOn(webApi, "checkReleaseRisk").mockRejectedValue(new ApiError(status, "No."));
       const reload = vi.spyOn(webApi, "releaseNotes").mockResolvedValue({
@@ -128,6 +128,43 @@ describe("release risk checks", () => {
       expect(reload).toHaveBeenCalledTimes(reloads);
     },
   );
+
+  it("keeps the newest totals when responses arrive out of order", async () => {
+    const at = (second: number) => ({ ...usage, calls: second, as_of: `2026-01-01T00:00:0${second}.000000+00:00` });
+    const finish: Record<string, (second: number) => void> = {};
+    vi.spyOn(webApi, "checkReleaseRisk").mockImplementation((key) => new Promise((resolve) => {
+      finish[key] = (second) => resolve({ risk: answer({ key }), usage: at(second) });
+    }));
+    const store = useReleaseRiskStore();
+    const updates = useUpdatesStore();
+    const checks = [store.check("key-a"), store.check("key-b")];
+    await flushPromises();
+    finish["key-b"]!(5);
+    await flushPromises();
+    finish["key-a"]!(4);
+    await Promise.all(checks);
+    expect(store.usage?.calls).toBe(5);
+    updates.releaseNotes = { ...releaseNotesResponse([]), risk_usage: at(3) };
+    await flushPromises();
+    expect(store.usage?.calls).toBe(5);
+    updates.releaseNotes = { ...releaseNotesResponse([]), risk_usage: at(6) };
+    await flushPromises();
+    expect(store.usage?.calls).toBe(6);
+    updates.releaseNotes = { ...releaseNotesResponse([]), risk_usage: null };
+    await flushPromises();
+    expect(store.usage).toBeNull();
+  });
+
+  it("clears an error once refreshed notes have the answer", async () => {
+    vi.spyOn(webApi, "checkReleaseRisk").mockRejectedValue(new ApiError(409, "Already being checked."));
+    const store = useReleaseRiskStore();
+    await store.check("key-a");
+    await store.check("key-b");
+    useUpdatesStore().releaseNotes = releaseNotesResponse([note(1, answer()), note(2, risk({ key: "key-b" }))]);
+    await flushPromises();
+    expect(store.errorFor("key-a")).toBe("");
+    expect(store.errorFor("key-b")).toBe("Already being checked.");
+  });
 
   it("announces the answer and keeps keyboard focus on it", async () => {
     vi.spyOn(webApi, "checkReleaseRisk").mockResolvedValue({

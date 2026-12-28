@@ -29,7 +29,7 @@ _FENCE_RE = re.compile(
 _LIST_LINE_RE = re.compile(r"^\s*(?:[*+•-]|\d{1,3}[.)])\s")
 # The start of a line, without its indent, that ends the paragraph before it.
 _NEW_BLOCK_RE = re.compile(r"[#<>|]|[*+•-]\s|\d{1,3}[.)]\s|`{3}|~{3}")
-_CODE_SPAN_RE = re.compile(r"(?<!`)(`++)[^`]++\1(?!`)")
+_BACKTICKS_RE = re.compile(r"`+")
 _CODE_STAND_IN_RE = re.compile(rf"{_CODE}(\d+){_CODE}")
 _SPACES_RE = re.compile(r"\s+")
 _IMAGE_RE = re.compile(r"!\[[^\[\]]*\]\([^()]*\)|<img\b[^<>]*>", re.IGNORECASE)
@@ -71,15 +71,17 @@ _LEADING_COMMIT_RE = re.compile(
 )
 _BRACKETED_REF_RE = re.compile(rf"(?:{_REF}\([^{_REF}]+{_REF})+,?")
 _BULLET_RE = re.compile(r"[*+•-] ")
-# A reference after one of these is part of the sentence, not a citation.
+# A reference after one of these is part of the sentence or its object, not a citation.
 _JOINING_WORD_RE = re.compile(
-    r"about|above|after|and|are|as|at|before|below|by|for|from|in|into|is|like|of|on|or|"
-    r"per|read|see|than|that|this|to|under|until|using|via|with"
+    r"about|above|after|and|apply|are|as|at|backport|before|below|by|cherry-pick|follow|for|"
+    r"from|in|into|is|like|merge|of|on|or|per|read|revert|review|see|than|that|this|to|"
+    r"under|until|use|using|via|with"
 )
 _CLOSING_WORDS = frozenset({"closes", "fixes", "refs", "resolves"})
-_CREDIT_NAME = r"(?:@[\w-]{1,60}(?:\[bot\])?|\*\*[A-Z][^*]{1,60}\*\*)"
+_CREDIT_NAME = r"@[\w-]{1,60}(?:\[bot\])?"
+# Bold text in a credit stays: it can be a warning rather than a co-author.
 _CREDIT_RE = re.compile(
-    rf" (?:- )?by @[\w-]{{1,60}}(?:\[bot\])?(?:(?:,| and|, and) {_CREDIT_NAME})*"
+    rf" (?:- )?by {_CREDIT_NAME}(?:(?:,| and|, and) {_CREDIT_NAME})*"
 )
 _MAX_CREDIT_CHARS = 300
 _BOT_NAME_RE = re.compile(r" ?,? ?@(?:dependabot|renovate)\[bot\]", re.IGNORECASE)
@@ -122,8 +124,10 @@ _BUMP_RE = re.compile(
     rf"(?:[*+•-] )?bump {_PACKAGE} from {_VERSION} to {_VERSION}(?: in /[\w./-]*)?",
     re.IGNORECASE,
 )
+# Renovate names a major update by its major version alone ("to v24"). A first release
+# such as "v24.0.0" can come from a custom title, so it is kept too.
 _RENOVATE_RE = re.compile(
-    rf"(?:[*+•-] )?(?:update dependency {_PACKAGE} to {_VERSION}"
+    rf"(?:[*+•-] )?(?:update dependency {_PACKAGE} to (?!v?\d+\.0(?:\.0)?$){_VERSION}"
     r"|update all non-major dependencies|lock file maintenance)",
     re.IGNORECASE,
 )
@@ -185,7 +189,8 @@ class _Notes:
     def is_under_caution(self, line: str) -> bool:
         """Track what a line is nested under, and tell whether that needs caution."""
 
-        indent = len(line) - len(line.lstrip())
+        columns = line.expandtabs(4)
+        indent = len(columns) - len(columns.lstrip())
         while self.open_items and self.open_items[-1][0] >= indent:
             self.open_items.pop()
         inherited = bool(self.open_items) and self.open_items[-1][1]
@@ -263,11 +268,7 @@ def _clean_line(
 ) -> tuple[str, bool]:
     """Return one cleaned prose line, and whether it leaves a comment open."""
 
-    code: list[str] = []
-
-    def hide_code(match: re.Match[str]) -> str:
-        code.append(match[0])
-        return f"{_CODE}{len(code) - 1}{_CODE}"
+    without_code, code = _code_hidden(raw_line)
 
     def show_code(text: str) -> str:
         return _CODE_STAND_IN_RE.sub(lambda match: code[int(match[1])], text)
@@ -278,7 +279,7 @@ def _clean_line(
         )
 
     line, in_comment = _without_comments(
-        _CODE_SPAN_RE.sub(hide_code, raw_line),
+        without_code,
         block_comment_ends=block_comment_ends,
         inline_comment_ends=inline_comment_ends,
     )
@@ -297,6 +298,35 @@ def _clean_line(
     if not line:
         return "", in_comment
     return show_code(indent + line), in_comment
+
+
+def _code_hidden(line: str) -> tuple[str, list[str]]:
+    """Return the line with stand-ins for its code spans, and those spans.
+
+    A span ends at the next run of exactly as many backticks as opened it, so it
+    can hold shorter and longer runs.
+    """
+
+    runs = [match.span() for match in _BACKTICKS_RE.finditer(line)]
+    closing: list[int | None] = [None] * len(runs)
+    next_of_length: dict[int, int] = {}
+    for index in range(len(runs) - 1, -1, -1):
+        start, end = runs[index]
+        closing[index] = next_of_length.get(end - start)
+        next_of_length[end - start] = index
+    code: list[str] = []
+    kept: list[str] = []
+    position = index = 0
+    while index < len(runs):
+        close = closing[index]
+        if close is not None:
+            start, end = runs[index][0], runs[close][1]
+            kept.append(f"{line[position:start]}{_CODE}{len(code)}{_CODE}")
+            code.append(line[start:end])
+            position, index = end, close
+        index += 1
+    kept.append(line[position:])
+    return "".join(kept), code
 
 
 def _decoded_entity(match: re.Match[str]) -> str:
@@ -382,9 +412,6 @@ def _without_credit(text: str) -> str | None:
     if text[max(0, start - 2) : start] == " -":
         start -= 2
     if not _CREDIT_RE.fullmatch(text, start):
-        return None
-    # Bold text there can also be a warning rather than a co-author.
-    if any(_CAUTION_RE.search(name) for name in text[start:].split("**")[1::2]):
         return None
     return text[:start].rstrip()
 

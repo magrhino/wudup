@@ -15,8 +15,18 @@ import { useUpdatesStore } from "./updates";
 
 // Statuses that every remaining check would also get: turned off, or limit used up.
 const STOP_STATUSES = new Set([403, 429]);
-// Refused by WUDup before anything was sent, so the monthly count did not change.
-const NOT_SENT_STATUSES = new Set([403, 409, 429]);
+// Refused by WUDup before anything was sent. 429 is not here: it means the totals shown
+// may be behind, for example after checks in another tab.
+const NOT_SENT_STATUSES = new Set([403, 409]);
+
+// Responses can arrive out of order, so the server's read time decides.
+function newerUsage(
+  current: ReleaseRiskUsage | null | undefined,
+  next: ReleaseRiskUsage | null | undefined,
+): ReleaseRiskUsage | null {
+  if (!current || !next) return next ?? current ?? null;
+  return next.as_of >= current.as_of ? next : current;
+}
 
 // Release risk checks, started only by the operator. Keys identify the exact notes
 // and model, so an answer kept here can never describe notes that changed.
@@ -28,14 +38,18 @@ export const useReleaseRiskStore = defineStore("releaseRisk", () => {
   const checking = ref<Record<string, true>>({});
   const checkingAll = ref(false);
   const latestUsage = ref<ReleaseRiskUsage | null>(null);
-  const usage = computed(() => latestUsage.value ?? updates.releaseNotes?.risk_usage ?? null);
+  const usage = computed(() => newerUsage(updates.releaseNotes?.risk_usage, latestUsage.value));
   const disabledMessage = computed(() =>
     auth.session?.mutations_enabled === false ? readOnlyMessage("check risk") : "",
   );
 
-  // Newly loaded notes carry newer totals than the last check did.
-  watch(() => updates.releaseNotes, () => {
-    latestUsage.value = null;
+  // Another tab can answer what failed here.
+  watch(() => updates.releaseNotes, (notes) => {
+    // Checks were turned off.
+    if (notes && !notes.risk_usage) latestUsage.value = null;
+    for (const { risk } of notes?.items ?? []) {
+      if (risk?.status === "ready") delete errors.value[risk.key];
+    }
   });
 
   function riskFor(note: ReleaseNoteInfo | null): ReleaseRiskInfo | null {
@@ -58,7 +72,7 @@ export const useReleaseRiskStore = defineStore("releaseRisk", () => {
     try {
       const response = await webApi.checkReleaseRisk(key, await auth.ensureCsrf());
       answers.value[key] = response.risk;
-      latestUsage.value = response.usage;
+      latestUsage.value = newerUsage(latestUsage.value, response.usage);
       return null;
     } catch (caughtError) {
       errors.value[key] = errorMessage(caughtError);
@@ -74,7 +88,7 @@ export const useReleaseRiskStore = defineStore("releaseRisk", () => {
   // A failed check can still count, and its error carries no totals.
   async function refreshUsage(): Promise<void> {
     try {
-      latestUsage.value = (await webApi.releaseNotes()).risk_usage ?? latestUsage.value;
+      latestUsage.value = newerUsage(latestUsage.value, (await webApi.releaseNotes()).risk_usage);
     } catch {
       // Keep the last totals: the failure already shown matters more.
     }

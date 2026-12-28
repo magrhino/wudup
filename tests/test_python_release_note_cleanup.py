@@ -35,7 +35,7 @@ def risk_request(body: str) -> ReleaseRiskRequest | None:
                 "- **api**: Drop v1 &nbsp;-&nbsp; by @a and **Some Bot 1.2** in "
                 f"{REPO}/issues/5 [<samp>(68b3e)</samp>]({REPO}/commit/68b3ecee)"
             ),
-            "- **api**: Drop v1",
+            "- **api**: Drop v1 - by @a and **Some Bot 1.2** in #5",
         ),
         (
             f"* fix port ([#12]({REPO}/issues/12)) ([d3c6171]({REPO}/commit/d3c61715f6ad))",
@@ -425,7 +425,7 @@ def test_commit_links_with_code_text_are_references() -> None:
     assert clean_release_notes(named) == "- Remove `OLD_KEY`"
 
 
-@pytest.mark.parametrize("word", ["breaking", "BREAKING", "Security", "opt-in"])
+@pytest.mark.parametrize("word", ["breaking", "BREAKING", "Security", "opt-in", "Opt-in"])
 def test_bold_text_after_a_credit_is_not_always_a_name(word: str) -> None:
     line = f"- Drop the v1 API by @alice, **{word}** in {REPO}/pull/12"
 
@@ -438,3 +438,54 @@ def test_author_names_that_resemble_warnings_are_still_credits(author: str) -> N
 
     assert clean_release_notes(f"* Release 1.2.3 {credit}") == "* Release 1.2.3"
     assert risk_request(f"* chore(deps): bump undici from 1.0 to 1.1 {credit}") is None
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["``<b>`user`</b>``", "`<b>``user``</b>`", "```<b>` `` </b>```"],
+)
+def test_code_spans_can_hold_other_backtick_runs(code: str) -> None:
+    assert clean_release_notes(f"- Set <b>TEMPLATE</b> to {code} now") == (
+        f"- Set TEMPLATE to {code} now"
+    )
+
+
+def test_an_unclosed_backtick_hides_nothing_from_cleanup() -> None:
+    assert clean_release_notes("- Use ``a and <b>b</b>") == "- Use ``a and b"
+
+
+def test_many_backtick_runs_are_cleaned_quickly() -> None:
+    line = "".join("`" * length + "a" for length in range(1, 700))
+    started = time.perf_counter()
+
+    assert clean_release_notes(line) == line
+    assert time.perf_counter() - started < 1
+
+
+def test_a_tab_indented_update_stays_under_its_warning() -> None:
+    body = (
+        "- Backend\n  - Security fixes for bundled libraries\n"
+        "\t- chore(deps): bump lodash from 4.17.20 to 4.17.21"
+    )
+
+    assert clean_release_notes(body) == body
+
+
+@pytest.mark.parametrize("verb", ["cherry-pick", "apply", "revert"])
+def test_a_bracketed_reference_an_action_needs_is_kept(verb: str) -> None:
+    line = f"- Before updating, {verb} ([#12]({REPO}/pull/12))"
+
+    assert clean_release_notes(line) == f"- Before updating, {verb} (#12)"
+
+
+@pytest.mark.parametrize("version", ["v24", "v24.0", "v24.0.0", "24.0.0"])
+def test_an_update_that_may_be_major_is_kept(version: str) -> None:
+    line = f"- chore(deps): update dependency node to {version}"
+
+    assert clean_release_notes(line) == line
+
+
+def test_a_later_renovate_update_is_left_out() -> None:
+    for version in ("v24.1.0", "v24.0.1", "10.0.10"):
+        line = f"- chore(deps): update dependency node to {version}"
+        assert "not shown" in clean_release_notes(line)

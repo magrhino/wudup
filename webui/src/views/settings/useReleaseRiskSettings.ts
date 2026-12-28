@@ -1,4 +1,4 @@
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, type Ref } from "vue";
 
 import { useSettingsStore } from "../../stores/settings";
 import { useSettingsSafety } from "./useSettingsSafety";
@@ -55,10 +55,14 @@ export function useReleaseRiskSettings() {
   const dirty = computed(() => Object.keys(changes.value).length > 0);
   const saveDisabled = computed(() => controlsDisabled.value || !dirty.value);
 
+  const savedEnabled = computed(() => enabledEntry.value?.value === "true");
+  const savedModel = computed(() => modelEntry.value?.value ?? "");
+  const savedMonthlyCalls = computed(() => monthlyCallsEntry.value?.value ?? "");
+
   function hydrate(): void {
-    enabledValue.value = enabledEntry.value?.value === "true";
-    modelValue.value = modelEntry.value?.value ?? "";
-    monthlyCallsValue.value = monthlyCallsEntry.value?.value ?? "";
+    enabledValue.value = savedEnabled.value;
+    modelValue.value = savedModel.value;
+    monthlyCallsValue.value = savedMonthlyCalls.value;
     apiKeyValue.value = "";
     apiKeyClearRequested.value = false;
   }
@@ -90,7 +94,17 @@ export function useReleaseRiskSettings() {
     }
   }
 
-  watch(managedEntries, hydrate, { immediate: true });
+  // Saving another section reloads every setting, so keep the fields edited here.
+  function follow<T>(field: Ref<T>, saved: Ref<T>): void {
+    watch(saved, (value, previous) => {
+      if (field.value === previous) field.value = value;
+    });
+  }
+
+  hydrate();
+  follow(enabledValue, savedEnabled);
+  follow(modelValue, savedModel);
+  follow(monthlyCallsValue, savedMonthlyCalls);
   watch(apiKeyValue, (value) => {
     if (value.trim()) apiKeyClearRequested.value = false;
   });
