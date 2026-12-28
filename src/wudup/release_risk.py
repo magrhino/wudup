@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
-from .release_note_cleanup import clean_release_notes
+from .release_note_cleanup import LEFT_OUT_NOTICE_RE, clean_release_notes
 
 if TYPE_CHECKING:
     import anthropic
@@ -346,5 +346,5 @@ def _one_line(value: str) -> str:
 
 
 def _has_useful_detail(notes: str) -> bool:
-    text = _BOILERPLATE_RE.sub("", _URL_RE.sub("", notes))
+    text = _BOILERPLATE_RE.sub("", _URL_RE.sub("", LEFT_OUT_NOTICE_RE.sub("", notes)))
     return len(_NOT_ALPHANUMERIC_RE.sub("", text)) >= MIN_USEFUL_CHARS

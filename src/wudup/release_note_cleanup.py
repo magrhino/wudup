@@ -1,191 +1,472 @@
 """Shorten release notes for a language model without losing what matters.
 
 Framework-free and network-free. Removes only text that cannot change what an
-operator should do: markup, links back to pull requests and commits, author
-credits, repeated LinuxServer.io sections, and bot dependency updates. Anything
-uncertain stays, because a missed warning is worse than a longer prompt.
+operator should do: markup, trailing references to pull requests and commits with
+their credits, sections LinuxServer.io repeats, and minor dependency updates. A line
+is dropped only when all of it is known noise. Anything uncertain stays, because a
+missed warning is worse than a longer prompt.
 
-Notes are untrusted and can be large, so cleanup must stay linear: whitespace is
-collapsed first, and each pattern stops at a character that could start its next
-match. Code blocks are kept as written.
+Notes are untrusted and cleaned on page loads, so cleanup must stay linear. Avoid
+patterns with neighbouring repeats that accept the same character, and unanchored
+patterns that end in ``$``; both backtrack badly. Code is kept as written.
 """
 
 from __future__ import annotations
 
 import html
 import re
+from dataclasses import dataclass, field
+from html.entities import html5
 
-_FENCE_RE = re.compile(r"\s*(`{3,}|~{3,})")
-_SPACES_RE = re.compile(r"[ \t\u00a0]+")
-_BLANK_LINES_RE = re.compile(r"\n{3,}")
-_IMAGE_RE = re.compile(r"!\[[^\[\]\n]*\]\([^()\n]*\)|<img\b[^<>]*>", re.IGNORECASE)
-_TAG_RE = re.compile(
-    r"</?(?:a|b|br|center|details|div|em|h[1-6]|i|kbd|li|ol|p|picture|samp|source|"
-    r"span|strong|sub|summary|sup|ul)\b[^<>]*>",
+# Stand-ins used while a line is cleaned; both are removed from the notes first.
+_CODE = "\x00"
+_REF = "\x01"
+_STAND_INS = str.maketrans("", "", _CODE + _REF)
+
+_FENCE_RE = re.compile(
+    r"^[\s>]*(?:(?:[*+•-]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})(.*)", re.DOTALL
+)
+_LIST_LINE_RE = re.compile(r"^\s*(?:[*+•-]|\d{1,3}[.)])\s")
+# "- **Security**:" with its entries nested below.
+_LIST_LABEL_RE = re.compile(r"^\s*[*+•-] \*\*[^*]+\*\*:?")
+# A line that ends the paragraph before it.
+_NEW_BLOCK_RE = re.compile(r"^\s*(?:$|[#<>|]|[*+•-]\s|\d{1,3}[.)]\s|`{3}|~{3})")
+_CODE_SPAN_RE = re.compile(r"(?<!`)(`++)[^`]++\1(?!`)")
+_CODE_STAND_IN_RE = re.compile(rf"{_CODE}(\d+){_CODE}")
+_SPACES_RE = re.compile(r"\s+")
+_IMAGE_RE = re.compile(r"!\[[^\[\]]*\]\([^()]*\)|<img\b[^<>]*>", re.IGNORECASE)
+# These separate words on the page, so they become a space.
+_BLOCK_TAG_RE = re.compile(
+    r"</?(?:br|center|details|div|h[1-6]|li|ol|p|picture|sub|summary|sup|table|td|th|tr|ul)"
+    r"(?:\s[^<>]*)?/?>",
     re.IGNORECASE,
 )
-_COMMIT_LINK_RE = re.compile(
-    r"\[`?[0-9a-f]{5,40}`?\]\(https://github\.com/[^()\s]+\)", re.IGNORECASE
-)
-_LINK_RE = re.compile(r"\[([^\[\]\n]+)\]\([^()\s]+(?: \"[^\"\n]*\")?\)")
-_CREDIT = r"(?:@[\w-]+|\*\*[^*\n]{1,60}\*\*)"
-# "by @user in <pull request>", or the same credit at the end of the line.
-_AUTHOR_RE = re.compile(
-    rf" (?:- )?by @[\w-]+(?:(?:, | and ){_CREDIT})*(?= in https://github\.com/| in #\d|$)"
-)
-# Other URLs stay because they can be part of a setting.
-_GITHUB_REFERENCE_RE = re.compile(
-    r"(?: in )?https://github\.com/[^\s/]+/[^\s/]+/"
-    r"(?:pull|issues|commit|compare)/[^\s)>\]]+"
-)
-# A commit hash has a letter and a digit, unlike a word such as "added" or a port.
-_HASH = r"(?=[0-9]*[a-f])(?=[a-f]*[0-9])[0-9a-f]"
-_REFERENCE_GROUP_RE = re.compile(
-    rf" ?(?:- )?[(\[] ?(?:#\d+|{_HASH}{{5,40}})(?:, ?(?:#\d+|{_HASH}{{5,40}}))* ?[)\]]"
-)
-_EMPTY_GROUP_RE = re.compile(r" ?(?:- )?\( ?\)")
-_LIST_ITEM_RE = re.compile(r"\s*[*+•-] ")
-_LEADING_HASH_RE = re.compile(rf"(\s*[*+•-] ){_HASH}{{7,40}}:? ")
-_TRAILING_REFERENCE_RE = re.compile(
-    rf"(?:(?:,? (?:closes|fixes|refs))?(?: (?:#\d+|{_HASH}{{7,40}}|@[\w-]+))+|, closes)$"
-)
-_BOILERPLATE_LINE_RE = re.compile(
-    r"[\s*_#>-]*(?:"
-    r"full changelog[\s*_:]*(?:\S+\.\.\.?\S+)?"
-    r"|view changes on github"
-    r"|new contributors\b[^\w]*"
-    r"|ci report:?"
-    r"|https://ci-tests\.linuxserver\.io/\S+"
-    r")[\s*_]*",
+_INLINE_TAG_RE = re.compile(
+    r"</?(?:b|em|i|kbd|samp|span|strong)(?:\s[^<>]*)?/?>|<(?:a|source)\s[^<>]*>|</a>",
     re.IGNORECASE,
 )
-_FIRST_CONTRIBUTION_RE = re.compile(r"\bmade their first contribution\b", re.IGNORECASE)
-_REMOTE_CHANGES_RE = re.compile(r"[\s*_#]*remote changes:?[\s*_]*", re.IGNORECASE)
-_HEADING_RE = re.compile(r"\s{0,3}(#{1,6}) ")
-_DEPENDENCY_RE = re.compile(
-    r"\s*[*+•-] (?:"
-    r"(?:chore|fix|build|ci)\([\w-]*deps[\w-]*\): "
-    r"|(?:chore: |build: )?(?:bump \S+(?: and \S+)? (?:from \S+ to |in )"
-    r"|update dependency \S+ to |lock file maintenance\b)"
-    r"|update all non-major dependencies\b"
-    r"|(?:\*\([\w-]+\)\* )?(?:multiple translations updated by|update translations from)"
-    r" weblate\b)",
+# Without the semicolon it is not an entity: "&region=" is part of a URL.
+_ENTITY_RE = re.compile(
+    r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z][a-zA-Z0-9]{1,31});"
+)
+
+_REPO_URL = r"https://github\.com/[\w.-]+/[\w.-]+/"
+_BOT_LINK_RE = re.compile(
+    r"\[([\w-]{1,60}\[bot\])\]\(https://github\.com/apps/[\w-]+\)"
+)
+_LINK_RE = re.compile(r"\[([^\[\]]{1,500})\]\(([^()\s]+)(?: \"[^\"]*\")?\)")
+_COMMIT_URL_RE = re.compile(rf"{_REPO_URL}commit/[0-9a-f]+", re.IGNORECASE)
+_COMMIT_TEXT_RE = re.compile(r"\(?[0-9a-f]{5,40}\)?", re.IGNORECASE)
+_NUMBER_URL_RE = re.compile(
+    rf"{_REPO_URL}(?:pull|issues)/(\d+)(?:#(?:issuecomment|discussion|pullrequestreview)[\w-]*)?"
+)
+_NUMBER_TEXT_RE = re.compile(r"\(?#\d+\)?")
+_COMPARE_URL_RE = re.compile(rf"{_REPO_URL}compare/([\w.+~-]+)")
+_ONE_REF = rf"(?:#\d{{2,}}|{_REF}[^{_REF} ]+{_REF})"
+_REF_GROUP_RE = re.compile(rf"[(\[] ?({_ONE_REF}(?:,? ?{_ONE_REF})*) ?[)\]]")
+_REF_WORD_RE = re.compile(rf"(?:{_REF}[^{_REF}]+{_REF})+,?")
+# Only in front of what reads as a new entry; otherwise the commit is the subject.
+_LEADING_COMMIT_RE = re.compile(
+    rf"^([*+•-] )(?:[0-9a-f]{{40}}|{_REF}\(?[0-9a-f]+\)?{_REF}):? "
+    r"(?=[A-Z]|[a-z]{1,20}(?:\([^()]{1,60}\))?!?: )"
+)
+_BRACKETED_REF_RE = re.compile(rf"(?:{_REF}\([^{_REF}]+{_REF})+,?")
+_BULLET_RE = re.compile(r"[*+•-] ")
+# A reference after one of these is part of the sentence, not a citation.
+_JOINING_WORD_RE = re.compile(
+    r"about|above|after|and|are|as|at|before|below|by|for|from|in|into|is|like|of|on|or|"
+    r"per|read|see|than|that|this|to|under|until|using|via|with"
+)
+_CLOSING_WORDS = frozenset({"closes", "fixes", "refs", "resolves"})
+_CREDIT_NAME = r"(?:@[\w-]{1,60}(?:\[bot\])?|\*\*[^*]{1,60}\*\*)"
+_CREDIT_RE = re.compile(
+    rf" (?:- )?by @[\w-]{{1,60}}(?:\[bot\])?(?:(?:,| and|, and) {_CREDIT_NAME})*"
+)
+_MAX_CREDIT_CHARS = 300
+_BOT_NAME_RE = re.compile(r" ?,? ?@(?:dependabot|renovate)\[bot\]", re.IGNORECASE)
+_BOT_CREDIT_RE = re.compile(r"@\[?(?:dependabot|renovate)\[bot\]", re.IGNORECASE)
+
+_VERSION_RANGE_RE = re.compile(r"[\w.+~/-]+")
+_CI_REPORT_PREFIX = "https://ci-tests.linuxserver.io/"
+_FIRST_CONTRIBUTION_RE = re.compile(
+    rf"[*+•-] @[\w-]+(?:\[bot\])? made their first contribution"
+    rf"(?: in (?:#\d+|{_REF}[^{_REF} ]+{_REF}))?[.!]?",
     re.IGNORECASE,
 )
-# A dependency update with any of these can still need action, so it stays.
-_IMPORTANT_DEPENDENCY_RE = re.compile(
-    r"secur|cve-|ghsa|vulnerab|breaking|major|remov|drop|deprecat|migrat|requir|"
-    r"postgres|mysql|mariadb|mongo|redis|valkey|elasticsearch|meilisearch|sqlite",
+_HEADING_RE = re.compile(r"\s{0,3}(#{1,6}) (.*)")
+_NOT_A_LETTER_RE = re.compile(r"[\W\d_]+")
+# The only headings that may go once cleanup has emptied the section below them.
+_NOISE_HEADINGS = frozenset(
+    {
+        "chores", "dependencies", "dependency updates", "maintenance", "misc", "miscellaneous chores",
+        "new contributors", "other changes", "other work", "translations", "what s changed",
+    }
+)  # fmt: skip
+_CAUTION_RE = re.compile(
+    r"action|attention|before|break|caution|deprecat|important|migrat|must|note|remov|"
+    r"requir|secur|upgrad|vulnerab|warn",
+    re.IGNORECASE,
+)
+
+_TRANSLATION_RE = re.compile(
+    r"[*+•-] (?:\*\(\w{1,20}\)\* |\w{1,20}\(\w{1,20}\): )?"
+    r"(?:multiple translations updated by|update translations from) weblate",
+    re.IGNORECASE,
+)
+_DEPENDENCY_SCOPE_RE = re.compile(
+    r"[*+•-] (?:chore|fix|build|ci)\((?:deps|deps-dev|dev-deps)\): "
+)
+_PACKAGE = r"[@\w./-]+"
+_VERSION = r"v?(\d+)\.[\w.+-]+"
+_BUMP_RE = re.compile(
+    rf"(?:[*+•-] )?bump {_PACKAGE} from {_VERSION} to {_VERSION}(?: in /[\w./-]*)?",
+    re.IGNORECASE,
+)
+_RENOVATE_RE = re.compile(
+    rf"(?:[*+•-] )?(?:update dependency {_PACKAGE} to {_VERSION}"
+    r"|update all non-major dependencies|lock file maintenance)",
+    re.IGNORECASE,
+)
+# Updates to these can need action even when the version change looks small.
+_SENSITIVE_PACKAGE_RE = re.compile(
+    r"clickhouse|elastic|mariadb|meili|mongo|mysql|openssl|postg|pgvect|redis|sqlite|valkey",
     re.IGNORECASE,
 )
 _MIN_REPEATED_CHARS = 20
+
+# Written by cleanup itself, so it says nothing about the release.
+LEFT_OUT_NOTICE_RE = re.compile(
+    r"\(\d+ dependency or translation updates? not shown\.\)"
+)
+
+
+@dataclass
+class _Notes:
+    """What cleanup knows so far while it walks the lines."""
+
+    lines: list[str] = field(default_factory=list)
+    code_lines: set[int] = field(default_factory=set)
+    # Positions where cleanup dropped something, to find headings it emptied.
+    dropped_at: set[int] = field(default_factory=set)
+    app_lines: set[str] = field(default_factory=set)
+    lsio_section: str = ""
+    # Column where the text of the open list item starts; 0 outside a list.
+    list_column: int = 0
+    # Heading level whose section may need action; 7 for a line that is not a heading.
+    cautious_level: int = 0
+    updates_left_out: int = 0
+
+    def add_code(self, line: str) -> None:
+        self.code_lines.add(len(self.lines))
+        self.lines.append(line)
+
+    def is_indented_code(self, line: str) -> bool:
+        """Tell an indented code block from text that continues a list item."""
+
+        if not line.strip():
+            return False
+        line = line.expandtabs(4)
+        indent = len(line) - len(line.lstrip())
+        if indent >= self.list_column + 4:
+            previous = len(self.lines) - 1
+            if previous < 0 or previous in self.code_lines or not self.lines[previous]:
+                return True
+        item = _LIST_LINE_RE.match(line)
+        if item:
+            self.list_column = item.end()
+        elif not indent:
+            self.list_column = 0
+        return False
+
+    def drop(self) -> None:
+        self.dropped_at.add(len(self.lines))
 
 
 def clean_release_notes(body: str) -> str:
     """Return the notes with reference noise removed and every change kept."""
 
-    text = _without_html_comments(body.replace("\r\n", "\n"))
-    kept: list[str] = []
-    # Headings stay unless cleanup itself emptied the section below them.
-    emptied: set[int] = set()
-    seen: set[str] = set()
+    notes = _Notes()
+    raw_lines = body.replace("\r\n", "\n").translate(_STAND_INS).split("\n")
+    ends_in_paragraph = _comment_ends_in_paragraph(raw_lines)
+    last_comment_end = max(
+        (i for i, line in enumerate(raw_lines) if "-->" in line), default=-1
+    )
     fence = ""
-    in_remote_changes = False
-    left_out = 0
-    for raw_line in text.split("\n"):
-        marker = _FENCE_RE.match(raw_line)
+    in_comment = False
+    for index, raw_line in enumerate(raw_lines):
         if fence:
-            kept.append(raw_line)
-            if marker and marker.group(1).startswith(fence):
+            notes.add_code(raw_line)
+            if _closes_fence(raw_line, fence):
                 fence = ""
             continue
-        if marker:
-            fence = marker.group(1)
-            kept.append(raw_line)
-            continue
-        line = _clean_line(raw_line)
-        if _REMOTE_CHANGES_RE.fullmatch(line):
-            in_remote_changes = True
-        elif _is_routine_dependency(line):
-            left_out += 1
-            emptied.add(len(kept))
-            continue
-        elif _BOILERPLATE_LINE_RE.fullmatch(line) or _FIRST_CONTRIBUTION_RE.search(line):
-            emptied.add(len(kept))
-            continue
-        elif len(line) >= _MIN_REPEATED_CHARS and not line[0].isspace():
-            # LinuxServer.io repeats the app's own notes under "Remote Changes".
-            # Elsewhere the same line can be about a different app or setting.
-            if line in seen and in_remote_changes:
-                emptied.add(len(kept))
+        line = raw_line
+        if in_comment:
+            _, end, line = line.partition("-->")
+            in_comment = not end
+            line = line.lstrip()
+            if not line:
                 continue
-            if not in_remote_changes:
-                seen.add(line)
-        kept.append(line)
-    lines = _without_emptied_headings(kept, emptied)
-    if left_out:
-        noun = "update" if left_out == 1 else "updates"
-        lines += ["", f"({left_out} dependency or translation {noun} not shown.)"]
-    return _BLANK_LINES_RE.sub("\n\n", "\n".join(lines)).strip()
+        elif (fence := _opened_fence(line)) or notes.is_indented_code(line):
+            notes.add_code(line)
+            continue
+        line, in_comment = _clean_line(
+            line,
+            block_comment_ends=index < last_comment_end,
+            inline_comment_ends=ends_in_paragraph[index],
+        )
+        _keep_or_drop(notes, line, by_bot=bool(_BOT_CREDIT_RE.search(raw_line)))
+    return _joined(notes)
 
 
-def _clean_line(raw_line: str) -> str:
-    line = html.unescape(raw_line).replace("\n", " ").replace("[bot]", "-bot")
-    indent = line[: len(line) - len(line.lstrip(" \t"))]
-    line = _SPACES_RE.sub(" ", _TAG_RE.sub("", _IMAGE_RE.sub("", line))).strip()
-    line = _COMMIT_LINK_RE.sub("", line)
-    line = _LINK_RE.sub(r"\1", line)
-    line = _AUTHOR_RE.sub("", line)
-    line = _GITHUB_REFERENCE_RE.sub("", line)
-    line = _REFERENCE_GROUP_RE.sub("", line)
-    line = _SPACES_RE.sub(" ", _EMPTY_GROUP_RE.sub("", line)).rstrip()
-    if _LIST_ITEM_RE.match(line):
-        line = _LEADING_HASH_RE.sub(r"\1", line)
-        line = _TRAILING_REFERENCE_RE.sub("", line)
-    return indent + line if line else ""
+def _opened_fence(line: str) -> str:
+    match = _FENCE_RE.match(line)
+    # Backticks after the opening ones mean inline code, not a block.
+    if match is None or (match[1][0] == "`" and "`" in match[2]):
+        return ""
+    return match[1]
 
 
-def _is_routine_dependency(line: str) -> bool:
-    return bool(_DEPENDENCY_RE.match(line)) and not _IMPORTANT_DEPENDENCY_RE.search(line)
+def _closes_fence(line: str, fence: str) -> bool:
+    marker = line.strip(" \t>")
+    return len(marker) >= len(fence) and not marker.strip(fence[0])
 
 
-def _without_emptied_headings(lines: list[str], emptied: set[int]) -> list[str]:
-    kept: list[str] = []
-    # Walk backwards so nested headings empty their parents.
-    section_has_text = False
-    section_emptied = len(lines) in emptied
-    level_below = 0
-    in_fence = False
-    for index in range(len(lines) - 1, -1, -1):
-        line = lines[index]
-        if _FENCE_RE.match(line):
-            in_fence = not in_fence
-        heading = None if in_fence else _HEADING_RE.match(line)
-        if heading is None:
-            section_has_text = section_has_text or bool(line.strip())
-            kept.append(line)
-        else:
-            level = len(heading.group(1))
-            has_subsection = level_below > level
-            if section_has_text or has_subsection or not section_emptied:
-                kept.append(line)
-                level_below = level
-            section_has_text = False
-            section_emptied = False
-        section_emptied = section_emptied or index in emptied
-    kept.reverse()
-    return kept
+def _comment_ends_in_paragraph(lines: list[str]) -> list[bool]:
+    """For each line, tell whether "-->" follows before its paragraph ends."""
+
+    ends = [False] * len(lines)
+    for index in range(len(lines) - 2, -1, -1):
+        following = lines[index + 1]
+        ends[index] = not _NEW_BLOCK_RE.match(following) and (
+            "-->" in following or ends[index + 1]
+        )
+    return ends
 
 
-def _without_html_comments(text: str) -> str:
-    # A lazy regex rescans the rest of the text for every unclosed comment.
+def _clean_line(
+    raw_line: str, *, block_comment_ends: bool, inline_comment_ends: bool
+) -> tuple[str, bool]:
+    """Return one cleaned prose line, and whether it leaves a comment open."""
+
+    code: list[str] = []
+
+    def hide_code(match: re.Match[str]) -> str:
+        code.append(match[0])
+        return f"{_CODE}{len(code) - 1}{_CODE}"
+
+    line, in_comment = _without_comments(
+        _CODE_SPAN_RE.sub(hide_code, raw_line),
+        block_comment_ends=block_comment_ends,
+        inline_comment_ends=inline_comment_ends,
+    )
+    indent = line[: len(line) - len(line.lstrip())]
+    # Tags go before entities are decoded: an escaped tag is text, often a placeholder.
+    line = _INLINE_TAG_RE.sub("", _BLOCK_TAG_RE.sub(" ", _IMAGE_RE.sub("", line)))
+    line = _ENTITY_RE.sub(_decoded_entity, line).replace(_REF, "")
+    line = _SPACES_RE.sub(" ", line).strip()
+    line = _LINK_RE.sub(_linked_text, _BOT_LINK_RE.sub(r"\1", line))
+    line = _NUMBER_URL_RE.sub(rf"{_REF}#\1{_REF}", line)
+    line = _COMPARE_URL_RE.sub(r"\1", line)
+    line = _REF_GROUP_RE.sub(_marked_group, line)
+    line = _LEADING_COMMIT_RE.sub(r"\1", line)
+    line = _without_trailing_references(line)
+    if not line:
+        return "", in_comment
+    return _CODE_STAND_IN_RE.sub(
+        lambda match: code[int(match[1])], indent + line
+    ), in_comment
+
+
+def _decoded_entity(match: re.Match[str]) -> str:
+    entity = match[0]
+    return html.unescape(entity) if entity[1] == "#" else html5.get(entity[1:], entity)
+
+
+def _without_comments(
+    line: str, *, block_comment_ends: bool, inline_comment_ends: bool
+) -> tuple[str, bool]:
     kept: list[str] = []
     position = 0
-    while (start := text.find("<!--", position)) != -1:
-        end = text.find("-->", start + 4)
+    while (start := line.find("<!--", position)) != -1:
+        end = line.find("-->", start + 4)
         if end == -1:
+            # GitHub shows a comment that never closes in its own block, so keep it too.
+            starts_line = not line[:start].strip()
+            if inline_comment_ends or (starts_line and block_comment_ends):
+                kept.append(line[position:start])
+                return "".join(kept), True
             break
-        kept.append(text[position:start])
+        kept.append(line[position:start])
         position = end + 3
-    kept.append(text[position:])
-    return "".join(kept)
+    kept.append(line[position:])
+    return "".join(kept), False
+
+
+def _linked_text(match: re.Match[str]) -> str:
+    text, url = match[1], match[2]
+    is_reference = (
+        _COMMIT_URL_RE.fullmatch(url) and _COMMIT_TEXT_RE.fullmatch(text.strip(_CODE))
+    ) or (_NUMBER_URL_RE.fullmatch(url) and _NUMBER_TEXT_RE.fullmatch(text))
+    return f"{_REF}{text}{_REF}" if is_reference else text
+
+
+def _marked_group(match: re.Match[str]) -> str:
+    return f"{_REF}({match[1].replace(_REF, '').replace(' ', '')}){_REF}"
+
+
+def _without_trailing_references(line: str) -> str:
+    """Drop references cited at the end of a line, with the credit before them.
+
+    Only a credit, a word such as "closes", or brackets mark a citation. Any other
+    reference may be what the sentence is about, so it stays.
+    """
+
+    words = line.split(" ")
+    end = _end_before(words, _REF_WORD_RE)
+    if end == len(words):
+        return line
+    without_credit = _without_credit(" ".join(words[:end]))
+    if without_credit is not None:
+        return without_credit
+    if words[end - 1].strip(",:").lower() in _CLOSING_WORDS:
+        return " ".join(words[: end - 1]).rstrip(" ,")
+    end = _end_before(words, _BRACKETED_REF_RE)
+    before = words[end - 1].strip(",:").lower()
+    if _JOINING_WORD_RE.fullmatch(before) or _BULLET_RE.fullmatch(f"{words[end - 1]} "):
+        return line
+    return " ".join(words[:end]).rstrip(" ,")
+
+
+def _end_before(words: list[str], reference: re.Pattern[str]) -> int:
+    end = len(words)
+    while end > 1 and (
+        reference.fullmatch(words[end - 1])
+        or (end < len(words) and words[end - 1] == "-")
+    ):
+        end -= 1
+    return end
+
+
+def _without_credit(text: str) -> str | None:
+    text = text.removesuffix(" in")
+    start = text.rfind(" by @", max(0, len(text) - _MAX_CREDIT_CHARS))
+    if start == -1:
+        return None
+    if text[max(0, start - 2) : start] == " -":
+        start -= 2
+    return text[:start].rstrip() if _CREDIT_RE.fullmatch(text, start) else None
+
+
+def _keep_or_drop(notes: _Notes, line: str, *, by_bot: bool) -> None:
+    if not line:
+        notes.lines.append("")
+        return
+    heading = _HEADING_RE.fullmatch(line)
+    if heading:
+        level = len(heading[1])
+        if not 0 < notes.cautious_level < level:
+            notes.cautious_level = level if _CAUTION_RE.search(heading[2]) else 0
+    elif (
+        not notes.cautious_level
+        and (not _LIST_LINE_RE.match(line) or _LIST_LABEL_RE.fullmatch(line))
+        and _CAUTION_RE.search(line)
+    ):
+        notes.cautious_level = 7
+    label = line.strip(" *_").lower()
+    if label in {"linuxserver changes:", "remote changes:"} and not heading:
+        # Only LinuxServer.io writes both labels, in this order.
+        if label.startswith("linuxserver") or notes.lsio_section:
+            notes.lsio_section = label
+        notes.cautious_level = 0
+    elif not notes.cautious_level and _is_minor_update(line, by_bot=by_bot):
+        notes.updates_left_out += 1
+        notes.drop()
+        return
+    elif _is_boilerplate(line, label) or _is_lsio_repeat(
+        notes, line, is_heading=bool(heading)
+    ):
+        notes.drop()
+        return
+    notes.lines.append(line.replace(_REF, ""))
+
+
+def _is_boilerplate(line: str, label: str) -> bool:
+    if label in {"ci report:", "ci report", "view changes on github"}:
+        return True
+    if label.startswith(_CI_REPORT_PREFIX) and " " not in label:
+        return True
+    text = label.lstrip("#> *_")
+    if text.startswith("full changelog"):
+        rest = text.removeprefix("full changelog").strip(" *_:")
+        return not rest or (
+            ".." in rest
+            and any(map(str.isdigit, rest))
+            and bool(_VERSION_RANGE_RE.fullmatch(rest))
+        )
+    return bool(_FIRST_CONTRIBUTION_RE.fullmatch(line))
+
+
+def _is_minor_update(line: str, *, by_bot: bool) -> bool:
+    text = line.strip()
+    if _TRANSLATION_RE.fullmatch(text):
+        return True
+    scoped = _DEPENDENCY_SCOPE_RE.match(text)
+    change = text[scoped.end() :] if scoped else text
+    if by_bot:
+        change = _BOT_NAME_RE.sub("", change)
+    if _SENSITIVE_PACKAGE_RE.search(change):
+        return False
+    if _RENOVATE_RE.fullmatch(change):
+        return True
+    # "Bump x from 1.0 to 1.1" can also be about a setting, so it needs a second sign.
+    bump = _BUMP_RE.fullmatch(change)
+    return bool(bump and (scoped or by_bot) and bump[1] == bump[2])
+
+
+def _is_lsio_repeat(notes: _Notes, line: str, *, is_heading: bool) -> bool:
+    """Tell whether LinuxServer.io repeats a line of the app's own notes."""
+
+    if is_heading or len(line) < _MIN_REPEATED_CHARS or line[0].isspace():
+        return False
+    if not notes.lsio_section:
+        notes.app_lines.add(line)
+    return notes.lsio_section.startswith("remote") and line in notes.app_lines
+
+
+def _joined(notes: _Notes) -> str:
+    kept: list[str] = []
+    previous_blank = True
+    empty_headings = _emptied_noise_headings(notes)
+    for index, line in enumerate(notes.lines):
+        is_code = index in notes.code_lines
+        blank = not is_code and not line.strip()
+        if index in empty_headings or (blank and previous_blank):
+            continue
+        kept.append(line)
+        previous_blank = blank
+    if notes.updates_left_out:
+        if not previous_blank:
+            kept.append("")
+        noun = "update" if notes.updates_left_out == 1 else "updates"
+        kept.append(
+            f"({notes.updates_left_out} dependency or translation {noun} not shown.)"
+        )
+    return "\n".join(kept).strip("\n")
+
+
+def _emptied_noise_headings(notes: _Notes) -> set[int]:
+    emptied: set[int] = set()
+    has_text = False
+    dropped = len(notes.lines) in notes.dropped_at
+    for index in range(len(notes.lines) - 1, -1, -1):
+        line = notes.lines[index]
+        heading = None if index in notes.code_lines else _HEADING_RE.fullmatch(line)
+        if heading is None:
+            has_text = has_text or bool(line.strip())
+        else:
+            title = " ".join(_NOT_A_LETTER_RE.sub(" ", heading[2]).lower().split())
+            if dropped and not has_text and title in _NOISE_HEADINGS:
+                emptied.add(index)
+            has_text = dropped = False
+        dropped = dropped or index in notes.dropped_at
+    return emptied
