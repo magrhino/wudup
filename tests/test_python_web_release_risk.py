@@ -358,6 +358,7 @@ def _api_error(status: int, message: str = "nope") -> Callable[[Any], Any]:
         (_api_error(529), "busy or unavailable", 0),
         (_api_error(504), "busy or unavailable", 1),
         (_raise(httpx2.ConnectError("no route")), "could not reach", 0),
+        (_raise(httpx2.ConnectTimeout("blocked")), "could not reach", 0),
         (_raise(httpx2.ReadTimeout("slow")), "did not answer in time", 1),
         (_raise(httpx2.ReadError("reset")), "connection to Claude was lost", 1),
         (_raise(httpx2.RemoteProtocolError("closed")), "connection to Claude was lost", 1),
@@ -568,6 +569,38 @@ def test_unread_skipped_releases_are_never_low(
 
     assert (risk["level"], risk["partial"]) == (shown, True)
     assert release_risk.NOTES_MISSING_LINE in claude.body()["messages"][0]["content"]
+
+
+CHANGELOG_POINTER = (
+    "Bug fixes and new features. See the "
+    "[changelog](https://github.com/acme/app/blob/main/CHANGELOG.md) for the full list."
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "link_kinds", "shown"),
+    [
+        (CHANGELOG_POINTER, [], "unknown"),
+        (f"{CHANGELOG_POINTER}\n\n**LinuxServer Changes:**\n\n{NOTES * 3}", [], "unknown"),
+        # Its section was read, or the notes say enough themselves.
+        (f"{CHANGELOG_POINTER}\n\n## 2.0.0\n{SMALL_FIX}", ["changelog"], "low"),
+        (f"{SMALL_FIX * 4}\n{CHANGELOG_POINTER}", [], "low"),
+    ],
+)
+def test_an_unread_changelog_of_the_offered_release_is_never_low(
+    tmp_path: Path, claude: FakeClaude, body: str, link_kinds: list[str], shown: str
+) -> None:
+    app = _ready_app(tmp_path)
+    app.notes(
+        LINE,
+        body,
+        links=[ReleaseNoteLink(kind, "https://github.com/acme/app", kind) for kind in link_kinds],
+    )
+    _answer_low(claude)
+
+    risk = app.check(app.items()[0]["risk"]["key"]).json()["risk"]
+
+    assert (risk["level"], risk["partial"]) == (shown, shown == "unknown")
 
 
 def test_flagged_skipped_releases_are_read_first_when_notes_are_too_long(
@@ -867,3 +900,10 @@ def test_a_check_uses_the_key_model_and_limit_saved_in_settings(
     assert over_limit.status_code == 429
     assert "Settings" in over_limit.json()["detail"]
     assert len(claude.requests) == 1
+
+
+def test_an_environment_key_with_extra_text_is_refused_at_startup() -> None:
+    with pytest.raises(ConfigError, match="only the Claude API key") as error:
+        configured_release_risk({"WUD_ANTHROPIC_API_KEY": f"{API_KEY}\nsecond line"})
+
+    assert API_KEY not in str(error.value)

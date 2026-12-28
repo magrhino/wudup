@@ -54,6 +54,10 @@ APP_NOTES_MISSING_REASON = (
 
 NOTES_MISSING_LINE = "Some of this update's release notes are missing or cut short."
 
+NOT_REACHED_ERROR = (
+    "WUDup could not reach the Claude API. Check the container's internet access, then "
+    "try again."
+)
 UNREADABLE_ANSWER = "Claude returned an answer WUDup could not read. Try again later."
 
 SYSTEM_PROMPT = """\
@@ -210,11 +214,13 @@ def release_risk_request(
     *,
     model: str,
     app_notes_missing: bool = False,
+    changelog_missing: bool = False,
 ) -> ReleaseRiskRequest | None:
     """Return the request for one update, or None when its notes say too little.
 
     ``app_notes_missing`` marks notes that cover only the image packaging, which
-    can show a risk but never a low one.
+    can show a risk but never a low one. ``changelog_missing`` marks an offered
+    release that only links to a changelog WUDup could not read.
     """
 
     if note.status != "ready":
@@ -228,8 +234,10 @@ def release_risk_request(
     header = f"Project: {_one_line(note.upstream_repo or note.image_repo)}"
     offered = _release_section(note.release_tag, note.title, offered_notes)
     sections = [_included_section(release, text) for release, text in included]
-    missing = note.included_incomplete or any(
-        release.body_omitted for release in note.included_releases
+    missing = (
+        changelog_missing
+        or note.included_incomplete
+        or any(release.body_omitted for release in note.included_releases)
     )
     # Hash all of the notes, including any part that is too long to send.
     key = hashlib.sha256(
@@ -337,16 +345,14 @@ def assess_release_risk(
         )
         return _validated_answer(response, request)
     except anthropic.APITimeoutError as exc:
+        if isinstance(exc.__cause__, httpx2.ConnectTimeout):
+            raise ReleaseRiskError(NOT_REACHED_ERROR, counts=False) from exc
         raise ReleaseRiskError(
             "Claude did not answer in time. Try again later.", counts=True
         ) from exc
     except anthropic.APIConnectionError as exc:
         if isinstance(exc.__cause__, httpx2.ConnectError):
-            raise ReleaseRiskError(
-                "WUDup could not reach the Claude API. Check the container's internet "
-                "access, then try again.",
-                counts=False,
-            ) from exc
+            raise ReleaseRiskError(NOT_REACHED_ERROR, counts=False) from exc
         # The request may have arrived before the connection dropped.
         raise ReleaseRiskError(
             "The connection to Claude was lost before it answered. Try again later.",

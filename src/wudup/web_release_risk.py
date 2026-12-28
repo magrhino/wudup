@@ -14,6 +14,7 @@ from contextlib import closing
 from fastapi import HTTPException
 
 from .db import DatabaseError, init_db, open_db, utc_timestamp
+from .release_note_changelog import points_to_changelog_only
 from .release_risk import (
     IMAGE_REBUILD_REASON,
     TOO_LITTLE_DETAIL_REASON,
@@ -116,6 +117,10 @@ def _request_for_note(
             and lsio_app_notes_missing(
                 note.body, app_release_found="github_release" in link_kinds
             )
+        ),
+        changelog_missing=(
+            "changelog" not in link_kinds
+            and points_to_changelog_only(note.body, note.upstream_repo)
         ),
     )
 

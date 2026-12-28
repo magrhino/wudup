@@ -78,13 +78,19 @@ def configured_release_risk(environ: Mapping[str, str]) -> ReleaseRiskEnvironmen
         # Checks stay off, so a problem in the other variables cannot matter.
         return ReleaseRiskEnvironment(enabled=False)
     monthly_calls = environ.get(RELEASE_RISK_MONTHLY_CALLS_ENV, "").strip()
+    api_key = _configured_secret_value(
+        environ,
+        direct_name=WUD_ANTHROPIC_API_KEY_ENV,
+        file_name=WUD_ANTHROPIC_API_KEY_FILE_ENV,
+    )
+    if api_key and not re.fullmatch(r"[\x21-\x7e]+", api_key):
+        raise ConfigError(
+            f"{_ENV_NAMES[API_KEY_KEY]} must hold only the Claude API key, on one line "
+            "and without spaces"
+        )
     return ReleaseRiskEnvironment(
         enabled=True if enabled else None,
-        api_key=_configured_secret_value(
-            environ,
-            direct_name=WUD_ANTHROPIC_API_KEY_ENV,
-            file_name=WUD_ANTHROPIC_API_KEY_FILE_ENV,
-        ),
+        api_key=api_key,
         model=environ.get(RELEASE_RISK_MODEL_ENV, "").strip() or None,
         monthly_calls=(
             _parse_monthly_calls(RELEASE_RISK_MONTHLY_CALLS_ENV, monthly_calls)

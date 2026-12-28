@@ -98,10 +98,11 @@ A missing warning must not look like a safe update. WUDup changes a `low` answer
 to `unknown` when:
 
 - the notes were longer than 60,000 characters and were cut;
-- a skipped release, or a changelog it links to, could not be read;
+- a skipped release could not be read;
+- a release only links to a changelog, and that changelog could not be read;
 - LinuxServer.io notes describe only the image and not the app.
 
-A `low` answer that still names a step to take becomes `medium`. The first two
+A `low` answer that still names a step to take becomes `medium`. The first three
 cases are marked `partial notes`. When notes are cut, releases WUDup already
 flagged are read before the other skipped ones.
 
