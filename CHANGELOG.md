@@ -4,6 +4,37 @@ All notable changes to WUD-Updater are documented here. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com) and versions follow
 [Semantic Versioning](https://semver.org).
 
+## [0.70.0](https://github.com/magrhino/wudup/compare/v0.69.1...v0.70.0) (2026-12-29)
+
+
+### Features
+
+* **db:** back up the database before schema upgrades ([#1068](https://github.com/magrhino/wudup/issues/1068)) ([8d44fd5](https://github.com/magrhino/wudup/commit/8d44fd5fea91fb829b64fb71a156a7d1c4c9ce05))
+* **release-notes:** cover every release between installed and target ([#1075](https://github.com/magrhino/wudup/issues/1075)) ([2dee224](https://github.com/magrhino/wudup/commit/2dee22450988b5822ca25d3659d04aa7e6297297)), refs [#984](https://github.com/magrhino/wudup/issues/984)
+* **webui:** add optional Claude risk checks for pending updates ([#1077](https://github.com/magrhino/wudup/issues/1077)) ([353035f](https://github.com/magrhino/wudup/commit/353035f6ecfd65f09700cde9c7e0c2e709f6b443))
+
+
+### Bug Fixes
+
+* **examples:** pin WUD and restart long-running services ([#1062](https://github.com/magrhino/wudup/issues/1062)) ([2ffdbdd](https://github.com/magrhino/wudup/commit/2ffdbdd752dbeb70dcce3b404a74a5a629a6650b))
+* **init:** write usable log paths and hardened WebUI options ([#1064](https://github.com/magrhino/wudup/issues/1064)) ([e1b47ee](https://github.com/magrhino/wudup/commit/e1b47eeff26651d0577543828838dadd79a471e6))
+* **release-notes:** back off scheduled Discord sends after failures ([#1065](https://github.com/magrhino/wudup/issues/1065)) ([b20b82b](https://github.com/magrhino/wudup/commit/b20b82b278f010cdc2709e435f0e856031683803))
+* **release-notes:** keep last good notes when a refresh fails ([#1067](https://github.com/magrhino/wudup/issues/1067)) ([6e5995f](https://github.com/magrhino/wudup/commit/6e5995f4242bb79655a2eb4010b644368b7cf8eb))
+* **release-notes:** reduce false breaking-change flags ([#1061](https://github.com/magrhino/wudup/issues/1061)) ([ab4c9d2](https://github.com/magrhino/wudup/commit/ab4c9d22a9c1c80e028355f12d1ae963146512b0))
+* **release-notes:** stop repeating Docker inspect errors on every poll ([#1063](https://github.com/magrhino/wudup/issues/1063)) ([82b2e92](https://github.com/magrhino/wudup/commit/82b2e926e7f28a017ee3819fc9cb9ce1a17c43ec))
+* **scheduler:** keep one blocked stack from stopping other scheduled updates ([#1066](https://github.com/magrhino/wudup/issues/1066)) ([1e88618](https://github.com/magrhino/wudup/commit/1e886183f07e1cf310236a2f3ba1f30d2dc48e2e))
+* **updater:** recover services and history after a killed update ([#1074](https://github.com/magrhino/wudup/issues/1074)) ([3880418](https://github.com/magrhino/wudup/commit/38804180a54e8a87de862e3f82da80234224f3d1))
+* **webui:** keep the Docker proxy and updated stacks out of bulk updates ([#1059](https://github.com/magrhino/wudup/issues/1059)) ([0b91684](https://github.com/magrhino/wudup/commit/0b916845d8ba1af998a439e19264cfc65ab2c958))
+
+
+### Dependencies
+
+* **deps-dev:** bump @playwright/test ([#1081](https://github.com/magrhino/wudup/issues/1081)) ([8c20d06](https://github.com/magrhino/wudup/commit/8c20d069acfe2eb54b67bd983ba80c20ab98a417))
+* **deps-dev:** bump the python-development group across 1 directory with 2 updates ([#1079](https://github.com/magrhino/wudup/issues/1079)) ([dd69f15](https://github.com/magrhino/wudup/commit/dd69f15a3117c33f6a6c2fc23bb2ae4d3271851b))
+* **deps:** bump the github-actions group with 3 updates ([#1082](https://github.com/magrhino/wudup/issues/1082)) ([c90e23b](https://github.com/magrhino/wudup/commit/c90e23b9554fe7abf6268a0c1b373ebe2af0a313))
+* **deps:** bump the npm-production group across 1 directory with 5 updates ([#1080](https://github.com/magrhino/wudup/issues/1080)) ([1b50b18](https://github.com/magrhino/wudup/commit/1b50b1880795d66187bedb58d8bb42a833b20365))
+* **deps:** bump the python-production group with 5 updates ([#1078](https://github.com/magrhino/wudup/issues/1078)) ([357074d](https://github.com/magrhino/wudup/commit/357074d0f8c31aba0cf00289b130cc889a6b510b))
+
 ## [0.69.1](https://github.com/magrhino/wudup/compare/v0.69.0...v0.69.1) (2026-12-22)
 
 
