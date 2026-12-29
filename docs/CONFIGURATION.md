@@ -157,8 +157,8 @@ protects `WUD_DB_PATH`.
 ## Secrets
 
 Prefer the `_FILE` forms in containers: mount a file that contains only the
-secret, read-only, and point the variable at it. The WUD API credentials and
-the read-only API token have `_FILE` forms.
+secret, read-only, and point the variable at it. The WUD API credentials, the
+read-only API token, and the Claude API key have `_FILE` forms.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -170,6 +170,7 @@ the read-only API token have `_FILE` forms.
 | `WUD_WEB_TOKEN` | unset | Optional bearer token for API clients after first-run setup. Use a long random value of at least 32 characters; startup warns about shorter tokens. Five wrong tokens from one client address lock out bearer requests from that address for a minute, including the correct token; password logins are unaffected. Behind a reverse proxy, list it in `WUD_WEB_TRUSTED_PROXIES` so clients are not grouped under the proxy address. This token is not accepted by the browser login form and does not bypass setup. It has full admin access to the WebUI API, including updates when `WUD_WEB_MUTATIONS_ENABLED=true`; give integrations the read-only API token instead. |
 | `WUD_WEB_READONLY_TOKEN_FILE` / `WUD_WEB_READONLY_TOKEN` | unset | Optional [read-only API token](INTEGRATIONS_API.md) for dashboards, bots, and scripts. It only works on `/api/integrations/v1` and cannot apply updates or change settings. Use at least 32 random characters, different from `WUD_WEB_TOKEN`, or WUDup refuses to start. When set, it replaces any token generated in WebUI Settings; that token stops working but stays stored until you revoke it in Settings or with `wudup web readonly-token revoke`. To rotate the container-config token, change it, then run `docker compose up -d --force-recreate wudup`; a plain restart is enough only for the `_FILE` form. Wrong tokens are throttled per client address like `WUD_WEB_TOKEN`. |
 | `GITHUB_TOKEN` | unset | Optional GitHub API token for higher release-note and public advisory lookup rate limits in WebUI notifications and metadata refreshes. |
+| `WUD_ANTHROPIC_API_KEY_FILE` / `WUD_ANTHROPIC_API_KEY` | unset | Claude API key for optional [release risk checks](#release-risk-checks). When set, it overrides and disables the key field in Settings. A key entered in Settings is kept in a private file beside the database, `wudup-claude-api-key`, not in the database. WUDup ignores the plain `ANTHROPIC_API_KEY` name so it cannot change a managed stack that uses it. |
 | `DISCORD_WEBHOOK` | unset | Discord webhook for WebUI-sent release-note notifications, including immediate verified Critical/High alerts. When set, it overrides and disables the WebUI-managed webhook field. |
 
 WUD 9 requires authentication for `/api/containers` even on a private Docker
@@ -206,13 +207,14 @@ WebUI cannot change them. Keep the defaults for a loopback, read-only first run.
 | `WUD_WEB_ALLOWED_ORIGINS` | same origin only | Comma-separated extra origins accepted by the CSRF/Origin checks for login, logout, and future mutating WebUI routes. |
 | `WUD_WEB_TRUSTED_PROXIES` | unset | Comma-separated proxy IP/CIDR/hostname entries whose `Forwarded` or `X-Forwarded-*` headers are trusted for client address and scheme/host detection. `X-Forwarded-*` values win when present, so a proxy that sets only `Forwarded` should also strip or overwrite client-sent `X-Forwarded-*` headers. Hostnames resolve once at WebUI startup. |
 | `WUD_WEB_SECURE_COOKIES` | `auto` | Cookie `Secure` mode: `auto` enables it for effective HTTPS origins, `true` always enables it, and `false` disables it for local HTTP testing. |
-| `WUD_WEB_MUTATIONS_ENABLED` | `false` | Enables browser plan/apply update mutations, candidate security scan refresh jobs, and Settings container restart when set to `true`. Leave unset or `false` for read-only WebUI deployments. |
+| `WUD_WEB_MUTATIONS_ENABLED` | `false` | Enables browser plan/apply update mutations, candidate security scan refresh jobs, [release risk checks](#release-risk-checks), and Settings container restart when set to `true`. Leave unset or `false` for read-only WebUI deployments. |
 
 ## Environment Overrides Of WebUI Settings
 
 Leave these unset to manage the value from WebUI Settings. When one is set, the
 environment value wins and Settings shows the control as read-only with the
-reason. [`DISCORD_WEBHOOK`](#secrets) works the same way for the webhook field.
+reason. [`DISCORD_WEBHOOK`](#secrets) works the same way for the webhook field,
+and so do the [release risk variables](#release-risk-checks).
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -224,6 +226,42 @@ These preferences have no environment variable and are stored in SQLite from
 Settings: theme, sidebar badges, onboarding checklist, retag digest pins, and
 the release-notification delivery mode, grouping, resend policy, cooldown, and
 verbosity.
+
+## Release Risk Checks
+
+Off by default. Turn it on in **Settings > AI risk checks**, or with the variables
+below, which win and lock their fields. When enabled, a **Check risk** button on Pending asks Claude to
+read an update's release notes and reply with a risk level, a short reason, and
+anything to do before updating.
+
+**Release-note text is sent to Anthropic.** Each check sends the project name,
+and the tag, title, and notes of each release the update brings. Nothing else
+about your host, containers, or Compose files is sent. See
+[AI Release Risk Checks](wiki/release-risk-checks.md) for how checks work.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WUD_RELEASE_RISK_ENABLED` | unset | `true` turns checks on and `false` keeps them off, whatever Settings says; the other variables are then ignored. Checks also need a Claude API key, from Settings or [a secret](#secrets). A mistake in the other variables, such as a missing key file, stops WUDup from starting when this is `true`. When it is unset, WUDup starts, keeps checks off, and shows the problem in Settings. |
+| `WUD_RELEASE_RISK_MODEL` | `claude-haiku-5-5` | Claude model ID. Changing it makes earlier answers unused; check again to replace them. |
+| `WUD_RELEASE_RISK_MONTHLY_CALLS` | `200` | Most Claude requests per calendar month (UTC). Requests that fail after they may have reached Claude count too. `0` allows none. |
+
+- Checks run only when you select **Check risk**, which needs
+  `WUD_WEB_MUTATIONS_ENABLED=true`. Loading a page or refreshing release notes
+  never calls Claude.
+- Answers are saved and shared by containers whose update brings the same
+  releases. If the notes change, the old answer is no longer shown. Pending shows
+  the month's checks and tokens; Anthropic bills your API account for them.
+- Answers are advice. They never apply, block, or select an update, and they
+  never replace the **Possible breaking** warning. Release notes are written by
+  others and could mislead the check.
+- Releases you skip are read too, when WUDup could collect their notes. It
+  cannot for LinuxServer.io images or tags such as `latest`, so there only the
+  offered release is read.
+- Notes with too little detail give `unknown`. An update without notes shows no
+  rating. Notes that are cut short, or miss
+  a skipped release, are marked partial and never rated `low`.
+- The Docker image includes the Claude SDK. For a source install, add the
+  `claude` extra: `python -m pip install '.[claude]'`.
 
 ## Advanced Settings
 

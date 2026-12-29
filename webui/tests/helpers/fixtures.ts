@@ -429,6 +429,10 @@ export function settingsResponse(
         "summary",
         "full",
       ]),
+      managedSettingEntry("release_risk_enabled", "false", ["false", "true"]),
+      managedSettingEntry("release_risk_api_key", "", [], { sensitive: true }),
+      managedSettingEntry("release_risk_model", "claude-haiku-5-5", []),
+      managedSettingEntry("release_risk_monthly_calls", "200", []),
     ],
     readonly_token: {
       source: "none",

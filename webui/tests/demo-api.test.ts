@@ -593,6 +593,7 @@ describe("demo web API", () => {
         "csrf",
       ),
       api.applyRetagPlan("demo-retag-empty", [], "csrf"),
+      api.checkReleaseRisk("a".repeat(64), "csrf"),
     ];
 
     for (const promise of mutationExpectations) {

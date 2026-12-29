@@ -17,6 +17,7 @@ from . import (
     web_effective_settings,
     web_jobs,
     web_pending,
+    web_release_risk_settings,
     web_runs,
     web_settings,
     web_wud_api,
@@ -123,8 +124,9 @@ def api_diagnostics_support_bundle(request: Request) -> DiagnosticsSupportBundle
         discovery_warnings=discovery_warnings,
         log_tail=log_tail,
     )
-    extra_secrets = web_effective_settings.release_notification_webhook_redaction_values(
-        settings,
+    extra_secrets = (
+        *web_effective_settings.release_notification_webhook_redaction_values(settings),
+        *web_release_risk_settings.saved_release_risk_secrets(settings),
     )
     return _sanitize_support_bundle_response(
         settings,

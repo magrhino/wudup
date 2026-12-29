@@ -13,6 +13,7 @@ from typing import Annotated, Any, Final, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from .config import UpdaterConfig
+from .release_risk import ReleaseRiskEnvironment, RiskLevel
 from .updater_models import UpdateSelection
 
 __all__ = (
@@ -126,6 +127,10 @@ __all__ = (
     "ReleaseNotificationTestRequest",
     "ReleaseNotificationTestResponse",
     "ReleaseNotificationTrigger",
+    "ReleaseRiskInfo",
+    "ReleaseRiskRequestBody",
+    "ReleaseRiskResponse",
+    "ReleaseRiskUsage",
     "ReleaseSecurityAssessment",
     "ReleaseSecurityOutcome",
     "ReleaseSecuritySeverity",
@@ -376,6 +381,9 @@ class WebSettings:
         default_factory=WudApiClientConfig
     )
     release_notes_enabled_env: bool | None = None
+    release_risk: ReleaseRiskEnvironment = dataclass_field(
+        default_factory=ReleaseRiskEnvironment
+    )
     security_scan: SecurityScanConfig = dataclass_field(
         default_factory=SecurityScanConfig
     )
@@ -994,6 +1002,33 @@ class ReleaseSecurityAssessment(BaseModel):
     advisory_ids: list[str] = Field(default_factory=list)
     lookup_truncated: bool = False
 
+class ReleaseRiskInfo(BaseModel):
+    # Identifies the notes, model, and prompt; empty when there is nothing to check.
+    key: str = ""
+    status: Literal["not_checked", "skipped", "ready"]
+    level: RiskLevel = "unknown"
+    reason: str = ""
+    required_action: str = ""
+    partial: bool = False
+    model: str = ""
+    checked_at: str = ""
+
+class ReleaseRiskUsage(BaseModel):
+    model: str
+    monthly_calls: int
+    # Grows with every call change, so a browser can tell which response is newer.
+    revision: int = 0
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+class ReleaseRiskRequestBody(BaseModel):
+    key: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+class ReleaseRiskResponse(BaseModel):
+    risk: ReleaseRiskInfo
+    usage: ReleaseRiskUsage
+
 class IncludedRelease(BaseModel):
     release_tag: str
     title: str = ""
@@ -1026,6 +1061,8 @@ class ReleaseNoteInfo(BaseModel):
     security: ReleaseSecurityAssessment = Field(
         default_factory=ReleaseSecurityAssessment
     )
+    # None when release risk checks are off or there are no notes.
+    risk: ReleaseRiskInfo | None = None
     included_releases: list[IncludedRelease] = Field(default_factory=list)
     included_truncated: bool = False
     included_lookup_failed: bool = False
@@ -1045,6 +1082,7 @@ class ReleaseNotesResponse(BaseModel):
     disabled_reason: str = ""
     notifications_enabled: bool = True
     notifications_disabled_reason: str = ""
+    risk_usage: ReleaseRiskUsage | None = None
     wud_api: WudApiStatus = Field(
         default_factory=lambda: WudApiStatus(
             state="unavailable",
@@ -1199,6 +1237,10 @@ class ManagedSettingEntry(BaseModel):
     disabled_reason: str = ""
     configured: bool = False
     sensitive: bool = False
+    # Something the operator should do about this setting.
+    notice: str = ""
+    # A stored secret can be removed, even while the environment locks the field.
+    clearable: bool = False
 
 class ManagedSettingsUpdateRequest(BaseModel):
     values: dict[str, str] = Field(default_factory=dict)

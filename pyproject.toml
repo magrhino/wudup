@@ -19,7 +19,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Release risk checks. requirements.txt locks it, so the container image has it.
+claude = ["anthropic>=2.25,<3"]
 dev = [
+    "anthropic>=2.25,<3",
     "httpx>=0.27,<1",
     "mypy==2.5.0",
     "pip>=26.2.1,<27",

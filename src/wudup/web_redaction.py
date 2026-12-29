@@ -18,6 +18,8 @@ SENSITIVE_ENV_KEYS = (
     "WUD_API_AUTH_BASIC_PASSWORD",
     "WUD_API_AUTH_BASIC_PASSWORD_FILE",
     "GITHUB_TOKEN",
+    "WUD_ANTHROPIC_API_KEY",
+    "WUD_ANTHROPIC_API_KEY_FILE",
     "DISCORD_WEBHOOK",
     "DISCORD_RELEASES_WEBHOOK",
     "ADMIN_WEBHOOK",
@@ -167,8 +169,9 @@ def _sensitive_redaction_values(
     values: list[str] = []
     env = settings.command_env or {}
     values.extend(extra_secrets)
-    values.append(settings.auth_token)
-    values.append(settings.readonly_token)
+    values.extend(
+        (settings.auth_token, settings.readonly_token, settings.release_risk.api_key)
+    )
     values.extend(settings.wud_api_client.secret_values)
     values.extend(env.get(key, "") for key in SENSITIVE_ENV_KEYS)
     values.extend(env.get(key, "") for key in REDACTED_ONLY_ENV_KEYS)

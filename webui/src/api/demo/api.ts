@@ -154,6 +154,7 @@ export function createDemoWebApi(): WebApi {
     ) => state.rescanPending(scope, lines),
     releaseNotes: async () => state.releaseNotes(),
     refreshReleaseNotes: async (_csrfToken: string) => state.releaseNotes(),
+    checkReleaseRisk: rejectStaticDemoMutationAsync,
     previewReleaseNotifications: rejectStaticDemoMutationAsync,
     sendReleaseNotifications: rejectStaticDemoMutationAsync,
     testReleaseNotificationWebhook: rejectStaticDemoMutationAsync,

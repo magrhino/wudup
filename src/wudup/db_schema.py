@@ -15,7 +15,7 @@ from .db_backup import (
 from .db_errors import DatabaseError
 from .digest_provenance import DIGEST_PROVENANCE_SQL_COLUMNS
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 ColumnSchema = tuple[str, str, int, str | None, int]
 SchemaDefinition = dict[str, tuple[ColumnSchema, ...]]
@@ -226,6 +226,18 @@ EXPECTED_SCHEMA: SchemaDefinition = {
         ("updated_at", "TEXT", 1, None, 0),
         ("metadata_json", "TEXT", 1, "'{}'", 0),
     ),
+    "release_risk_calls": (
+        ("id", "INTEGER", 0, None, 1),
+        ("assessment_key", "TEXT", 1, None, 0),
+        ("status", "TEXT", 1, None, 0),
+        ("model", "TEXT", 1, None, 0),
+        ("risk_level", "TEXT", 1, "''", 0),
+        ("reason", "TEXT", 1, "''", 0),
+        ("required_action", "TEXT", 1, "''", 0),
+        ("input_tokens", "INTEGER", 1, "0", 0),
+        ("output_tokens", "INTEGER", 1, "0", 0),
+        ("created_at", "TEXT", 1, None, 0),
+    ),
     "web_users": (
         ("id", "INTEGER", 0, None, 1),
         ("username", "TEXT", 1, None, 0),
@@ -255,9 +267,15 @@ WEB_SCHEMA_TABLES = frozenset(
     {"schema_migrations", "web_users", "web_sessions", "web_settings"}
 )
 
-EXPECTED_SCHEMA_V14: SchemaDefinition = {
+EXPECTED_SCHEMA_V15: SchemaDefinition = {
     name: columns
     for name, columns in EXPECTED_SCHEMA.items()
+    if name != "release_risk_calls"
+}
+
+EXPECTED_SCHEMA_V14: SchemaDefinition = {
+    name: columns
+    for name, columns in EXPECTED_SCHEMA_V15.items()
     if name != "release_skips"
 }
 
@@ -364,6 +382,7 @@ _EXPECTED_SCHEMAS_BY_VERSION: dict[int, SchemaDefinition] = {
     12: EXPECTED_SCHEMA_V12,
     13: EXPECTED_SCHEMA_V14,
     14: EXPECTED_SCHEMA_V14,
+    15: EXPECTED_SCHEMA_V15,
     SCHEMA_VERSION: EXPECTED_SCHEMA,
 }
 _SCHEMA_IDENTIFIERS = frozenset(EXPECTED_SCHEMA) | frozenset(
@@ -453,6 +472,25 @@ CREATE INDEX IF NOT EXISTS idx_security_scan_cache_image_digest_platform
 _SECURITY_SCAN_CACHE_SCHEMA_V9_SQL += _SECURITY_SCAN_CACHE_INDEXES_SQL
 _SECURITY_SCAN_CACHE_SCHEMA_V10_SQL += _SECURITY_SCAN_CACHE_INDEXES_SQL
 _SECURITY_SCAN_CACHE_SCHEMA_SQL = _SECURITY_SCAN_CACHE_SCHEMA_V10_SQL
+
+_RELEASE_RISK_CALLS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS release_risk_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    assessment_key TEXT NOT NULL,
+    status TEXT NOT NULL,
+    model TEXT NOT NULL,
+    risk_level TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    required_action TEXT NOT NULL DEFAULT '',
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_release_risk_calls_key
+    ON release_risk_calls (assessment_key, status);
+CREATE INDEX IF NOT EXISTS idx_release_risk_calls_created_at
+    ON release_risk_calls (created_at);
+"""
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
@@ -755,10 +793,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
             """
         )
         _execute_script(conn, _SECURITY_SCAN_CACHE_SCHEMA_SQL)
+        _execute_script(conn, _RELEASE_RISK_CALLS_SCHEMA_SQL)
         _validate_schema(conn)
         _backfill_schema_migrations(conn, SCHEMA_VERSION)
         conn.execute(  # nosemgrep: PRAGMA needs a literal internal version.
-            "PRAGMA user_version = 15"
+            "PRAGMA user_version = 16"
         )
 
 
@@ -1458,6 +1497,12 @@ def _migrate_v14_to_v15(conn: sqlite3.Connection) -> None:
     _record_schema_migration(conn, 15)
 
 
+def _migrate_v15_to_v16(conn: sqlite3.Connection) -> None:
+    _execute_script(conn, _RELEASE_RISK_CALLS_SCHEMA_SQL)
+    conn.execute("PRAGMA user_version = 16")
+    _record_schema_migration(conn, 16)
+
+
 # init_schema runs all pending migrations inside one _migration_transaction.
 _MIGRATIONS_BY_TARGET_VERSION: dict[int, Migration] = {
     2: _migrate_v1_to_v2,
@@ -1474,4 +1519,5 @@ _MIGRATIONS_BY_TARGET_VERSION: dict[int, Migration] = {
     13: _migrate_v12_to_v13,
     14: _migrate_v13_to_v14,
     15: _migrate_v14_to_v15,
+    16: _migrate_v15_to_v16,
 }

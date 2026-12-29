@@ -425,6 +425,12 @@ def create_app(
         response_model=web_models.ReleaseNotesResponse,
     )
     router.add_api_route(
+        "/release-notes/risk",
+        web_release_notes.api_check_release_risk,
+        methods=["POST"],
+        response_model=web_models.ReleaseRiskResponse,
+    )
+    router.add_api_route(
         "/release-notifications/preview",
         web_release_notifications.api_preview_release_notifications,
         methods=["POST"],

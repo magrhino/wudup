@@ -39,6 +39,9 @@ _VERSION_TAG_RE = re.compile(
     r"^\d+(?:[._]\d+)*(?:[-+][0-9A-Za-z][0-9A-Za-z._+-]*)?$", re.ASCII
 )
 _TAG_CHAR_RE = re.compile(r"[0-9A-Za-z._+/-]", re.ASCII)
+_LSIO_SECTION_RE = re.compile(
+    r"^\*\*(?:CI Report|LinuxServer Changes|Remote Changes):\*\*", re.MULTILINE | re.IGNORECASE
+)
 _HEADING_WHITESPACE = " \t\n\r\f\v"
 
 
@@ -104,6 +107,16 @@ def find_changelog_raw_url(release_body: str, repo: str) -> str:
         if raw_url:
             return raw_url
     return ""
+
+
+def points_to_changelog_only(release_body: str, repo: str) -> bool:
+    """Return whether the notes say little themselves and link to a changelog.
+
+    LinuxServer.io's own sections, which follow the app's text, do not count.
+    """
+
+    own_text = _LSIO_SECTION_RE.split(release_body, maxsplit=1)[0]
+    return _thin_release_body(own_text) and bool(find_changelog_raw_url(own_text, repo))
 
 
 def extract_changelog_section(markdown: str, release_tag: str) -> str:

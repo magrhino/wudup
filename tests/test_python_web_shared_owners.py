@@ -11,6 +11,7 @@ import pytest
 from wudup import web_auth as auth
 from wudup import web_database as database
 from wudup import web_redaction as redaction
+from wudup.release_risk import ReleaseRiskConfig
 
 
 @pytest.mark.parametrize("outcome", ["success", "body", "begin", "commit"])
@@ -46,6 +47,7 @@ def test_recursive_redaction_preserves_input_and_exact_replacements(tmp_path: Pa
         auth_token="example-token-value",
         readonly_token="",
         wud_api_client=SimpleNamespace(secret_values=("example-password",)),
+        release_risk=ReleaseRiskConfig(),
         command_env={"DISCORD_WEBHOOK": "https://discord.test/secret-webhook-fragment"},
         config=SimpleNamespace(
             docker_base=tmp_path,
@@ -83,6 +85,7 @@ def test_wud_bootstrap_password_is_redacted_but_not_a_listed_setting():
         auth_token="",
         readonly_token="",
         wud_api_client=SimpleNamespace(secret_values=()),
+        release_risk=ReleaseRiskConfig(),
         command_env={"WUD_AUTH_ADMIN_PASSWORD": "example-wud-admin-password"},
     )
 
@@ -97,6 +100,7 @@ def test_secret_that_is_not_a_valid_url_is_still_redacted():
         auth_token="",
         readonly_token="",
         wud_api_client=SimpleNamespace(secret_values=()),
+        release_risk=ReleaseRiskConfig(),
         command_env={"WUD_AUTH_ADMIN_PASSWORD": "//[ExamplePassword123!"},
     )
 

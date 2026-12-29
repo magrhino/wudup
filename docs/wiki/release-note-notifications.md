@@ -32,6 +32,7 @@ without the webhook URL, posts a categorized summary, and splits it only when
 it reaches Discord's message limit. Send history ensures duplicates follow
 WUDup's resend policy. The summary's categories and reason labels come from WUD
 and release-note metadata; WUDup does not generate or summarize prose with AI.
+Optional [AI risk checks](release-risk-checks.md) appear only in the WebUI.
 Use the delivery mode setting to choose API polling on detection or on-demand
 sends from preview/apply flows.
 

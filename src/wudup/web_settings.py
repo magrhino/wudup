@@ -39,6 +39,7 @@ from .web_database import (
     connect_readonly_db as _connect_readonly_db,
 )
 from .web_database import delete_web_setting as _delete_web_setting
+from .web_database import immediate_transaction as _immediate_transaction
 from .web_database import set_web_setting as _set_web_setting
 from .web_database import web_setting as _web_setting
 from .web_effective_settings import (
@@ -116,6 +117,17 @@ from .web_redaction import safe_exception_detail as _safe_exception_detail
 from .web_release_notification_state import (
     DEFAULT_RELEASE_NOTIFICATIONS_DELIVERY_MODE,
     RELEASE_NOTIFICATIONS_DELIVERY_MODE_VALUES,
+)
+from .web_release_risk_settings import (
+    API_KEY_KEY as RISK_API_KEY_KEY,
+)
+from .web_release_risk_settings import (
+    RISK_SETTING_KEYS,
+    apply_risk_setting,
+    risk_setting_entries,
+    risk_setting_locked_reason,
+    saved_key_restored_on_error,
+    validated_risk_setting,
 )
 from .web_request_context import request_settings as _settings
 from .web_state import _insert_managed_settings_audit
@@ -195,9 +207,13 @@ def api_update_managed_settings(
     try:
         with open_db(settings.config.db_path, owner_uid=settings.config.out_uid) as conn:
             init_db(conn)
-            with conn:
+            # The write lock comes first, so overlapping saves cannot undo each other.
+            with (
+                _immediate_transaction(conn),
+                saved_key_restored_on_error(settings, updates),
+            ):
                 before = _managed_settings_entries_from_conn(conn, settings)
-                _apply_managed_setting_updates(conn, updates)
+                _apply_managed_setting_updates(conn, settings, updates)
                 after = _managed_settings_entries_from_conn(conn, settings)
                 audit_run_id = _insert_managed_settings_audit(
                     conn,
@@ -207,6 +223,8 @@ def api_update_managed_settings(
                     before=_managed_settings_audit_values(before),
                     after=_managed_settings_audit_values(after),
                 )
+                # Commit here so a failed commit also restores the key file.
+                conn.commit()
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         raise HTTPException(
             status_code=500,
@@ -281,6 +299,7 @@ def _managed_settings_entries_from_values(
         _retag_digest_pins_entry(values),
         _release_notes_enabled_entry(values, settings),
         *_release_notification_entries(values, settings),
+        *risk_setting_entries(values, settings),
     ]
 
 
@@ -559,6 +578,8 @@ def _validated_managed_setting_update(
 ) -> str:
     if key == MANAGED_COMPOSE_IGNORE_PATHS_KEY:
         return _validated_compose_ignore_paths_update(raw_value, settings)
+    if key in RISK_SETTING_KEYS:
+        return _validated_risk_update(key, raw_value, settings)
     _raise_if_setting_locked_by_env(key, settings)
     if key == MANAGED_RELEASE_NOTIFICATIONS_COOLDOWN_SECONDS_KEY:
         return _validated_cooldown_seconds_update(key, raw_value)
@@ -630,6 +651,17 @@ def _validated_discord_webhook_update(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _validated_risk_update(key: str, raw_value: str, settings: WebSettings) -> str:
+    removes_saved_key = key == RISK_API_KEY_KEY and not raw_value.strip()
+    reason = risk_setting_locked_reason(key, settings)
+    if reason and not removes_saved_key:
+        raise HTTPException(status_code=422, detail=reason)
+    try:
+        return validated_risk_setting(key, raw_value)
+    except ConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _validated_choice_setting_update(key: str, raw_value: str) -> str:
     allowed_values = _MANAGED_SETTING_ALLOWED_VALUES.get(key)
     if allowed_values is None:
@@ -649,10 +681,14 @@ def _validated_choice_setting_update(key: str, raw_value: str) -> str:
 
 def _apply_managed_setting_updates(
     conn: sqlite3.Connection,
+    settings: WebSettings,
     updates: Mapping[str, str],
 ) -> None:
     for key, value in updates.items():
-        _apply_managed_setting_update(conn, key, value)
+        if key in RISK_SETTING_KEYS:
+            apply_risk_setting(conn, settings, key, value)
+        else:
+            _apply_managed_setting_update(conn, key, value)
 
 
 def _apply_managed_setting_update(

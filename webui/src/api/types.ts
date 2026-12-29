@@ -674,6 +674,31 @@ export interface ReleaseSecurityAssessment {
   lookup_truncated: boolean;
 }
 
+export interface ReleaseRiskInfo {
+  key: string;
+  status: "not_checked" | "skipped" | "ready";
+  level: "low" | "medium" | "high" | "unknown";
+  reason: string;
+  required_action: string;
+  partial: boolean;
+  model: string;
+  checked_at: string;
+}
+
+export interface ReleaseRiskUsage {
+  model: string;
+  monthly_calls: number;
+  revision: number;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface ReleaseRiskResponse {
+  risk: ReleaseRiskInfo;
+  usage: ReleaseRiskUsage;
+}
+
 export interface IncludedRelease {
   release_tag: string;
   title: string;
@@ -703,6 +728,8 @@ export interface ReleaseNoteInfo {
   body?: string;
   classification?: ReleaseNoteClassification;
   security: ReleaseSecurityAssessment;
+  // Absent or null when release risk checks are off.
+  risk?: ReleaseRiskInfo | null;
   included_releases?: IncludedRelease[];
   included_truncated?: boolean;
   included_lookup_failed?: boolean;
@@ -723,6 +750,7 @@ export interface ReleaseNotesResponse {
   disabled_reason: string;
   notifications_enabled: boolean;
   notifications_disabled_reason: string;
+  risk_usage?: ReleaseRiskUsage | null;
   wud_api: WudApiStatus;
   warnings: string[];
 }
@@ -1134,6 +1162,8 @@ export interface ManagedSettingEntry {
   disabled_reason: string;
   configured?: boolean;
   sensitive?: boolean;
+  notice?: string;
+  clearable?: boolean;
 }
 
 export type ReadonlyTokenSource = "env" | "webui" | "none";

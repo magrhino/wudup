@@ -11,6 +11,7 @@ from . import (
     web_effective_settings,
     web_integration_auth,
     web_models,
+    web_release_risk_settings,
     web_security,
     web_self_update,
     web_settings,
@@ -82,6 +83,7 @@ def load_web_settings(
             if web_effective_settings.RELEASE_NOTES_ENABLED_ENV in env
             else None
         ),
+        release_risk=web_release_risk_settings.configured_release_risk(env),
         security_scan=web_security.configured_security_scan_config(env),
         command_env=dict(env),
     )
