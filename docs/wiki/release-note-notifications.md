@@ -287,7 +287,9 @@ stored webhook is configured; the raw URL is not returned to the browser.
 When a refresh fails, WUDup keeps the last good notes for the same update,
 including the breaking and security flags, and marks them `May be out of date`
 with the reason, in the WebUI and in Discord. It tries again after 15 minutes. An update whose notes were
-never loaded shows the error instead.
+never loaded shows the error instead. Incomplete notes caused by transient linked
+changelog, advisory, or installed-release lookup failures also retry after 15
+minutes, even on the first fetch. Complete results keep the six-hour interval.
 
 ## Secrets And Logs
 

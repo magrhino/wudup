@@ -108,6 +108,8 @@ def _row_to_info(row: sqlite3.Row, *, line_no: int) -> ReleaseNoteInfo:
         classification=classification,
         security=security,
         upstream_lookup_failed=metadata.get("upstream_lookup_failed") is True,
+        changelog_lookup_failed=metadata.get("changelog_lookup_failed") is True,
+        installed_lookup_failed=metadata.get("installed_lookup_failed") is True,
         included_releases=_included_releases(metadata.get("included_releases")),
         included_truncated=metadata.get("included_truncated") is True,
         included_lookup_failed=metadata.get("included_lookup_failed") is True
@@ -233,6 +235,8 @@ def _upsert_cache(
             "classification": asdict(info.classification),
             "security": asdict(info.security),
             "upstream_lookup_failed": info.upstream_lookup_failed,
+            "changelog_lookup_failed": info.changelog_lookup_failed,
+            "installed_lookup_failed": info.installed_lookup_failed,
             "included_releases": [asdict(item) for item in info.included_releases],
             "included_truncated": info.included_truncated,
             "included_lookup_failed": info.included_lookup_failed,
@@ -326,6 +330,9 @@ def _cache_stale(info: ReleaseNoteInfo, now: str) -> bool:
         # Notes kept after a failed refresh are ready but carry its error.
         or info.error
         or retryable_security
+        or info.security.lookup_failed
+        or info.changelog_lookup_failed
+        or info.installed_lookup_failed
         or info.upstream_lookup_failed
         or info.included_lookup_failed
         else SUCCESS_CACHE_TTL_SECONDS

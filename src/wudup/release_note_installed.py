@@ -44,7 +44,7 @@ def drop_installed_breaking_wording(
     ):
         return info
     try:
-        installed_body = _installed_notes(context, info, client)
+        installed_body, lookup_failed = _installed_notes(context, info, client)
     except (OSError, ValueError, GitHubAuthenticationError) as exc:
         LOGGER.warning(
             "Could not read the release notes of the installed version %s of %s, "
@@ -54,9 +54,10 @@ def drop_installed_breaking_wording(
             context.image_repo,
             exc,
         )
-        return info
+        return replace(info, installed_lookup_failed=True)
     info = replace(
         info,
+        installed_lookup_failed=lookup_failed,
         included_releases=[
             replace(
                 release,
@@ -78,20 +79,20 @@ def _installed_notes(
     context: ReleaseNoteContext,
     info: ReleaseNoteInfo,
     client: GitHubClient,
-) -> str:
-    """Return the installed release's notes, or "" when it is not certain."""
+) -> tuple[str, bool]:
+    """Return the installed release notes and whether a transient lookup failed."""
 
     if context.current_tag == context.target_tag:
-        return ""
+        return "", False
     if context.provider == "lsio":
         return _installed_lsio_notes(context, info, client)
     # Moving tags such as ``latest`` name no version.
     if not image_tag_version(context.current_tag):
-        return ""
+        return "", False
     release = _fetch_release(client, context.upstream_repo, context.current_tag)
     # The offered release itself says nothing about what is installed.
     if release is None or str(release.get("tag_name") or "") == info.release_tag:
-        return ""
+        return "", False
     return _notes_text(client, context.upstream_repo, release)
 
 
@@ -99,12 +100,12 @@ def _installed_lsio_notes(
     context: ReleaseNoteContext,
     info: ReleaseNoteInfo,
     client: GitHubClient,
-) -> str:
+) -> tuple[str, bool]:
     # Only a full build tag (``-ls123``) names one release; version and branch
     # tags move between builds.
     current = parse_lsio_tag(context.current_tag)
     if current.kind != "build" or context.current_tag == _link_tag(info, "lsio_release"):
-        return ""
+        return "", False
     release = _object_or_none(
         client.get_json(
             f"https://api.github.com/repos/{context.image_repo}/"
@@ -112,16 +113,18 @@ def _installed_lsio_notes(
         )
     )
     if release is None:
-        return ""
+        return "", False
     notes = [str(release.get("body") or "")]
+    lookup_failed = False
     if _link_tag(info, "github_release"):
         # The offered notes include the upstream release, so compare that too.
         upstream = _fetch_lsio_upstream_release(
             client, context.upstream_repo, current.upstream_version
         )
         if upstream is not None:
-            notes.append(_notes_text(client, context.upstream_repo, upstream))
-    return "\n\n".join(notes)
+            body, lookup_failed = _notes_text(client, context.upstream_repo, upstream)
+            notes.append(body)
+    return "\n\n".join(notes), lookup_failed
 
 
 def _link_tag(info: ReleaseNoteInfo, kind: str) -> str:
@@ -131,8 +134,10 @@ def _link_tag(info: ReleaseNoteInfo, kind: str) -> str:
     )
 
 
-def _notes_text(client: GitHubClient, repo: str, release: Mapping[str, Any]) -> str:
-    body, _links, _lookup = _release_body_with_changelog(
+def _notes_text(
+    client: GitHubClient, repo: str, release: Mapping[str, Any]
+) -> tuple[str, bool]:
+    body, _links, lookup_failed = _release_body_with_changelog(
         client, repo, str(release.get("body") or ""), str(release.get("tag_name") or "")
     )
-    return body
+    return body, lookup_failed

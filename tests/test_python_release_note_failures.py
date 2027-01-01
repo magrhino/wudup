@@ -277,6 +277,86 @@ class FailedRefreshTests(unittest.TestCase):
             self.github.failures.clear()
             self.assertEqual(self.refresh(conn, "06:15:00").error, "")
 
+    def test_first_changelog_failure_retries_after_fifteen_minutes(self) -> None:
+        self.github = FakeGitHub(
+            "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"
+        )
+        self.github.changelog = "## 1.2.1\n\n- Breaking: new port.\n"
+        self.github.failures["raw.githubusercontent.com"] = TimeoutError()
+        with self.db() as conn:
+            self.assertFalse(self.refresh(conn, "00:00:00").breaking)
+            self.github.failures.clear()
+            self.assertFalse(self.refresh(conn, "00:14:59").breaking)
+            self.assertTrue(self.refresh(conn, "00:15:00").breaking)
+            calls = self.github.calls
+            self.refresh(conn, "06:14:59")
+            self.assertEqual(self.github.calls, calls)
+
+    def test_first_installed_notes_failure_retries_after_fifteen_minutes(self) -> None:
+        self.github = FakeGitHub("Breaking: new port.")
+        installed = "acme/app/releases/tags/1.2.0"
+        self.github.releases[installed] = self.github.release(
+            "acme/app", "1.2.0", "Breaking: new port."
+        )
+        self.github.failures[installed] = TimeoutError()
+        with self.db() as conn:
+            self.assertTrue(self.refresh(conn, "00:00:00").breaking)
+            self.github.failures.clear()
+            self.assertTrue(self.refresh(conn, "00:14:59").breaking)
+            self.assertFalse(self.refresh(conn, "00:15:00").breaking)
+
+    def test_first_partial_advisory_lookup_retries_after_fifteen_minutes(self) -> None:
+        other = "GHSA-dddd-eeee-ffff"
+        self.github = FakeGitHub(f"Fixes {GHSA} and {other}.")
+        self.github.advisories[other.upper()] = {
+            **ADVISORY, "ghsa_id": other, "severity": "high"
+        }
+        self.github.failures[GHSA.upper()] = TimeoutError()
+        with self.db() as conn:
+            self.assertEqual(self.refresh(conn, "00:00:00").security.severity, "high")
+            self.github.failures.clear()
+            self.assertEqual(self.refresh(conn, "00:14:59").security.severity, "high")
+            self.assertEqual(self.refresh(conn, "00:15:00").security.severity, "critical")
+
+    def test_first_capped_failed_advisory_lookup_retries(self) -> None:
+        ids = " ".join(f"GHSA-aaaa-bbbb-ccc{n}" for n in range(5))
+        self.github = FakeGitHub(f"Fixes {ids}.")
+        self.github.failures["advisories"] = TimeoutError()
+        with self.db() as conn:
+            self.assertTrue(self.refresh(conn, "00:00:00").security.lookup_failed)
+            self.github.failures.clear()
+            calls = self.github.calls
+            self.refresh(conn, "00:14:59")
+            self.assertEqual(self.github.calls, calls)
+            self.assertFalse(self.refresh(conn, "00:15:00").security.lookup_failed)
+
+    def test_first_installed_changelog_failure_retries(self) -> None:
+        self.github = FakeGitHub("Breaking: new port.")
+        installed = "acme/app/releases/tags/1.2.0"
+        self.github.releases[installed] = self.github.release(
+            "acme/app", "1.2.0",
+            "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)",
+        )
+        self.github.changelog = "## 1.2.0\n\n- Breaking: new port.\n"
+        self.github.failures["raw.githubusercontent.com"] = TimeoutError()
+        with self.db() as conn:
+            self.assertTrue(self.refresh(conn, "00:00:00").breaking)
+            self.github.failures.clear()
+            self.assertTrue(self.refresh(conn, "00:14:59").breaking)
+            self.assertFalse(self.refresh(conn, "00:15:00").breaking)
+
+    def test_lasting_changelog_failure_keeps_normal_interval(self) -> None:
+        self.github = FakeGitHub(
+            "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"
+        )
+        self.github.changelog = "## 1.2.1\n\n- Breaking: new port.\n"
+        self.github.failures["raw.githubusercontent.com"] = ChangelogTooLargeError()
+        with self.db() as conn:
+            self.assertFalse(self.refresh(conn, "00:00:00").breaking)
+            self.github.failures.clear()
+            self.assertFalse(self.refresh(conn, "00:15:00").breaking)
+            self.assertTrue(self.refresh(conn, "06:00:00").breaking)
+
     def test_removed_changelog_keeps_flags_without_marking_them_stale(self) -> None:
         self.github = FakeGitHub(
             "See the [changelog](https://github.com/acme/app/blob/main/CHANGELOG.md)"

@@ -105,8 +105,8 @@ class ReleaseNoteInfo:
     # GitHub could not be asked for the upstream notes, so ``body`` is only the
     # LinuxServer part and the cache should look again soon.
     upstream_lookup_failed: bool = False
-    # Set on a fresh result only, never cached: the changelog linked from the release
-    # could not be fetched this time, but asking again may work.
+    # The offered release's linked changelog could not be fetched this time,
+    # but asking again may work. Persisted to select the short cache interval.
     changelog_lookup_failed: bool = False
     # Releases after the installed version and before ``release_tag``, newest first.
     included_releases: list[IncludedRelease] = field(default_factory=list)
@@ -114,6 +114,8 @@ class ReleaseNoteInfo:
     included_truncated: bool = False
     # Those releases could not all be read, so the cache should look again soon.
     included_lookup_failed: bool = False
+    # The installed release could not be fully read to compare breaking wording.
+    installed_lookup_failed: bool = False
 
     @property
     def included_incomplete(self) -> bool:
